@@ -2,7 +2,7 @@
 
 use alloc::collections::VecDeque;
 
-use luneo_beam_pc486::kept;
+use flyback_pc486::kept;
 
 /// Of the controller's command byte.
 const KEY_ASKS: u8 = 1;

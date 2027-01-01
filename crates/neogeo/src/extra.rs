@@ -4,8 +4,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::cart::Cart;
-use luneo_beam_ym2610::kept;
-use luneo_beam_ym2610::state::{Keep, Keeper};
+use flyback_ym2610::kept;
+use flyback_ym2610::state::{Keep, Keeper};
 
 /// The game's number in the head of its program says which.
 #[derive(Clone)]

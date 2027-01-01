@@ -3,7 +3,7 @@
 
 mod machine;
 
-use luneo_beam_m68040::float::Float;
+use flyback_m68040::float::Float;
 use machine::*;
 
 const HERE: u16 = CODE as u16;

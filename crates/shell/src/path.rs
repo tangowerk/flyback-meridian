@@ -90,7 +90,7 @@ pub fn is_hidden(name: &str) -> bool {
 
 /// The same with what the Pi and Beam keep in the root for themselves.
 pub fn is_aside(folder: &str, name: &str) -> bool {
-    is_hidden(name) || folder.trim_matches('/').is_empty() && luneo_beam_home::places::is_inner(name)
+    is_hidden(name) || folder.trim_matches('/').is_empty() && flyback_home::places::is_inner(name)
 }
 
 pub fn is_pattern(name: &str) -> bool {

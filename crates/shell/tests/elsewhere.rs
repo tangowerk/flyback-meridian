@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Kind, Known};
-use luneo_beam_shell::{Button, Heard, Key};
+use flyback_home::{Kind, Known};
+use flyback_shell::{Button, Heard, Key};
 
 fn exec(desk: &mut Desk, line: &str) -> (String, String, i32) {
     assert!(desk.shell.exec(line), "{line}");
@@ -175,7 +175,7 @@ fn a_game_goes_on_while_somebody_works() {
     assert!(d.world.guest.as_ref().unwrap().frozen);
     assert_eq!(d.run("go; echo two").lines().last(), Some("two"));
     assert!(!d.world.guest.as_ref().unwrap().frozen);
-    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { stands: luneo_beam_home::Stands::Here, .. })).count();
+    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, flyback_home::Part::Guest { stands: flyback_home::Stands::Here, .. })).count();
     assert_eq!(guests, 1);
 }
 

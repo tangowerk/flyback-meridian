@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-video"
+name = "flyback-video"
 description = "Records pictures and sound of a luneo-beam in the network as a video"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-control = { path = "../control" }
-luneo-beam-mcp = { path = "../mcp" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-record = { path = "../record" }
-luneo-beam-term = { path = "../term" }
+flyback-control = { path = "../control" }
+flyback-mcp = { path = "../mcp" }
+flyback-proto = { path = "../proto" }
+flyback-record = { path = "../record" }
+flyback-term = { path = "../term" }
 serde_json = "1"

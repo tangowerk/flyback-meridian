@@ -3,7 +3,7 @@
 //! folder and be counted without a further look. What an app `uses` is only what it may ask a person for.
 //!
 //! ```
-//! let about = luneo_beam_app::about::About::read("
+//! let about = flyback_package::about::About::read("
 //!     ## A line of its own like this one is for people.
 //!     name: notes
 //!     title: Notes for the sofa

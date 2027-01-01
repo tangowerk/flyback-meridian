@@ -6,12 +6,12 @@
 use crate::{PERIPHERALS, clock, display::{self, Display}, global::Global, hdmi::{self, Hdmi}, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use luneo_beam_emu::pace::{Reserve, joint};
-use luneo_beam_intro::{Music, Sound, Spectrum};
-use luneo_beam_menu::{Player, SoundOut, Tone};
-use luneo_beam_record::Sum;
-use luneo_beam_synth::{Desk, Event};
-use luneo_beam_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
+use flyback_emu::pace::{Reserve, joint};
+use flyback_intro::{Music, Sound, Spectrum};
+use flyback_menu::{Player, SoundOut, Tone};
+use flyback_record::Sum;
+use flyback_synth::{Desk, Event};
+use flyback_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
 
 const GPIO_FUNCTION_4: usize = PERIPHERALS + 0x20_0010;
 /// Pins 40 and 41, alternate function 0.

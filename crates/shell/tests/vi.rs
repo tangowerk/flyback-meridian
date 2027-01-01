@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Kind, Page, Part};
-use luneo_beam_shell::{Button, Key};
+use flyback_home::{Kind, Page, Part};
+use flyback_shell::{Button, Key};
 
 fn page(d: &Desk) -> &Page {
     let last = d.shell.transcript().blocks.last().unwrap();

@@ -5,7 +5,7 @@
 //! right after the last visible line, so a page presented before that is on the screen in the next frame. QEMU has
 //! neither: there a timer stands in, and the firmware flips.
 //!
-//! Another mode takes a tenth of a second (`luneo-beam-signal`), and nobody waits for it: `mode` and the size of the pages are the new ones at once,
+//! Another mode takes a tenth of a second (`flyback-signal`), and nobody waits for it: `mode` and the size of the pages are the new ones at once,
 //! but there is no free page until it is there, nor anything over the picture. A timer counts the vsyncs meanwhile, for a game that goes on.
 
 use crate::fb::{COLUMNS, Framebuffer, PAGES};
@@ -14,10 +14,10 @@ use alloc::vec;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use core::task::Poll;
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_menu::{Cover, Settings, mix};
-use luneo_beam_proto::{Mode, Place, Signal};
-use luneo_beam_signal::output::{Chosen, Output};
-use luneo_beam_signal::{Chip, End, Switch};
+use flyback_menu::{Cover, Settings, mix};
+use flyback_proto::{Mode, Place, Signal};
+use flyback_signal::output::{Chosen, Output};
+use flyback_signal::{Chip, End, Switch};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 const LISTS: usize = HVS + 0x20;

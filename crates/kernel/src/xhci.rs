@@ -7,8 +7,8 @@ use crate::{mmu, println, rest, time};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::arch::asm;
 use core::ptr::{read_volatile, write_bytes, write_volatile};
-use luneo_beam_storage::{Buffer, End, PAGE};
-use luneo_beam_usb::{MAX_TRANSFER, Message, Path};
+use flyback_storage::{Buffer, End, PAGE};
+use flyback_usb::{MAX_TRANSFER, Message, Path};
 
 // Operational registers
 const USB_COMMAND: usize = 0x00;

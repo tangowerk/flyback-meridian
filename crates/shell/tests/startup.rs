@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
-use luneo_beam_shell::Key;
+use flyback_home::Kind;
+use flyback_shell::Key;
 
 const FILE: &str = "/home/autoexec.sh";
 

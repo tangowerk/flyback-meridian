@@ -1,7 +1,7 @@
 //! `memcpy`, `memmove`, `memset` and `memcmp` for the Pi's processor. Those that come with Rust for a target without an operating system go by
 //! 8 bytes, and by single ones where the two places don't lie alike: 1.4 GB/s instead of 3 to 9.
 //!
-//! The compiler calls them by their names, so a program only has to have this crate in it: `use luneo_beam_memory as _;`. On a PC there is nothing here.
+//! The compiler calls them by their names, so a program only has to have this crate in it: `use flyback_memory as _;`. On a PC there is nothing here.
 //!
 //! They read and write at any address, so only memory will do that is mapped as such, not as a device, and not before the MMU is on: up to there
 //! main.rs has nothing to copy.

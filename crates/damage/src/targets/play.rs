@@ -4,8 +4,8 @@
 
 use super::{Input, KB, MB};
 use crate::Target;
-use luneo_beam_emu::{Core, Emulator, Game, Input as Hands, Pad, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::{amiga, ipf, mac, neogeo, roms, samples};
+use flyback_emu::{Core, Emulator, Game, Input as Hands, Pad, Progress, Roms, System, Told, Wish};
+use flyback_emu_check::{amiga, ipf, mac, neogeo, roms, samples};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -48,9 +48,9 @@ static C64: LazyLock<Vec<Sample>> = LazyLock::new(|| {
     use badline_core::media::crt::{Chip, ChipKind, Crt};
     // The list of files and the map of free blocks are in the middle, and the program is where there was room.
     let mut all: Vec<_> = samples(System::C64).into_iter().take(1).map(|(n, d)| sample(System::C64, n, d, &[ALL_OF_IT])).collect();
-    all.push(sample(System::C64, "probe.d64", luneo_beam_emu_check::image(3000), &[0x16500..0x16900, 0x15400..0x16500]));
+    all.push(sample(System::C64, "probe.d64", flyback_emu_check::image(3000), &[0x16500..0x16900, 0x15400..0x16500]));
     for hardware in [0, 5, 19, 32] {
-        let chip = |bank| Chip { kind: ChipKind::Rom, bank, load: 0x8000, data: luneo_beam_emu_check::PROBE.iter().copied().chain(std::iter::repeat(0)).take(0x2000).collect() };
+        let chip = |bank| Chip { kind: ChipKind::Rom, bank, load: 0x8000, data: flyback_emu_check::PROBE.iter().copied().chain(std::iter::repeat(0)).take(0x2000).collect() };
         let cartridge = Crt { version: 0x100, hw_type: hardware, hw_subtype: 0, exrom: false, game: true, name: "PROBE".into(), chips: vec![chip(0), chip(1)] };
         all.push(sample(System::C64, "probe.crt", cartridge.to_bytes(), &[0..0x60, 0x2050..0x2070]));
     }
@@ -108,7 +108,7 @@ fn play(all: &[Sample], data: &[u8]) {
     let known = |system| match system {
         System::NeoGeo => Some(Core::NEOGEO),
         System::Mac => Some(Core::MAC),
-        _ => luneo_beam_emu::all(system),
+        _ => flyback_emu::all(system),
     };
     let mut own = Roms::default();
     if s.system == System::Mac {

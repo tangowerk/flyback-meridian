@@ -2,7 +2,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_a500::DISK_SIZE;
+use flyback_a500::DISK_SIZE;
 
 const BLOCK: usize = 512;
 const BLOCKS: usize = DISK_SIZE / BLOCK;

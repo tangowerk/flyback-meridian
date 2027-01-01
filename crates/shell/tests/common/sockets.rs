@@ -1,6 +1,6 @@
 //! The network of this computer for a `Fake`. Every address leads to this computer, so that a server here can stand for one out there.
 
-use luneo_beam_home::{Ask, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
+use flyback_home::{Ask, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{ErrorKind, Read, Write},

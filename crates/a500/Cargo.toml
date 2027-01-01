@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-a500"
+name = "flyback-a500"
 description = "Amiga 500 whose processor and chips share the bus clock by clock, without the standard library"
 version.workspace = true
 edition.workspace = true
@@ -8,4 +8,4 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-modem = { path = "../modem" }
+flyback-modem = { path = "../modem" }

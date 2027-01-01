@@ -6,7 +6,7 @@ mod keys;
 
 use alloc::{sync::Arc, vec, vec::Vec};
 
-use luneo_beam_term::font::{self, DOTS};
+use flyback_term::font::{self, DOTS};
 
 pub use entry::{Entry, Typed};
 pub use keys::{Taps, button};

@@ -1,9 +1,9 @@
-//! One volume of a medium, as a card with one partition: `luneo_beam_files::Files` can't reach anything else.
+//! One volume of a medium, as a card with one partition: `flyback_files::Files` can't reach anything else.
 
 use crate::{Disk, Error};
 use alloc::rc::Rc;
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::Device;
+use flyback_files::Device;
 
 /// Blocks in one step of whoever uses the files.
 const MANY: usize = 64;

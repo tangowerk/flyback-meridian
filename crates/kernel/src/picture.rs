@@ -4,8 +4,8 @@ use crate::audio::Audio;
 use crate::display::Display;
 use crate::fb::PAGES;
 use crate::{global::Global, time};
-use luneo_beam_menu::{Count, Settings};
-use luneo_beam_proto::{Assembler, BlockInfo, Encoding, Error, MAX_BLOCK, Mode, Packet, PixelFormat, dither, lz4};
+use flyback_menu::{Count, Settings};
+use flyback_proto::{Assembler, BlockInfo, Encoding, Error, MAX_BLOCK, Mode, Packet, PixelFormat, dither, lz4};
 
 /// Blocks in flight at the same time.
 const SLOTS: usize = 8;

@@ -9,7 +9,7 @@ use crate::exwork::{Open, Tail};
 use crate::{Device, Result};
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 /// Blocks of the bitmap and the table that are remembered, and how many may wait to be written.
 const TABLES: usize = 64;

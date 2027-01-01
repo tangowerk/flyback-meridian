@@ -1,7 +1,7 @@
 //! Games in .zips made here: what comes out is what was packed, whoever asks for it and however many .zips it is in, or it is said why not.
 
-use luneo_beam_games::{Inside, Look, Out, System, Unzip, member, members};
-use luneo_beam_zip::{Entry, Fault};
+use flyback_games::{Inside, Look, Out, System, Unzip, member, members};
+use flyback_zip::{Entry, Fault};
 use miniz_oxide::deflate::compress_to_vec;
 
 fn sum(data: &[u8]) -> u32 {

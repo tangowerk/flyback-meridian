@@ -2,8 +2,8 @@
 //! at all. What it says is not believed: names are looked up here, and nothing leads into the network at home.
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Calling, Caller, Door, Ipv4Addr, LineId, May, Net, News, SocketAddrV4, Stage, Use, Way, Why, dns::{self, Message}};
-pub use luneo_beam_home::is_outside;
+use flyback_home::{Calling, Caller, Door, Ipv4Addr, LineId, May, Net, News, SocketAddrV4, Stage, Use, Way, Why, dns::{self, Message}};
+pub use flyback_home::is_outside;
 
 /// At a time. The shell has some for itself.
 pub const MOST_CALLS: usize = 6;

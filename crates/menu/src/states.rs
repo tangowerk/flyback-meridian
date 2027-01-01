@@ -5,8 +5,8 @@ use crate::column::aside;
 use crate::view::{LIGHT, View};
 use alloc::sync::Arc;
 use core::fmt;
-use luneo_beam_home::{Sheet, Zone, day};
-use luneo_beam_saves::{OWN, Thumb};
+use flyback_home::{Sheet, Zone, day};
+use flyback_saves::{OWN, Thumb};
 
 /// A state on the card.
 #[derive(Clone, Debug, PartialEq, Eq)]

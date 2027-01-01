@@ -1,4 +1,4 @@
-use luneo_beam_update::{Action, Error, HEADER, MAX_CONFIG, SigningKey, Update, app, apps};
+use flyback_update::{Action, Error, HEADER, MAX_CONFIG, SigningKey, Update, app, apps};
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -78,9 +78,9 @@ fn refuses_wrong_lengths_even_when_signed() {
 #[test]
 fn build_of_a_package() {
     let good = package(&UPDATE, &key(1));
-    assert_eq!(luneo_beam_update::build(&good), Some(UPDATE.build));
-    assert_eq!(luneo_beam_update::build(&good[..HEADER]), None);
-    assert_eq!(luneo_beam_update::build(b"something else"), None);
+    assert_eq!(flyback_update::build(&good), Some(UPDATE.build));
+    assert_eq!(flyback_update::build(&good[..HEADER]), None);
+    assert_eq!(flyback_update::build(b"something else"), None);
 }
 
 #[test]
@@ -88,9 +88,9 @@ fn public_key_as_text() {
     let public = key(1).verifying_key().to_bytes();
     let text: String = public.iter().map(|b| format!("{b:02x}")).collect();
     for good in [text.clone(), format!("{text}\n"), format!("  {}\r\n", text.to_uppercase())] {
-        assert_eq!(luneo_beam_update::public_key(good.as_bytes()), Some(public));
+        assert_eq!(flyback_update::public_key(good.as_bytes()), Some(public));
     }
     for bad in ["", "\n", &text[1..], &format!("{text}0"), &text.replacen(&text[..1], "g", 1), &format!("{} {}", &text[..32], &text[32..])] {
-        assert_eq!(luneo_beam_update::public_key(bad.as_bytes()), None, "{bad:?}");
+        assert_eq!(flyback_update::public_key(bad.as_bytes()), None, "{bad:?}");
     }
 }

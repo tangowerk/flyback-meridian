@@ -5,7 +5,7 @@ mod cases;
 mod machine;
 
 use cases::Random;
-use luneo_beam_m68040::Cpu;
+use flyback_m68040::Cpu;
 use machine::*;
 
 /// How many programs: more with the variable of this name, for a long search.

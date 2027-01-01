@@ -3,8 +3,8 @@
 
 use crate::{Found, List, MOST, Place, licence, line, name_of, size, size_of, words_of, year};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
-use luneo_beam_classic::text::decode;
-use luneo_beam_web::{Json, Url, encode};
+use flyback_classic::text::decode;
+use flyback_web::{Json, Url, encode};
 
 /// Lines of the text that count.
 const MOST_SOURCES: usize = 40;

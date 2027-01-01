@@ -1,7 +1,7 @@
 //! Saved states on the SD card: what is in such a file, and where on the card it lies.
 //!
 //! A state is written while its game runs on, many blocks at a time and past the file system. That only knows the file's
-//! room, which is made once (`reserve` of luneo-beam-files): from then on nothing but the file's own blocks changes, so that a power cut
+//! room, which is made once (`reserve` of flyback-files): from then on nothing but the file's own blocks changes, so that a power cut
 //! can damage a state but never the card.
 #![no_std]
 #![forbid(unsafe_code)]

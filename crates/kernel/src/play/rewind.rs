@@ -3,7 +3,7 @@
 
 use crate::{println, time};
 use alloc::{format, string::String};
-use luneo_beam_emu::ask::{CanGoBack, Ran, Run};
+use flyback_emu::ask::{CanGoBack, Ran, Run};
 
 /// Keys that say so, as long as they are held.
 pub const FORWARD: u8 = 1;

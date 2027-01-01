@@ -3,7 +3,7 @@
 
 use super::Act;
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_tty::Key;
+use flyback_tty::Key;
 
 /// What happens when it is answered.
 #[derive(Clone, Debug, PartialEq, Eq)]

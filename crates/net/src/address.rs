@@ -2,7 +2,7 @@
 //! keeps a new one. All that holds an address follows from what `poll` tells.
 
 use alloc::{boxed::Box, format, string::String, vec::Vec};
-use luneo_beam_home::{Door, Fixed, Kept, Link, Move, TRIAL_US, Trial, is_name};
+use flyback_home::{Door, Fixed, Kept, Link, Move, TRIAL_US, Trial, is_name};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::socket::dhcpv4;
 use smoltcp::time::Duration;

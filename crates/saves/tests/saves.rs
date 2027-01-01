@@ -1,4 +1,4 @@
-use luneo_beam_saves::*;
+use flyback_saves::*;
 
 fn a_head(state: usize) -> Head {
     Head { game: 0x1234_5678_9ABC_DEF0, number: 7, time: 1_798_471_502, title: "Müllers Mühle".into(), state }

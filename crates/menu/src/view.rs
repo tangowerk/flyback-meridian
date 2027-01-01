@@ -7,9 +7,9 @@ use crate::{Button, Image, column::Rail, icons::Icon};
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use core::ops::Range;
-use luneo_beam_gpu::Look;
-use luneo_beam_home::BarSpot;
-use luneo_beam_saves::{THUMB, Thumb};
+use flyback_gpu::Look;
+use flyback_home::BarSpot;
+use flyback_saves::{THUMB, Thumb};
 
 pub(crate) static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
 pub const LETTER: i32 = 8;

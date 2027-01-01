@@ -18,8 +18,8 @@ pub use calls::*;
 
 use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
 use core::mem;
-use luneo_beam_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, NO_ANSWER, Net, News, PACKET, REFUSED, Reply, SocketAddrV4, Stage, Way, Why};
-use luneo_beam_remote::{Caller, State};
+use flyback_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, NO_ANSWER, Net, News, PACKET, REFUSED, Reply, SocketAddrV4, Stage, Way, Why};
+use flyback_remote::{Caller, State};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::socket::{raw, tcp, udp};
@@ -168,7 +168,7 @@ impl Cable {
             && let Some(key) = caller.met
         {
             door.hosts.retain(|h| h.name != ssh.name);
-            door.hosts.push(Host { name: ssh.name.clone(), key, print: luneo_beam_remote::print(&key) });
+            door.hosts.push(Host { name: ssh.name.clone(), key, print: flyback_remote::print(&key) });
             door.hosts_changed = true;
         }
         if *caller.state() == State::Calls {
@@ -720,4 +720,4 @@ impl Net for Lines {
 }
 
 // The buffers of every line together stay small beside the 112 MB of the kernel's heap.
-const _: () = assert!(MOST_LINES * (RECEIVE + SEND + 2 * UNREAD + luneo_beam_secure::MOST_PART) < 4 << 20 && MOST_LINES <= luneo_beam_secure::MOST_CALLS && mem::size_of::<Cable>() < 512);
+const _: () = assert!(MOST_LINES * (RECEIVE + SEND + 2 * UNREAD + flyback_secure::MOST_PART) < 4 << 20 && MOST_LINES <= flyback_secure::MOST_CALLS && mem::size_of::<Cable>() < 512);

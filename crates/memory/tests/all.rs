@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 
 // So that they are linked.
-use luneo_beam_memory as _;
+use flyback_memory as _;
 
 unsafe extern "C" {
     fn beam_memcpy(to: *mut u8, from: *const u8, len: usize) -> *mut u8;

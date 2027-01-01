@@ -1,6 +1,6 @@
 //! A picture of two fields for a TV set, see `amiga::laced`: the disk `laced.adf`, and as `laced.ppm` what it looks like when both are there. laced FOLDER
-use luneo_beam_emu::{Alone, Emulator, Field, Input, System, lace::weave};
-use luneo_beam_emu_check::{amiga, roms};
+use flyback_emu::{Alone, Emulator, Field, Input, System, lace::weave};
+use flyback_emu_check::{amiga, roms};
 
 fn main() -> std::io::Result<()> {
     let folder = std::path::PathBuf::from(std::env::args().nth(1).expect("a folder"));

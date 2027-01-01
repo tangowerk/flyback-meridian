@@ -2,7 +2,7 @@
 
 use alloc::format;
 
-use luneo_beam_pc::Pc as Core;
+use flyback_pc::Pc as Core;
 
 use super::Pc;
 use crate::inside::{Value, Values};

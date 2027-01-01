@@ -13,7 +13,7 @@ use badline_core::c64::sid::{Mixer, Sid as Chip, SidModel, Voice};
 use badline_core::c64::sids::ExtraSid;
 use badline_core::cpu::{ANE_MAGIC_C64, Bus, Cpu, flags};
 use badline_core::state::{self, Field, MachineKind, Snap};
-use luneo_beam_tune::{Player as Tune, Song, Waves};
+use flyback_tune::{Player as Tune, Song, Waves};
 
 /// Cycles per second, per line, and lines: PAL and NTSC.
 const PAL: (u64, u32, u32) = (985_249, 63, 312);

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-keep"
+name = "flyback-keep"
 description = "The state of a machine as bytes and back"
 version.workspace = true
 edition.workspace = true

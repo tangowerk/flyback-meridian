@@ -2,7 +2,7 @@
 
 use alloc::{boxed::Box, vec::Vec};
 
-use luneo_beam_pc486::{Bus, Map, Planes, kept};
+use flyback_pc486::{Bus, Map, Planes, kept};
 
 use crate::clock::{self, Clock};
 use crate::disk::Disk;

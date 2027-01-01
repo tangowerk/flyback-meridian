@@ -3,7 +3,7 @@
 
 use std::{env, fs, sync::Mutex, sync::atomic::{AtomicUsize, Ordering}, time::Instant};
 
-use luneo_beam_nes::{Config, Nes, Region, buttons, palette};
+use flyback_nes::{Config, Nes, Region, buttons, palette};
 
 const ACROSS: usize = 12;
 

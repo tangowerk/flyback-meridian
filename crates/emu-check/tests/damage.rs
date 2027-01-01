@@ -1,10 +1,10 @@
 //! Damaged and cut off games: an error or a machine that runs somehow, never a panic. And a hard disk whose file is changed, shorter or gone.
 
 use badline_core::media::crt::{Chip, ChipKind, Crt};
-use luneo_beam_emu::{Emulator, Game, Input, Progress, System, JOURNAL, Told, Wish, sum};
-use luneo_beam_emu_check::amiga::{Kind, disk, extended, first_extended, hard_disk_user, ipf, scp};
-use luneo_beam_emu_check::ipf::{CAPS, SPS, mend};
-use luneo_beam_emu_check::{PROBE, roms, samples};
+use flyback_emu::{Emulator, Game, Input, Progress, System, JOURNAL, Told, Wish, sum};
+use flyback_emu_check::amiga::{Kind, disk, extended, first_extended, hard_disk_user, ipf, scp};
+use flyback_emu_check::ipf::{CAPS, SPS, mend};
+use flyback_emu_check::{PROBE, roms, samples};
 
 struct Random(u64);
 
@@ -33,7 +33,7 @@ fn rounds(few: u64) -> u64 {
     std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(few)
 }
 
-/// `FUZZ=5000 cargo test -p luneo-beam-emu-check --test damage` looks longer.
+/// `FUZZ=5000 cargo test -p flyback-emu-check --test damage` looks longer.
 #[test]
 fn damaged_games() {
     let mut cartridge = vec![0; 0x2000];

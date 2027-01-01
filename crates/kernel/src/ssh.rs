@@ -2,8 +2,8 @@
 
 use crate::time;
 use alloc::{string::{String, ToString}, vec};
-use luneo_beam_home::Door;
-use luneo_beam_remote::{LINES, PORT, Remote, Wire};
+use flyback_home::Door;
+use flyback_remote::{LINES, PORT, Remote, Wire};
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp::{Socket, SocketBuffer, State};
 use smoltcp::time::Duration;

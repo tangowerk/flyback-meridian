@@ -17,7 +17,7 @@ mod stroke;
 use alloc::vec::Vec;
 use stroke::Stroke;
 
-/// What can be set. The start screen is luneo-beam-intro's, black needs nobody.
+/// What can be set. The start screen is flyback-intro's, black needs nobody.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Saver {
     Off,

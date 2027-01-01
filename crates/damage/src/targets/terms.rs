@@ -2,10 +2,10 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_home::{Block, Cells, Letters, Part, Transcript};
-use luneo_beam_tty::telnet::Telnet;
-use luneo_beam_tty::transfer::{Ear, File, News, Protocol, Transfer};
-use luneo_beam_tty::{Held, Key, Kind, Mouse, MouseAct, MouseButton, Terminal};
+use flyback_home::{Block, Cells, Letters, Part, Transcript};
+use flyback_tty::telnet::Telnet;
+use flyback_tty::transfer::{Ear, File, News, Protocol, Transfer};
+use flyback_tty::{Held, Key, Kind, Mouse, MouseAct, MouseButton, Terminal};
 
 pub const ALL: &[Target] = &[
     Target { name: "terminal", seeds: sequences, run: terminal, longest: 4 * KB, memory: 8 * MB, cases: 4000 },
@@ -183,20 +183,20 @@ fn cells() -> Vec<Vec<u8>> {
 
 /// The screen with any letters in any colours.
 fn cell(data: &[u8]) {
-    use luneo_beam_term::{Faces, Screen};
+    use flyback_term::{Faces, Screen};
     let mut input = Input(data);
     let (columns, rows, how) = (input.byte() as usize, input.byte() as usize, input.byte());
     let mut all = Vec::new();
     while !input.is_empty() {
         let letter = char::from_u32(u32::from(input.word()) | u32::from(input.byte() & 1) << 16).unwrap_or('?');
         let (ink, paper, more) = (input.byte(), input.byte(), input.byte());
-        all.push(luneo_beam_home::Cell { letter, ink, paper, underline: more & 1 != 0, blink: more & 2 != 0 });
+        all.push(flyback_home::Cell { letter, ink, paper, underline: more & 1 != 0, blink: more & 2 != 0 });
     }
     let letters = [Letters::Ansi, Letters::Petscii, Letters::Topaz][how as usize % 3];
     let cells = Cells { columns, rows, cells: all, colours: vec![0xFF_FFFF, 0xFF], border: 7, letters, cursor: Some((how as usize, how as usize)), status: Vec::new(), open: how & 8 != 0 };
     let mut t = Transcript::default();
     t.blocks.push(Block { parts: vec![Part::Cells(std::sync::Arc::new(cells))], ..Default::default() });
-    for (_, mode) in luneo_beam_proto::Mode::PRESETS.into_iter().skip(how as usize / 64).step_by(4) {
+    for (_, mode) in flyback_proto::Mode::PRESETS.into_iter().skip(how as usize / 64).step_by(4) {
         let mut screen = Screen::new(mode, how & 16 != 0, std::sync::Arc::new(Faces::default()));
         screen.show(&t, 1000);
         let mut line = vec![0; mode.width()];

@@ -1,6 +1,6 @@
 //! Cut, damaged and made-up files: an error or an odd picture, never a panic, no more memory than there is, and no step that takes long.
 
-use luneo_beam_pictures::{Decoder, Fault, Goal, Picture, look};
+use flyback_pictures::{Decoder, Fault, Goal, Picture, look};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -95,7 +95,7 @@ fn cut_files() {
     }
 }
 
-/// `FUZZ=1000000 cargo test -p luneo-beam-pictures --test damage damaged -- --nocapture` looks longer.
+/// `FUZZ=1000000 cargo test -p flyback-pictures --test damage damaged -- --nocapture` looks longer.
 #[test]
 fn damaged_files() {
     let rounds = std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(4000);

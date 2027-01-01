@@ -1,4 +1,4 @@
-//! The graphics chip for apps from files: an app that says it needs it (`luneo_beam_app::CHIP`) makes its own programs and lists, and lets the chip do them
+//! The graphics chip for apps from files: an app that says it needs it (`flyback_package::CHIP`) makes its own programs and lists, and lets the chip do them
 //! with `svc #2` (boot.s), x0: where `emu::Draw`s are, x1: how many. It comes back when all of them are done.
 //!
 //! Nothing in a list is believed, nor looked at: the chip only sees the app's room, but for its code and constants, through its MMU with a table of ours
@@ -10,7 +10,7 @@ use crate::{chip_map, cores, time, v3d::{Run, Work}};
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use core::task::Poll;
-use luneo_beam_emu::{DRAWS, Draw};
+use flyback_emu::{DRAWS, Draw};
 
 /// The room whose app may use it, or NOBODY.
 static LENT: AtomicUsize = AtomicUsize::new(NOBODY);

@@ -1,12 +1,12 @@
-//! Games in .zips: reads them, a `.zip` as a whole and in pieces of a turn, and lets `luneo_beam_games` unpack them. Whoever only wants to know what
+//! Games in .zips: reads them, a `.zip` as a whole and in pieces of a turn, and lets `flyback_games` unpack them. Whoever only wants to know what
 //! is in one gets the end of the file read.
 
 use crate::{card::{Shelf, User}, play::{fetch, most}, println, time};
 use alloc::{string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_games::{self as games, Load, Member, Out, Stored, Unzip};
-use luneo_beam_home::{Entry, Fault, Kind};
-use luneo_beam_zip as zip;
+use flyback_games::{self as games, Load, Member, Out, Stored, Unzip};
+use flyback_home::{Entry, Fault, Kind};
+use flyback_zip as zip;
 
 /// Of a turn, for unpacking.
 const PIECE_US: u64 = 400;

@@ -15,9 +15,9 @@ use crate::{
     work::{Ctx, Found, Res, says},
 };
 use alloc::{collections::{BTreeMap, VecDeque}, format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_files::is_name;
-use luneo_beam_home::{Fault, News, Stage};
-use luneo_beam_sftp::{About, Answer, Ask, Client, END, PIECE};
+use flyback_files::is_name;
+use flyback_home::{Fault, News, Stage};
+use flyback_sftp::{About, Answer, Ask, Client, END, PIECE};
 
 const SILENT_US: u64 = 60 * SECOND;
 const TELL_US: u64 = SECOND / 4;
@@ -142,7 +142,7 @@ impl<'a> Line<'a> {
 
     fn no(&self, path: &str, answer: Answer) -> String {
         match answer {
-            Answer::Status(luneo_beam_sftp::NOT_FOUND, _) => self.says(path, "not found"),
+            Answer::Status(flyback_sftp::NOT_FOUND, _) => self.says(path, "not found"),
             Answer::Status(3, _) => self.says(path, "it isn't allowed"),
             Answer::Status(_, words) if !words.is_empty() => self.says(path, &words),
             _ => self.says(path, "it doesn't work there"),
@@ -166,7 +166,7 @@ impl<'a> Line<'a> {
     async fn look(&mut self, path: &str) -> Res<Option<About>> {
         match self.ask(Ask::Look(path)).await? {
             Answer::About(about) => Ok(Some(about)),
-            Answer::Status(luneo_beam_sftp::NOT_FOUND, _) => Ok(None),
+            Answer::Status(flyback_sftp::NOT_FOUND, _) => Ok(None),
             other => Err(self.no(path, other)),
         }
     }

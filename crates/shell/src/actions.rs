@@ -8,7 +8,7 @@ use crate::{
     work::Target,
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Guest, Kind};
+use flyback_home::{Guest, Kind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {

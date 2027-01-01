@@ -4,8 +4,8 @@
 
 use std::io::{Seek, Write};
 
-use luneo_beam_app::{App, CHIP, COMMANDS, DIAL, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
-use luneo_beam_emu::{Emulator, Input, Roms, System};
+use flyback_package::{App, CHIP, COMMANDS, DIAL, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
+use flyback_emu::{Emulator, Input, Roms, System};
 
 const LICENCE: &str = "GPL-3.0-only\nCopyright (C) 2026 tangowerk\nSource and licence: https://github.com/tangowerk/luneo-beam\n";
 /// Pixels, at most, and pictures until something is to be seen.
@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let name = folder.to_uppercase();
         if folder == COMMANDS {
             // The shell runs it like programs that people bring (crates/process): as it is, where others have constants.
-            luneo_beam_process::check(&elf)?;
+            flyback_process::check(&elf)?;
             let out = write(&Parts { name: &name, title: "Commands of the shell", version, build: build.parse()?, licence: LICENCE, needs: HELPER, code: &[0; 4], constants: &elf, ..Parts::default() })?;
             println!("{folder} {version}: {} KB", out.len().div_ceil(1024));
             return Ok(std::fs::write(file, &out)?);
@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let App { parts, plan } = App::read(&out)?;
     println!(
         "{name} {version}: {} KB, code {}, constants {}, data {}, picture {}x{}, {} MB left for it{}", out.len().div_ceil(1024), parts.code.len(), parts.constants.len(), parts.data.len() + parts.zeros,
-        picture_size.0, picture_size.1, (plan.made().start * luneo_beam_app::BLOCK - plan.heap) >> 20,
+        picture_size.0, picture_size.1, (plan.made().start * flyback_package::BLOCK - plan.heap) >> 20,
         if needs & SMALL != 0 { format!(", {} KB in a small room", (plan.small_end() - plan.heap) >> 10) } else { String::new() },
     );
     let mut to = std::fs::File::create(file)?;
@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Of its first pictures, smaller: each pixel is the mean of what was there.
-fn picture(system: System) -> Result<(Vec<u8>, (u16, u16)), luneo_beam_emu::Error> {
+fn picture(system: System) -> Result<(Vec<u8>, (u16, u16)), flyback_emu::Error> {
     // What a machine shows is its ROM's, which isn't here.
     if !system.about().alone || !system.roms().is_empty() {
         return Ok((Vec::new(), (0, 0)));
@@ -75,7 +75,7 @@ fn picture(system: System) -> Result<(Vec<u8>, (u16, u16)), luneo_beam_emu::Erro
         let file = std::fs::read(format!("crates/apps/{}.ppm", system.folder())).unwrap_or_default();
         let (width, height) = (SIDE, SIDE * 3 / 4);
         let pixels = file.strip_prefix(format!("P6\n{width} {height}\n255\n").as_bytes()).filter(|p| p.len() == width * height * 3);
-        return Ok((pixels.ok_or_else(|| luneo_beam_emu::Error::Game("its picture isn't one".into()))?.to_vec(), (width as u16, height as u16)));
+        return Ok((pixels.ok_or_else(|| flyback_emu::Error::Game("its picture isn't one".into()))?.to_vec(), (width as u16, height as u16)));
     }
     let mut machine = Emulator::load(system, "", &[], &Roms::default(), 0, None)?;
     (0..WAIT).for_each(|_| machine.run_frame(&Input::default(), &mut Vec::new()));

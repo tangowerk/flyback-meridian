@@ -45,7 +45,7 @@ there = {re.sub(r"\.llvm\.\d+$", "", line.split()[-1]) for program in programs f
 present = len(names & there)
 about = profile.parent / "made-by.txt"
 if note:
-    if lost := {name for _, name in crates(names) - crates(there)} - {"luneo_beam_emu_check"}:
+    if lost := {name for _, name in crates(names) - crates(there)} - {"flyback_emu_check"}:
         sys.exit(f"the profile has functions of {', '.join(sorted(lost))} that nothing has that was built with it: were names made differently?")
     before = present
     about.write_text(f"{about.read_text().splitlines()[0]}\n{present} of its {len(names)} functions are in what is built with it by name\n")

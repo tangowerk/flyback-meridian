@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{BarSpot, Kind, Part, Place, Transcript};
-use luneo_beam_shell::{Button, Key};
+use flyback_home::{BarSpot, Kind, Part, Place, Transcript};
+use flyback_shell::{Button, Key};
 
 /// Without optimization functions that call themselves need much more of the stack.
 fn deep(test: fn()) {
@@ -113,13 +113,13 @@ fn anything(seed: u64) {
             let t = d.shell.transcript();
             assert!(t.cursor <= t.typing.chars().count());
             if let Some(open) = &t.bar.open {
-                assert!(t.bar.called && open.title < t.bar.titles.len() && open.mark.is_none_or(|m| open.entries[m].kind == luneo_beam_home::bar::Kind::Choice));
+                assert!(t.bar.called && open.title < t.bar.titles.len() && open.mark.is_none_or(|m| open.entries[m].kind == flyback_home::bar::Kind::Choice));
             }
             if let Some(f) = t.focus {
                 assert!(f.choice < t.blocks[f.block].parts[f.part].choices(), "{f:?}");
             }
             for page in t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Page(p) = p { Some(p) } else { None }) {
-                let width = |l: &[luneo_beam_home::Span]| l.iter().map(|s| s.text.chars().count()).sum::<usize>();
+                let width = |l: &[flyback_home::Span]| l.iter().map(|s| s.text.chars().count()).sum::<usize>();
                 let (rows, columns) = if page.whole { (30, 80) } else { (26, 78) };
                 assert!(page.rows.len() <= rows && page.rows.iter().all(|r| width(&r.line) <= columns && r.marked.end <= columns));
                 assert!(page.cursor.is_none_or(|(row, column)| row < page.rows.len() + page.status.len() && column < 80));
@@ -161,7 +161,7 @@ fn anything(seed: u64) {
     }
 }
 
-/// The time of a turn, with much to do. `cargo test --release -p luneo-beam-shell -- --ignored --nocapture time`
+/// The time of a turn, with much to do. `cargo test --release -p flyback-shell -- --ignored --nocapture time`
 #[test]
 #[ignore]
 fn time_of_a_turn() {

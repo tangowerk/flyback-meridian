@@ -1,8 +1,8 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Place, Point, Row, Span, Stands, Transcript};
-use luneo_beam_home::bar::{Entry, Hanging, Kind};
+use flyback_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Place, Point, Row, Span, Stands, Transcript};
+use flyback_home::bar::{Entry, Hanging, Kind};
 
 pub const NAMES: [&str; 15] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64", "marked"];
 

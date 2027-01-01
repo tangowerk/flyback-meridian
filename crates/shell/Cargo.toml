@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-shell"
+name = "flyback-shell"
 description = "The shell of luneo-beam's own system: a line to type on, commands, and answers that stay alive"
 version.workspace = true
 edition.workspace = true
@@ -7,25 +7,25 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-beam-app = { path = "../beam-app", default-features = false }
-luneo-beam-app = { path = "../app" }
-luneo-beam-catalog = { path = "../catalog" }
-luneo-beam-classic = { path = "../classic" }
-luneo-beam-files = { path = "../files" }
-luneo-beam-games = { path = "../games" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-modem = { path = "../modem" }
-luneo-beam-pictures = { path = "../pictures" }
-luneo-beam-sftp = { path = "../sftp" }
-luneo-beam-story = { path = "../story" }
-luneo-beam-systems = { path = "../systems" }
-luneo-beam-tty = { path = "../tty" }
-luneo-beam-web = { path = "../web" }
-luneo-beam-zip = { path = "../zip" }
+flyback-app = { path = "../flyback-app", default-features = false }
+flyback-package = { path = "../app" }
+flyback-catalog = { path = "../catalog" }
+flyback-classic = { path = "../classic" }
+flyback-files = { path = "../files" }
+flyback-games = { path = "../games" }
+flyback-home = { path = "../home" }
+flyback-modem = { path = "../modem" }
+flyback-pictures = { path = "../pictures" }
+flyback-sftp = { path = "../sftp" }
+flyback-story = { path = "../story" }
+flyback-systems = { path = "../systems" }
+flyback-tty = { path = "../tty" }
+flyback-web = { path = "../web" }
+flyback-zip = { path = "../zip" }
 sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
-luneo-beam-pc = { path = "../pc" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-term = { path = "../term" }
+flyback-pc = { path = "../pc" }
+flyback-proto = { path = "../proto" }
+flyback-term = { path = "../term" }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

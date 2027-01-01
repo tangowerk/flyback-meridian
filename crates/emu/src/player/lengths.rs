@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::Told;
 
 /// Where it may be.
-const PLACES: &[&str] = luneo_beam_systems::System::Player.known().shared;
+const PLACES: &[&str] = flyback_systems::System::Player.known().shared;
 /// Of the list at once: it is looked through within a picture.
 pub const PIECE: usize = 64 << 10;
 /// More than a line for 256 tunes.

@@ -2,15 +2,15 @@
 
 use super::{KB, MB, pieces};
 use crate::Target;
-use luneo_beam_games::{Unzip, member, members};
-use luneo_beam_menu::{PART, Settings};
-use luneo_beam_home::dns;
-use luneo_beam_saves as saves;
-use luneo_beam_storage::home;
+use flyback_games::{Unzip, member, members};
+use flyback_menu::{PART, Settings};
+use flyback_home::dns;
+use flyback_saves as saves;
+use flyback_storage::home;
 use ed25519_dalek::Signer;
-use luneo_beam_update::{Action, SigningKey, Update};
-use luneo_beam_web::{Icy, Item, Json, Reader, Url, encode, plain, read_list, write_list};
-use luneo_beam_zip::{Look, Stream, Unpack, cpio, gzip, tar, write::Zip};
+use flyback_update::{Action, SigningKey, Update};
+use flyback_web::{Icy, Item, Json, Reader, Url, encode, plain, read_list, write_list};
+use flyback_zip::{Look, Stream, Unpack, cpio, gzip, tar, write::Zip};
 
 pub const ALL: &[Target] = &[
     Target { name: "zip", seeds: zips, run: zip, longest: 8 * KB, memory: 24 * MB, cases: 4000 },
@@ -259,20 +259,20 @@ fn state(data: &[u8]) {
 }
 
 fn apps() -> Vec<Vec<u8>> {
-    let parts = |makes_code| luneo_beam_app::Parts {
+    let parts = |makes_code| flyback_package::Parts {
         name: "EXAMPLE", title: "An example", version: "1.0", build: 77, picture: &[9; 48], picture_size: (4, 4), licence: "None", entry: 4, code: &[1; 400], constants: &[2; 300], data: &[3; 100], zeros: 5000, makes_code, ..Default::default()
     };
-    vec![luneo_beam_app::write(&parts(false)).unwrap(), luneo_beam_app::write(&parts(true)).unwrap()]
+    vec![flyback_package::write(&parts(false)).unwrap(), flyback_package::write(&parts(true)).unwrap()]
 }
 
 fn app(data: &[u8]) {
-    use luneo_beam_app::{App, Head, choice, contract, elf};
+    use flyback_package::{App, Head, choice, contract, elf};
     _ = contract(data);
     if let Ok(h) = Head::read(data) {
         _ = (h.own_at(), h.whole());
     }
     let mut data = data.to_vec();
-    if data.len() >= luneo_beam_app::HEAD {
+    if data.len() >= flyback_package::HEAD {
         // The sum is of all that belongs to the program.
         let end = Head::read(&data).map_or(data.len(), |h| (h.whole() as usize).min(data.len()));
         let part = |h: u64, d: &[u8]| sum((h ^ d.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29), d);
@@ -321,7 +321,7 @@ fn updates() -> Vec<Vec<u8>> {
 
 /// With a signature that is right again: what has none ends there.
 fn update(data: &[u8]) {
-    use luneo_beam_update as u;
+    use flyback_update as u;
     let key = SigningKey::from_bytes(&[7; 32]);
     _ = (u::build(data), u::app(data), u::is_for_qemu(data));
     let mut data = data.to_vec();
@@ -352,31 +352,31 @@ fn texts() -> Vec<Vec<u8>> {
 }
 
 fn text(data: &[u8]) {
-    use luneo_beam_update::config;
+    use flyback_update::config;
     _ = (config::kernel(data), config::build(data), config::start(data), config::output(data), config::receive(data), config::name(data), config::is_fast(data), config::is_by_hand(data));
-    let mut out = [0; luneo_beam_update::MAX_CONFIG];
+    let mut out = [0; flyback_update::MAX_CONFIG];
     _ = config::with_clock(data, Some(1), &mut out);
     _ = config::with_clock(data, None, &mut out);
     _ = config::with_output(data, Some("hdmi"), &mut out);
     _ = config::make(data, 1, 77, Some("a start"), &mut out);
-    luneo_beam_update::public_key(data);
+    flyback_update::public_key(data);
     _ = home::Mark::read(data).map(|m| m.text());
     home::Moved::read(data).number(5);
     let list = read_list(data);
     assert!(list.len() <= 1000);
     write_list(&list);
     let Ok(text) = str::from_utf8(data) else { return };
-    let kept = luneo_beam_home::Kept::read(text);
-    assert_eq!(luneo_beam_home::Kept::read(&kept.text()), kept);
+    let kept = flyback_home::Kept::read(text);
+    assert_eq!(flyback_home::Kept::read(&kept.text()), kept);
     assert!(kept.fixed.is_none_or(|f| f.check().is_ok()));
-    let (known, off) = luneo_beam_remote::keys::read(text);
-    assert_eq!(luneo_beam_remote::keys::read(&luneo_beam_remote::keys::write(&known, off)).0, known);
-    luneo_beam_remote::keys::write_hosts(&luneo_beam_remote::keys::read_hosts(text));
-    let shares = luneo_beam_remote::shares::read(text);
-    luneo_beam_remote::shares::write(&shares);
+    let (known, off) = flyback_remote::keys::read(text);
+    assert_eq!(flyback_remote::keys::read(&flyback_remote::keys::write(&known, off)).0, known);
+    flyback_remote::keys::write_hosts(&flyback_remote::keys::read_hosts(text));
+    let shares = flyback_remote::shares::read(text);
+    flyback_remote::shares::write(&shares);
     encode(text);
     plain(text, 40);
-    _ = luneo_beam_update::apps(text).map(|(_, a)| a.count());
+    _ = flyback_update::apps(text).map(|(_, a)| a.count());
     let mut lines = text.lines();
     if let Ok(url) = Url::parse(lines.next().unwrap_or("")) {
         assert_eq!(Url::parse(&url.to_string()).as_ref().map(ToString::to_string), Ok(url.to_string()));

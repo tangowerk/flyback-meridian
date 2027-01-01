@@ -7,18 +7,18 @@ use alloc::{collections::VecDeque, format, rc::Rc, string::String, sync::Arc, ve
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{System, answer::MOST_STATE};
-use luneo_beam_files::LOST;
-use luneo_beam_games::{Files, Library, Load, State, Stored};
-use luneo_beam_files::wait;
-use luneo_beam_home::{Answer, Fault, Kept, Kind, MOST_KEPT, Make, places};
-use luneo_beam_menu::{FILE_LEN, Settings};
-use luneo_beam_proto as proto;
-use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
+use flyback_emu::{System, answer::MOST_STATE};
+use flyback_files::LOST;
+use flyback_games::{Files, Library, Load, State, Stored};
+use flyback_files::wait;
+use flyback_home::{Answer, Fault, Kept, Kind, MOST_KEPT, Make, places};
+use flyback_menu::{FILE_LEN, Settings};
+use flyback_proto as proto;
+use flyback_saves::{BLOCK, Check, HEAD, Room, Run, head};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, ShortFileName, TimeSource, Timestamp, VolumeIdx, VolumeManager};
-use luneo_beam_storage::home::{self, Home, Mark, Moved};
-use luneo_beam_signal::output::Output;
-use luneo_beam_update::{MAX_CONFIG, Update, config};
+use flyback_storage::home::{self, Home, Mark, Moved};
+use flyback_signal::output::Output;
+use flyback_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = if cfg!(feature = "seat-test") { "SEATTEST.TXT" } else { "CONFIG.TXT" };
 const TRIAL: &str = "TRYBOOT.TXT";
@@ -62,7 +62,7 @@ impl TimeSource for Clock {
             // Entries of embedded-sdmmc can't be without a date.
             0 => Timestamp { year_since_1970: 56, zero_indexed_month: 0, zero_indexed_day: 0, hours: 0, minutes: 0, seconds: 0 },
             now => {
-                let [day, clock] = luneo_beam_files::dos_time(now);
+                let [day, clock] = flyback_files::dos_time(now);
                 Timestamp::from_fat(day, clock)
             }
         }
@@ -140,11 +140,11 @@ fn write_kernel(name: &str, data: &[u8]) -> Result<(), Error> {
     let mut faults = 0;
     loop {
         // Each one starts the card, which forgets what was read and ends what others write.
-        return match luneo_beam_files::exchange(|| Card::new().map(Medium::Card).map_err(Trouble::Card), restart::watchdog, (date::now(), date::zone()), NEW_KERNEL, &name, data) {
+        return match flyback_files::exchange(|| Card::new().map(Medium::Card).map_err(Trouble::Card), restart::watchdog, (date::now(), date::zone()), NEW_KERNEL, &name, data) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Error::Verify),
-            Err(luneo_beam_files::Error::Fault(why)) => Err(Error::Fault(why)),
-            Err(luneo_beam_files::Error::Card(why)) => {
+            Err(flyback_files::Error::Fault(why)) => Err(Error::Fault(why)),
+            Err(flyback_files::Error::Card(why)) => {
                 println!("card: {why}");
                 faults += 1;
                 if faults < TRIES {
@@ -301,7 +301,7 @@ pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
                 n => got += n,
             }
         }
-        Ok(Some(luneo_beam_update::public_key(&data[..got])))
+        Ok(Some(flyback_update::public_key(&data[..got])))
     });
     match found {
         Ok(None) | Err(Error::Card(_)) => Ok(None),
@@ -312,15 +312,15 @@ pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
 }
 
 /// The same for Beam's own files, with the writer that everything else on the card has: the other one takes a card's name for a folder with that name.
-fn with_files<T>(f: impl FnOnce(&mut Tree) -> Result<T, luneo_beam_files::Error<Trouble>>) -> Result<T, Error> {
+fn with_files<T>(f: impl FnOnce(&mut Tree) -> Result<T, flyback_files::Error<Trouble>>) -> Result<T, Error> {
     let mut files = Tree::new(Card::new().map(Medium::Card).map_err(Error::Card)?);
     files.set_time(date::now(), date::zone());
     let done = f(&mut files);
     seat::store().map_err(Error::Card)?;
     done.map_err(|why| match why {
-        luneo_beam_files::Error::Fault(why) => Error::Fault(why),
-        luneo_beam_files::Error::Card(Trouble::Card(why)) => Error::Card(why),
-        luneo_beam_files::Error::Card(Trouble::Stick(_)) => Error::Verify,
+        flyback_files::Error::Fault(why) => Error::Fault(why),
+        flyback_files::Error::Card(Trouble::Card(why)) => Error::Card(why),
+        flyback_files::Error::Card(Trouble::Stick(_)) => Error::Verify,
     })
 }
 
@@ -364,20 +364,20 @@ fn settings_are_here() {
 }
 
 /// The newest ones, in `/system` or where an older kernel has written them, and whether there are any in the old place.
-fn read_settings(files: &mut Tree) -> Result<(Settings, bool), luneo_beam_files::Error<Trouble>> {
+fn read_settings(files: &mut Tree) -> Result<(Settings, bool), flyback_files::Error<Trouble>> {
     let mut read = |paths: [&str; 2]| {
         let (mut data, mut lens) = ([[0; FILE_LEN]; 2], [None; 2]);
         for ((path, data), len) in paths.iter().zip(&mut data).zip(&mut lens) {
             // Those of older kernels are shorter.
             *len = match wait(|| files.read(path, 0, data)) {
-                Err(luneo_beam_files::Error::Fault(Fault::NotFound)) => None,
+                Err(flyback_files::Error::Fault(Fault::NotFound)) => None,
                 // The other one is whole.
-                Err(luneo_beam_files::Error::Fault(_)) => Some(0),
+                Err(flyback_files::Error::Fault(_)) => Some(0),
                 done => Some(done?),
             };
         }
         let [a, b] = lens.map(|len| len.unwrap_or(0));
-        Ok::<_, luneo_beam_files::Error<Trouble>>((Settings::newer([&data[0][..a], &data[1][..b]]), lens != [None; 2]))
+        Ok::<_, flyback_files::Error<Trouble>>((Settings::newer([&data[0][..a], &data[1][..b]]), lens != [None; 2]))
     };
     let ((new, has_new), (old, has_old)) = (read(places::SETTINGS)?, read(places::OLD_SETTINGS)?);
     let is_old = Settings::is_newer(old.as_ref(), new.as_ref());
@@ -392,10 +392,10 @@ fn read_settings(files: &mut Tree) -> Result<(Settings, bool), luneo_beam_files:
 }
 
 /// Also where an older kernel looks for them, as long as there are any, or no other place.
-fn write_settings(files: &mut Tree, settings: &Settings, has_old: bool) -> Result<(), luneo_beam_files::Error<Trouble>> {
+fn write_settings(files: &mut Tree, settings: &Settings, has_old: bool) -> Result<(), flyback_files::Error<Trouble>> {
     let (file, data) = (settings.file(), settings.write());
     let has_system = match wait(|| files.find(places::SYSTEM)) {
-        Err(luneo_beam_files::Error::Fault(Fault::NotFound)) => false,
+        Err(flyback_files::Error::Fault(Fault::NotFound)) => false,
         done => done.map(|_| true)?,
     };
     if has_system {
@@ -477,7 +477,7 @@ pub fn make(origin: restart::Origin) -> Make {
     };
     let text = started.as_ref().map(Config::text).unwrap_or_default();
     Make {
-        codename: luneo_beam_intro::release().into(),
+        codename: flyback_intro::release().into(),
         built: Some(config::build(text)).filter(|b| *b > 0),
         kernel: config::kernel(text).map_or("", |k| config::KERNELS[k]).into(),
         on_trial: origin == restart::Origin::Trial,
@@ -520,7 +520,7 @@ const SETTLED_US: u64 = 1_000_000;
 const BEHIND_US: u64 = 100_000;
 
 /// All files and folders on the card or on a stick, with long names.
-pub type Tree = luneo_beam_files::Files<Medium>;
+pub type Tree = flyback_files::Files<Medium>;
 
 /// Who asks for something in the card's folders: one at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -699,7 +699,7 @@ struct Scan {
     root: String,
     todo: Vec<Dir>,
     /// What is still to be looked at in the folder that was read last, and that folder.
-    found: vec::IntoIter<luneo_beam_files::Found>,
+    found: vec::IntoIter<flyback_files::Found>,
     at: Dir,
     games: usize,
     began: u64,
@@ -992,7 +992,7 @@ impl Shelf {
         Poll::Ready(Ok(self.remember(name, runs)))
     }
 
-    fn remember(&mut self, name: &str, runs: Vec<luneo_beam_files::Run>) -> usize {
+    fn remember(&mut self, name: &str, runs: Vec<flyback_files::Run>) -> usize {
         let room = Room(runs.into_iter().map(|(start, count)| Run { start, count }).collect());
         let blocks = room.blocks();
         println!("room for {name}: {blocks} blocks in {} pieces", room.0.len());
@@ -1145,7 +1145,7 @@ impl Shelf {
     }
 
     /// How much room is left, at once if that is noted on the card. Then it is counted while nobody needs the card, for the next one who asks.
-    pub fn free(&mut self, user: User) -> Answer<luneo_beam_home::Room> {
+    pub fn free(&mut self, user: User) -> Answer<flyback_home::Room> {
         let room = ready!(self.tree(user, |t| t.room_noted()))?;
         self.counts |= room.about;
         Poll::Ready(Ok(room))
@@ -1166,7 +1166,7 @@ impl Shelf {
     }
 
     /// Asks for something in the card's folders, for a piece of time. The same has to be asked again until there is an answer.
-    pub fn tree<T>(&mut self, user: User, mut ask: impl FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+    pub fn tree<T>(&mut self, user: User, mut ask: impl FnMut(&mut Tree) -> flyback_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
         // One at a time has the card.
         let others = user != self.user.0;
@@ -1200,7 +1200,7 @@ impl Shelf {
         answer
     }
 
-    fn ask_tree<T>(&mut self, budget: u64, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+    fn ask_tree<T>(&mut self, budget: u64, ask: &mut dyn FnMut(&mut Tree) -> flyback_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
         loop {
             if self.tree.is_none() || self.tree_of != sd::starts() {
@@ -1218,8 +1218,8 @@ impl Shelf {
                 Poll::Pending if !sd::take_waits() && time::micros() < now + budget => continue,
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Ok(done)) => Ok(done),
-                Poll::Ready(Err(luneo_beam_files::Error::Fault(why))) => Err(why),
-                Poll::Ready(Err(luneo_beam_files::Error::Card(e))) => {
+                Poll::Ready(Err(flyback_files::Error::Fault(why))) => Err(why),
+                Poll::Ready(Err(flyback_files::Error::Card(e))) => {
                     println!("card: {e:?}");
                     self.faults += 1;
                     if self.faults < TRIES && Card::new().is_ok() {
@@ -1235,7 +1235,7 @@ impl Shelf {
     }
 
     /// Like `tree` for a path, which may also be one on a stick or in the network: `ask` gets the path that it has there.
-    pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+    pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut At, &str) -> flyback_files::Answer<T, Trouble>) -> Answer<T> {
         let path = &*ready!(self.resolve(path))?;
         if let Some((name, rest)) = nas::split(path) {
             return self.nets.at(user as u32, name, rest, &mut ask);
@@ -1252,17 +1252,17 @@ impl Shelf {
     // Of what is asked most there is only one in the kernel each, not one for everybody who asks.
 
     #[inline(never)]
-    pub fn find(&mut self, user: User, path: &str) -> Answer<luneo_beam_files::Found> {
+    pub fn find(&mut self, user: User, path: &str) -> Answer<flyback_files::Found> {
         self.at(user, path, |t, p| t.find(p))
     }
 
     #[inline(never)]
-    pub fn list(&mut self, user: User, path: &str) -> Answer<Vec<luneo_beam_files::Found>> {
+    pub fn list(&mut self, user: User, path: &str) -> Answer<Vec<flyback_files::Found>> {
         self.at(user, path, |t, p| t.list(p))
     }
 
     /// Asks for something on a stick, which never keeps the turn waiting: what isn't there yet comes in a later one.
-    fn stick<T>(&mut self, user: User, i: usize, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+    fn stick<T>(&mut self, user: User, i: usize, ask: &mut dyn FnMut(&mut Tree) -> flyback_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
         // The next command goes to the device in another turn: it shouldn't wait for long.
         let end = now + self.budget().min(STICK_US);
@@ -1295,9 +1295,9 @@ impl Shelf {
                 (last.1, last.2) = (user, now);
                 if let Poll::Ready(done) = ask(&mut mount.files) {
                     break Poll::Ready(done.map_err(|e| match e {
-                        luneo_beam_files::Error::Fault(Fault::Full) => Fault::Other("the stick is full".into()),
-                        luneo_beam_files::Error::Fault(why) => why,
-                        luneo_beam_files::Error::Card(why) => Fault::Other(alloc::format!("/usb/{}: {why}", mount.name)),
+                        flyback_files::Error::Fault(Fault::Full) => Fault::Other("the stick is full".into()),
+                        flyback_files::Error::Fault(why) => why,
+                        flyback_files::Error::Card(why) => Fault::Other(alloc::format!("/usb/{}: {why}", mount.name)),
                     }));
                 }
             }
@@ -1360,7 +1360,7 @@ impl Shelf {
     }
 
     /// The number of the image of a hard disk at this path. A copy in the home has that of the original, and so its states and its journal.
-    pub fn whose(&self, found: &luneo_beam_files::Found, path: &str) -> u64 {
+    pub fn whose(&self, found: &flyback_files::Found, path: &str) -> u64 {
         let number = crate::play::whose(found, self.identity(path));
         // `moved` is empty on a card.
         if self.home.mount().unwrap_or(0) == self.volume(path) { self.moved.number(number) } else { number }
@@ -1565,7 +1565,7 @@ impl Shelf {
 
     fn files(&mut self) -> Result<&mut Files<Card>, GamesError> {
         if self.files.is_none() {
-            use luneo_beam_games::Error::Card as NoCard;
+            use flyback_games::Error::Card as NoCard;
             let no_card = |e| of_card(NoCard(e));
             let files = match Files::new(Card::started().map_err(no_card)?) {
                 // Another card, that nobody has started yet.
@@ -1636,19 +1636,19 @@ impl Shelf {
                 Poll::Ready(Ok(n)) => Ok(load.add(n)),
                 Poll::Ready(Err(why)) => {
                     println!("{why}");
-                    Err(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Read)))
+                    Err(GamesError::Card(Trouble::Stick(flyback_storage::Error::Read)))
                 }
             };
         }
         let there = self.sticks.mounts.borrow().iter().position(|m| m.mount == stored.volume);
-        let i = there.ok_or(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Gone)))?;
+        let i = there.ok_or(GamesError::Card(Trouble::Stick(flyback_storage::Error::Gone)))?;
         match self.stick(User::Play, i, &mut |t| t.contents(stored.cluster, stored.size.into(), got, &mut rest[..n])) {
             Poll::Pending => Ok(false),
             Poll::Ready(Ok(0)) => Err(GamesError::Damaged),
             Poll::Ready(Ok(n)) => Ok(load.add(n)),
             Poll::Ready(Err(why)) => {
                 println!("{why}");
-                Err(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Read)))
+                Err(GamesError::Card(Trouble::Stick(flyback_storage::Error::Read)))
             }
         }
     }
@@ -1669,12 +1669,12 @@ pub static RESTLESS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU
 #[cfg(feature = "test-keys")]
 pub static LATE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-pub type GamesError = luneo_beam_games::Error<Trouble>;
+pub type GamesError = flyback_games::Error<Trouble>;
 
-fn of_card(e: luneo_beam_games::Error<sd::Error>) -> GamesError {
+fn of_card(e: flyback_games::Error<sd::Error>) -> GamesError {
     match e {
-        luneo_beam_games::Error::Card(e) => GamesError::Card(Trouble::Card(e)),
-        luneo_beam_games::Error::Damaged => GamesError::Damaged,
-        luneo_beam_games::Error::TooLarge => GamesError::TooLarge,
+        flyback_games::Error::Card(e) => GamesError::Card(Trouble::Card(e)),
+        flyback_games::Error::Damaged => GamesError::Damaged,
+        flyback_games::Error::TooLarge => GamesError::TooLarge,
     }
 }

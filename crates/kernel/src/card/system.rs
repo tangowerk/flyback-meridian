@@ -1,12 +1,12 @@
-//! Beam's own files on the card, for the `Shelf`: they move to `/system` with the first start (`luneo_beam_files::Moving`), and until that is done
+//! Beam's own files on the card, for the `Shelf`: they move to `/system` with the first start (`flyback_files::Moving`), and until that is done
 //! whoever needs them waits.
 
 use super::{Shelf, User};
 use crate::{println, sd, seat, time};
 use core::task::{Poll, ready};
-use luneo_beam_files::{Ask, Moving};
-use luneo_beam_home::{Answer, Fault, places};
-use luneo_beam_menu::Settings;
+use flyback_files::{Ask, Moving};
+use flyback_home::{Answer, Fault, places};
+use flyback_menu::Settings;
 
 /// Without a card it is tried again after this long.
 const AGAIN_US: u64 = 1_000_000;

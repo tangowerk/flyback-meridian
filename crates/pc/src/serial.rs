@@ -7,9 +7,9 @@
 
 use alloc::{collections::VecDeque, vec::Vec};
 
-use luneo_beam_modem::Modem;
-use luneo_beam_pc486::keep::{Keep, Keeper};
-use luneo_beam_pc486::kept;
+use flyback_modem::Modem;
+use flyback_pc486::keep::{Keep, Keeper};
+use flyback_pc486::kept;
 
 pub const PORT: u16 = 0x3F8;
 /// Bits a second with a divisor of 1.
@@ -298,7 +298,7 @@ impl Serial {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luneo_beam_modem::Event;
+    use flyback_modem::Event;
 
     const HZ: u64 = 50_000_000;
     const MS: u64 = HZ / 1000;

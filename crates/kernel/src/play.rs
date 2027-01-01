@@ -1,7 +1,7 @@
 //! A game that runs here: its files from the card, its machine on core 1, its picture and sound to the TV set.
 //!
 //! The display sets the pace. For every vsync core 1 gets what is held and computes the next picture, so late that it is just ready in time
-//! (`luneo_beam_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
+//! (`flyback_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 mod files;
 mod gifts;
@@ -20,22 +20,22 @@ use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ops::Range;
 use core::task::{Poll, ready};
-use luneo_beam_app::{App, Head as AppHead, choice::Parts, trust::{self, Sum}};
-use luneo_beam_emu::ahead::{Ahead, Off};
-use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
-use luneo_beam_emu::ask::{self, Ask, Ran, Run};
-use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
-use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
-use luneo_beam_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
-use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
-use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Ink, Net, places};
-use luneo_beam_menu::{Saved, States, made_for};
-use luneo_beam_net::Calls;
-use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
-use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, thumb, unpack, unpacked_size};
-use luneo_beam_usb::{Clicks, Presses};
+use flyback_package::{App, Head as AppHead, choice::Parts, trust::{self, Sum}};
+use flyback_emu::ahead::{Ahead, Off};
+use flyback_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
+use flyback_emu::ask::{self, Ask, Ran, Run};
+use flyback_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
+use flyback_emu::desk::{Desk, Host};
+use flyback_emu::pace::{Clock, Drawn as Came, Pace, Passed};
+use flyback_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
+use flyback_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
+use flyback_gpu::{Fit, Look};
+use flyback_home::{Answer, Author, Caller, Door, Fault, Ink, Net, places};
+use flyback_menu::{Saved, States, made_for};
+use flyback_net::Calls;
+use flyback_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
+use flyback_saves::{BLOCK, Head, OWN, Slot, head, thumb, unpack, unpacked_size};
+use flyback_usb::{Clicks, Presses};
 use sha2::{Digest, Sha256};
 use later::{Later, packed};
 pub use rewind::{BACK, FORWARD, KEEP, Say};
@@ -405,7 +405,7 @@ enum Shot {
     None,
     /// One of the two of a guest: only as long as nobody else gets its room.
     Of { room: usize, side: usize, size: (usize, usize) },
-    Kept(Arc<luneo_beam_home::Picture>),
+    Kept(Arc<flyback_home::Picture>),
 }
 
 impl Shot {
@@ -698,7 +698,7 @@ struct Parked {
     system: System,
     /// `None`: its machine had to make room, or was never whole; its state is on the card.
     bench: Option<Box<Bench>>,
-    shown: Option<Arc<luneo_beam_home::Picture>>,
+    shown: Option<Arc<flyback_home::Picture>>,
     memory: Memory,
     mode: Option<Mode>,
     stored: Stored,
@@ -782,7 +782,7 @@ impl Finder {
         let folder = self.folders.pop().unwrap_or_default();
         for found in list.unwrap_or_default() {
             let path = format!("{folder}/{}", found.entry.name);
-            if found.entry.kind == luneo_beam_home::Kind::Folder {
+            if found.entry.kind == flyback_home::Kind::Folder {
                 // More than anybody has: a damaged card.
                 if self.folders.len() < 1000 && path.len() < 500 {
                     self.folders.push(path);
@@ -797,7 +797,7 @@ impl Finder {
 
 /// The number of the image of a hard disk. Our own writing changes nothing of it, nor does another time zone.
 /// `identity`: see `Shelf::identity`, which has a `whose`, too, for whoever has only a path.
-pub fn whose(found: &luneo_beam_files::Found, identity: u64) -> u64 {
+pub fn whose(found: &flyback_files::Found, identity: u64) -> u64 {
     emu::sum(format!("{} {} {} {}", found.entry.name.to_lowercase(), found.cluster, found.stamp, found.entry.size).as_bytes()) ^ identity
 }
 
@@ -930,7 +930,7 @@ pub struct Play {
     /// To be started next.
     wanted: Option<Choice>,
     /// The file that is wanted, while the others of its game are looked for.
-    beside: Option<(String, luneo_beam_files::Found)>,
+    beside: Option<(String, flyback_files::Found)>,
     /// A path that no file has by itself: it may lead into a .zip.
     no_file: Option<String>,
     /// The state for it, if not that where it stopped.
@@ -983,7 +983,7 @@ pub struct Play {
     /// Grows with every picture.
     frame: u32,
     /// A copy of the last picture for others.
-    copy: RefCell<Option<(u32, Arc<luneo_beam_home::Picture>)>>,
+    copy: RefCell<Option<(u32, Arc<flyback_home::Picture>)>>,
     /// Somebody wants to ask something, but core 1 is busy or the next picture goes first.
     asked: bool,
     /// Whoever asks goes before the picture in this turn.
@@ -1036,7 +1036,7 @@ pub struct Play {
     /// Those of the app in front.
     pub calls: Calls,
     /// What is printed on the person's keys.
-    pub keyboard: beam_app::Layout,
+    pub keyboard: flyback_app::Layout,
     /// So often it has heard since its last picture that nothing has come.
     idle: u32,
     /// What the overlay tells, as long as somebody looks.
@@ -1251,7 +1251,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: flyback_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
         }
     }
 
@@ -1369,7 +1369,7 @@ impl Play {
     }
 
     /// The last picture of an open game.
-    pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
+    pub fn picture_of(&self, id: u32) -> Option<Arc<flyback_home::Picture>> {
         if self.runs() && id == self.id { self.shown() } else { self.parked.iter().find(|p| p.id == id)?.shown.clone() }
     }
 
@@ -1614,7 +1614,7 @@ impl Play {
     fn parked_crashed(&mut self, at: usize, why: &str) {
         let parked = &mut self.parked[at];
         println!("game: {} crashed behind the others: {why}", parked.title);
-        crate::audio::tell(luneo_beam_synth::Event::Crash);
+        crate::audio::tell(flyback_synth::Event::Crash);
         (parked.altered, parked.keeping) = (false, None);
         parked.memory.give_up();
         if let Some(bench) = parked.bench.take() {
@@ -1655,7 +1655,7 @@ impl Play {
     }
 
     /// The last picture becomes the kernel's own: from here on somebody else may get the room it is of.
-    fn keep_shown(&mut self) -> Option<Arc<luneo_beam_home::Picture>> {
+    fn keep_shown(&mut self) -> Option<Arc<flyback_home::Picture>> {
         let shown = self.shown();
         self.picture = shown.clone().map_or(Shot::None, Shot::Kept);
         shown
@@ -1986,7 +1986,7 @@ impl Play {
     }
 
     /// The last picture there was, also of one that has ended.
-    pub fn shown(&self) -> Option<Arc<luneo_beam_home::Picture>> {
+    pub fn shown(&self) -> Option<Arc<flyback_home::Picture>> {
         let (width, height) = self.size;
         if let Shot::Kept(picture) = &self.picture {
             return Some(picture.clone());
@@ -1997,7 +1997,7 @@ impl Play {
         }
         let mut copy = self.copy.borrow_mut();
         if copy.as_ref().is_none_or(|(frame, _)| *frame != self.frame) {
-            *copy = Some((self.frame, Arc::new(luneo_beam_home::Picture { width, height, pixels: pixels.to_vec() })));
+            *copy = Some((self.frame, Arc::new(flyback_home::Picture { width, height, pixels: pixels.to_vec() })));
         }
         copy.as_ref().map(|(_, picture)| picture.clone())
     }
@@ -2389,8 +2389,8 @@ impl Play {
             Some(Wish::Give { .. }) => Some(self.hand_over(shelf)),
             Some(Wish::Colours) => Some(Poll::Ready(match self.system.other() {
                 Some(o) if o.uses.colours => {
-                    let of = luneo_beam_term::colour;
-                    Told::Colours { back: luneo_beam_term::GROUND, text: of(Ink::Normal), dim: of(Ink::Dim), link: of(Ink::Bright), accent: of(Ink::Normal) }
+                    let of = flyback_term::colour;
+                    Told::Colours { back: flyback_term::GROUND, text: of(Ink::Normal), dim: of(Ink::Dim), link: of(Ink::Bright), accent: of(Ink::Normal) }
                 }
                 _ => Told::Failed("app.txt doesn't say \"uses: colours\"".to_string()),
             })),
@@ -2424,7 +2424,7 @@ impl Play {
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
             // Somebody is just asked about what is there.
-            _ if self.gifts.holds(self.system) && asking.wish.changes() && asking.wish.file().is_some_and(|f| matches!(beam_app::reach::Reach::of(f), Some(beam_app::reach::Reach::Own(_)))) => Poll::Ready(Told::Failed("a file is still being handed over".to_string())),
+            _ if self.gifts.holds(self.system) && asking.wish.changes() && asking.wish.file().is_some_and(|f| matches!(flyback_app::reach::Reach::of(f), Some(flyback_app::reach::Reach::Own(_)))) => Poll::Ready(Told::Failed("a file is still being handed over".to_string())),
             Some(choice) if self.system.about().app => {
                 let given = if let Choice::File(path) = choice { path.rsplit_once('/') } else { None };
                 asking.app_file(given, self.system, &self.memory.caller, shelf)
@@ -3370,7 +3370,7 @@ impl Play {
     }
 
     /// `title`: if its name says more than that.
-    fn file(path: &str, wanted: Option<&str>, found: luneo_beam_files::Found, title: Option<&str>, disks: Vec<Stored>, shelf: &Shelf) -> Result<Chosen, String> {
+    fn file(path: &str, wanted: Option<&str>, found: flyback_files::Found, title: Option<&str>, disks: Vec<Stored>, shelf: &Shelf) -> Result<Chosen, String> {
         let library = shelf.library();
         let (stored, name) = (Stored::new(found.cluster, found.size()).on(shelf.volume(path)), found.entry.name);
         let listed = (0..library.len()).filter_map(|i| library.get(i)).find(|g| library.disks(g.id).any(|d| d.stored == stored));
@@ -3754,7 +3754,7 @@ impl Asking {
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),
             Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {
-                    let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && is_seen(&f.entry.name));
+                    let ours = list.into_iter().filter(|f| f.entry.kind == flyback_home::Kind::File && is_seen(&f.entry.name));
                     Poll::Ready(Told::Names(ours.map(|f| (f.entry.name, f.entry.size)).collect()))
                 }
                 Err(why) => failed(why),
@@ -3959,14 +3959,14 @@ struct Hands {
     /// Buttons that were held already when the game got them: until they are let go they aren't its own. The keys have that from `Typed::forget`, the
     /// mouse from `Clicks`.
     stale: [u32; 2],
-    sticks: [luneo_beam_usb::Buttons; 2],
+    sticks: [flyback_usb::Buttons; 2],
     /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
     clicks: Clicks,
     /// The left sticks as far as they are pushed, to the right and up, for a system that hears that.
     pushed: [[i8; 2]; 2],
     /// The right sticks, tilted now.
-    tilt: [luneo_beam_usb::Stick; 2],
+    tilt: [flyback_usb::Stick; 2],
     swapped: bool,
 }
 
@@ -3991,7 +3991,7 @@ const JOYSTICK: [(u8, emu::Pad); 16] = {
 };
 
 /// Those of a USB pad with the bits of `BUTTONS`.
-pub fn by_place(held: luneo_beam_usb::Buttons) -> u32 {
+pub fn by_place(held: flyback_usb::Buttons) -> u32 {
     // Between them is the one that opens the menu.
     held.0 & 0x3FFF | held.0 >> 1 & 0xC000
 }
@@ -4001,7 +4001,7 @@ impl Hands {
     fn begin(&mut self, keys: &Keys) {
         *self = Self { swapped: self.swapped, sticks: self.sticks, ..Self::default() };
         for i in 0..2 {
-            let pad = keys.pad(i).map_or(luneo_beam_usb::Pad::default(), |look| look.pad);
+            let pad = keys.pad(i).map_or(flyback_usb::Pad::default(), |look| look.pad);
             self.sticks[i] = pad.left.directions(self.sticks[i]);
             self.stale[i] = by_place(pad.buttons | self.sticks[i]);
         }
@@ -4028,8 +4028,8 @@ impl Hands {
             self.sticks[i] = look.pad.left.directions(self.sticks[i]);
             let left = look.pad.left.without_dead_zone();
             // From -127 to 127, both ways. Whoever uses the cross means that, however worn the stick is.
-            let cross = { use luneo_beam_usb::Buttons as B; B::UP | B::DOWN | B::LEFT | B::RIGHT };
-            let is_cross = look.pad.buttons & cross != luneo_beam_usb::Buttons::NONE;
+            let cross = { use flyback_usb::Buttons as B; B::UP | B::DOWN | B::LEFT | B::RIGHT };
+            let is_cross = look.pad.buttons & cross != flyback_usb::Buttons::NONE;
             let down = by_place(look.pad.buttons | self.sticks[i]);
             // One that was let go and pressed again since the last look is a new one.
             self.stale[i] &= down & !by_place(look.pressed);

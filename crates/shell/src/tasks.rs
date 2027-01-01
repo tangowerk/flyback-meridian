@@ -13,7 +13,7 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll};
-use luneo_beam_home::Task;
+use flyback_home::Task;
 
 /// With fewer letters in a line there is no room for the time.
 const WIDE: usize = 60;

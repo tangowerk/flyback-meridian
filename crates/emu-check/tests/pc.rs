@@ -1,8 +1,8 @@
 //! The PC with its hard disk on the card: however long the card takes, the program does the same. It is that of crates/pc/tests/boot.asm:
 //! a key, a sector read and written the other way round, colours, a key, mode X.
 
-use luneo_beam_emu::{Core, Crew, Emulator, Error, Game, Input, JOURNAL, Job, MOST, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::{roms, samples};
+use flyback_emu::{Core, Crew, Emulator, Error, Game, Input, JOURNAL, Job, MOST, Progress, Roms, System, Told, Wish};
+use flyback_emu_check::{roms, samples};
 
 const NAME: &str = "Game.IMG";
 const SECTOR: usize = 512;
@@ -213,7 +213,7 @@ fn a_state_brings_its_memory_along() {
         machine.add_state(&mut out);
         let mut quick = out.split_off(21);
         assert!(out == [7; 21] && quick.len() == state.len());
-        luneo_beam_emu::state::Sealing::default().step(&mut quick, usize::MAX);
+        flyback_emu::state::Sealing::default().step(&mut quick, usize::MAX);
         assert!(quick == *state);
     }
     // A bad one of the other size, while it runs. The end is memory, so the sum has to find it, or its length.
@@ -304,7 +304,7 @@ fn it_sounds_the_same_with_helpers_and_after_a_state() {
 #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
 #[test]
 fn translated_code_does_the_same() {
-    use luneo_beam_emu::Zone;
+    use flyback_emu::Zone;
     let (mut one, mut other) = (start(), start());
     let (mut card, mut its) = (Card::new(0), Card::new(0));
     // As much as the kernel gives, 4 MB.

@@ -1,6 +1,6 @@
 //! The machine as bytes and back: `crates/keep`, and what of the processor is kept.
 
-pub use luneo_beam_keep::{Keep, Keeper};
+pub use flyback_keep::{Keep, Keeper};
 
 use crate::kept;
 use crate::segments::Segment;

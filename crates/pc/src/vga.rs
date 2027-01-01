@@ -4,7 +4,7 @@
 //! knows (13h, "chain 4") a program sees it as one row of 64 KB. That row has a place of its own, so that the processor can write to it as to
 //! any memory; it is brought back to the planes when the mode ends.
 
-use luneo_beam_pc486::{Planes, kept};
+use flyback_pc486::{Planes, kept};
 
 use crate::draw::{HEIGHT, Picture, WIDTH};
 

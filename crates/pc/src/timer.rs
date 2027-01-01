@@ -1,7 +1,7 @@
 //! The three counters of the 8254. Nothing counts here: what a counter shows follows from the time, which comes in its own ticks.
 
-use luneo_beam_pc486::keep::{Keep, Keeper};
-use luneo_beam_pc486::kept;
+use flyback_pc486::keep::{Keep, Keeper};
+use flyback_pc486::kept;
 
 /// Ticks a second.
 pub const RATE: u32 = 1_193_182;

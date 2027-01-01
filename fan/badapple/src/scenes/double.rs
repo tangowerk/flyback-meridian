@@ -2,12 +2,12 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_shadow::body::Pose;
-use luneo_beam_shadow::cloth::Air;
-use luneo_beam_shadow::curve::disc;
-use luneo_beam_shadow::math::{Place, TAU, V3, arrive, cos, floor, hit, mix, p2, part, sin, smooth, swing, v3};
-use luneo_beam_shadow::sheet::Ink;
-use luneo_beam_shadow::solid::Camera;
+use flyback_shadow::body::Pose;
+use flyback_shadow::cloth::Air;
+use flyback_shadow::curve::disc;
+use flyback_shadow::math::{Place, TAU, V3, arrive, cos, floor, hit, mix, p2, part, sin, smooth, swing, v3};
+use flyback_shadow::sheet::Ink;
+use flyback_shadow::solid::Camera;
 
 use crate::dance;
 use crate::figure::{Figure, Who};
@@ -162,7 +162,7 @@ impl Scene for Double {
             // Her feet are to the middle, and further away from it when the beat comes.
             let out = 0.92 + 0.10 * beat - 0.25 * sin(c * TAU);
             let large = 0.86 + 0.25 * c;
-            let kaleido = |k: usize, p: luneo_beam_shadow::P2| {
+            let kaleido = |k: usize, p: flyback_shadow::P2| {
                 let p = frame.back(p);
                 let p = p2(if k.is_multiple_of(2) { p.x } else { -p.x }, p.y + out) * large;
                 frame.point(p.turn(k as f32 * TAU / 6.0 + turn))

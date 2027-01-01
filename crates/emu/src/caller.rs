@@ -3,9 +3,9 @@
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
 
-use luneo_beam_web::{Head, Reader, Url};
+use flyback_web::{Head, Reader, Url};
 
-use luneo_beam_home::NO_HTTPS;
+use flyback_home::NO_HTTPS;
 
 use crate::{Calling, PIECE, Told, Wish};
 

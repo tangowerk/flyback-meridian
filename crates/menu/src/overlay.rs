@@ -5,7 +5,7 @@ use crate::geometry::percent;
 use crate::settings::Settings;
 use crate::view::{ACCENT, DARK, LETTER, LIGHT, View, WHITE};
 use alloc::{format, string::{String, ToString}};
-use luneo_beam_proto::Mode;
+use flyback_proto::Mode;
 
 /// From one look at the counters to the next, in microseconds.
 const LOOK_US: u64 = 500_000;

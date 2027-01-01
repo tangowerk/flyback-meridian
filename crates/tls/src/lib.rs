@@ -1,5 +1,5 @@
 //! https for Beam, as a machine for bytes: what comes from the network goes in, what is said comes out, and the other way round. It has no network,
-//! no clock and no random numbers of its own, all of it comes with the questions (`luneo_beam_secure`), and nothing waits.
+//! no clock and no random numbers of its own, all of it comes with the questions (`flyback_secure`), and nothing waits.
 //!
 //! TLS itself is rustls, the checks of certificates are those of rustls-webpki, and whom to trust is Mozilla's list (webpki-roots). See
 //! `provider.rs` for the cryptography, and docs/https.md for what all this doesn't do.
@@ -29,7 +29,7 @@ use rustls::pki_types::{ServerName, UnixTime};
 use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
 use rustls::{AlertDescription, CertificateError, ClientConfig, Error, RootCertStore};
-use luneo_beam_secure::{Answer, Ask, MOST_CALLS, MOST_PART, PRINT, Stage, What, Why};
+use flyback_secure::{Answer, Ask, MOST_CALLS, MOST_PART, PRINT, Stage, What, Why};
 
 /// Encrypted bytes that wait for the rest of their record or message. The longest message (a chain of certificates) has 64 KB.
 const MOST_WAITING: usize = 96 << 10;

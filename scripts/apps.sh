@@ -44,7 +44,7 @@ app() {
         return ;;
     badapple)
         # A fan work in a folder of its own, whose app.txt has its version: built as anybody builds an app.
-        cargo run --quiet --release -p luneo-beam-tool -- app build fan/badapple --out target/apps/badapple.app >&2
+        cargo run --quiet --release -p flyback-tool -- app build fan/badapple --out target/apps/badapple.app >&2
         return ;;
     esac
     case " $busy " in
@@ -52,10 +52,10 @@ app() {
             profile_use "${profiles:+$profiles/$name/$name.profdata}"
             # The names of functions as in the profile, and the level that it was made with.
             CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags$use $names" RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh" cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target \
-                --target $target --bin "$name" --config profile.release.package.luneo-beam-emu.opt-level=3 "$@" 2> "target/said-$name.txt" || { cat "target/said-$name.txt" >&2; exit 1; } ;;
+                --target $target --bin "$name" --config profile.release.package.flyback-emu.opt-level=3 "$@" 2> "target/said-$name.txt" || { cat "target/said-$name.txt" >&2; exit 1; } ;;
         *) CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags" cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@" ;;
     esac
-    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
+    cargo run --quiet --release -p flyback-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
 }
 # A helper isn't an app: crates/NAME, a folder for the file, features. The one for https has parts in C and assembler (vendor/ring).
 helper() {
@@ -65,7 +65,7 @@ helper() {
     . scripts/c-compiler.sh
     CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags" \
         cargo build --quiet --release --locked --manifest-path "crates/$name/Cargo.toml" --target-dir target --target $target "$@"
-    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "$to/$name.app"
+    cargo run --quiet --release -p flyback-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "$to/$name.app"
 }
 if [ "${1-}" = https-test ]; then
     helper https 1 target/apps-test --features test-root,probe
@@ -78,7 +78,7 @@ fi
 # With names of apps: only these.
 only=$(printf '%s\n' "$@")
 if [ "${1-}" = shipped ]; then
-    only=$(cargo run --quiet --release --package luneo-beam-tool -- update apps)
+    only=$(cargo run --quiet --release --package flyback-tool -- update apps)
     echo "$only"
 fi
 while read -r name version needs; do

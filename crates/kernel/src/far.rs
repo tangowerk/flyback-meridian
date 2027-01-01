@@ -3,8 +3,8 @@
 
 use crate::{display::Display, osd::{Keys, Private, change}, time};
 use core::cell::Cell;
-use luneo_beam_remote::{Hands, Scene, Stage, Step};
-use luneo_beam_usb::{Buttons, Key, Look, Pad, PLAYERS};
+use flyback_remote::{Hands, Scene, Stage, Step};
+use flyback_usb::{Buttons, Key, Look, Pad, PLAYERS};
 
 /// Buttons held on a pad from afar, and those pressed since the last look.
 type Far = Option<(u32, u32)>;

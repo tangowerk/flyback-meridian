@@ -11,12 +11,12 @@ use crate::{
     work::{Ctx, Found, Res, pause, says},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_files::{
+use flyback_files::{
     dos_time,
     image::{self, Head, LARGEST, Old, SECTOR, Shape, Tree},
 };
-use luneo_beam_home::{Kind, Zone};
-use luneo_beam_zip as zip;
+use flyback_home::{Kind, Zone};
+use flyback_zip as zip;
 
 /// Where the PC's disks are, and the one with DOS.
 const GAMES: &str = "/games/pc";

@@ -2,7 +2,7 @@
 //! (`good/`) and what did harm (`bad/`). Several at once share a folder. `damage case TARGET FILE...`: only these.
 //! `damage small TARGET FILE`: makes one that does harm as short as it can.
 
-use luneo_beam_damage::{Target, check, listen, memory, random::Random, seen, targets};
+use flyback_damage::{Target, check, listen, memory, random::Random, seen, targets};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -34,7 +34,7 @@ fn look(target: &'static Target, time: Duration, folder: &Path, seed: u64) {
     std::fs::create_dir_all(&good).unwrap();
     std::fs::create_dir_all(&bad).unwrap();
     // It is written for every case: not to a disk.
-    let now = std::env::temp_dir().join(format!("luneo-beam-damage-{}-{seed}", target.name));
+    let now = std::env::temp_dir().join(format!("flyback-damage-{}-{seed}", target.name));
     // What ended the program last time: a stack that was too small, no memory, no end.
     if let Some(data) = std::fs::read(&now).ok().and_then(|d| Some(d.get(8..)?.to_vec())) {
         std::fs::write(bad.join(format!("end-{:016x}", sum(&data))), data).unwrap();

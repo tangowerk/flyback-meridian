@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-memory"
+name = "flyback-memory"
 description = "Copies, fills and compares memory with the vector registers"
 version.workspace = true
 edition.workspace = true

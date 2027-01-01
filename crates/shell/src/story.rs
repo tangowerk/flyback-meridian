@@ -13,10 +13,10 @@ use crate::{
     work::{Ctx, Found, Out, Res, idle, pause, says},
 };
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Entry, Ink, Kind};
-use luneo_beam_story::{Fault, Key, LARGEST, Player, THEMES, Want, story_of};
-use luneo_beam_systems::System;
-use luneo_beam_tty::{Key as Pressed, MouseAct};
+use flyback_home::{Entry, Ink, Kind};
+use flyback_story::{Fault, Key, LARGEST, Player, THEMES, Want, story_of};
+use flyback_systems::System;
+use flyback_tty::{Key as Pressed, MouseAct};
 
 pub(crate) const FOLDER: &str = "/saves/STORY";
 const COLOURS: &str = "/saves/STORY/colours.txt";
@@ -35,7 +35,7 @@ const LARGEST_STATE: u64 = 1 << 20;
 
 /// Whether this file is for us. A .dat may be anything: what is in it is looked at later.
 pub fn is_one(found: &Found) -> bool {
-    let is_dat = luneo_beam_systems::has_ending(&found.path, "dat");
+    let is_dat = flyback_systems::has_ending(&found.path, "dat");
     matches!(found.entry.kind, Kind::Game | Kind::File) && (is_dat || System::of_path(&found.path).is_some_and(System::is_text))
 }
 
@@ -47,7 +47,7 @@ pub async fn play(ctx: &Ctx, found: &Found) -> Res<()> {
         return Err(fault(Fault::TooLarge));
     }
     let file = whole(ctx, &found.path, found.entry.size).await?;
-    if luneo_beam_systems::has_ending(name, "dat") && story_of(&file).is_none() {
+    if flyback_systems::has_ending(name, "dat") && story_of(&file).is_none() {
         return Err(format!("{name}: isn't a game, a song, a picture or a state"));
     }
     let said = whole(ctx, COLOURS, 100).await.unwrap_or_default();

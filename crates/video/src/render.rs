@@ -4,7 +4,7 @@ use crate::plan::{Places, Plan, samples};
 use crate::scale::{Scaler, is_wide};
 use crate::weave::Weaver;
 use crate::{Look, Result, stream};
-use luneo_beam_record::{Event, Field, Player, RATE, Shape, Shown};
+use flyback_record::{Event, Field, Player, RATE, Shape, Shown};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};

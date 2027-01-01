@@ -1,8 +1,8 @@
 //! This device and another computer that is smoltcp, too, over a cable made of two queues.
 #![allow(dead_code)]
 
-use luneo_beam_home::{Door, Ipv4Addr, LineId, Link, Net, News, SocketAddrV4, Stage, Way};
-use luneo_beam_net::Lines;
+use flyback_home::{Door, Ipv4Addr, LineId, Link, Net, News, SocketAddrV4, Stage, Way};
+use flyback_net::Lines;
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::{raw, tcp};

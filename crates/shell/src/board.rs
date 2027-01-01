@@ -10,10 +10,10 @@ use crate::{
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{future::Future, pin::pin, task::Poll};
-use luneo_beam_classic::{flow, text::clean};
-use luneo_beam_files::is_name;
-use luneo_beam_home::{Cell, Cells, Letters};
-use luneo_beam_tty::{Held, Key, MouseAct, MouseButton};
+use flyback_classic::{flow, text::clean};
+use flyback_files::is_name;
+use flyback_home::{Cell, Cells, Letters};
+use flyback_tty::{Held, Key, MouseAct, MouseButton};
 
 const FRAME: u64 = SECOND / 60;
 const ROWS: usize = 25;

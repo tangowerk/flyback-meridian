@@ -1,6 +1,6 @@
 //! What version 0.2.0 has written to a card is still understood, and a kernel of 0.2.0 understands what is written now.
 
-use luneo_beam_menu::{PART, Settings};
+use flyback_menu::{PART, Settings};
 
 const OLD: &[u8] = include_bytes!("old/settings-0.2.0.cfg");
 

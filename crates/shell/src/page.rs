@@ -16,7 +16,7 @@ use core::{
     ops::Range,
     task::Poll::{Pending, Ready},
 };
-use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Page as Sight, Row, Span};
+use flyback_home::{Entry, Fault, Ink, Kind, Line, Page as Sight, Row, Span};
 
 const PIECE: usize = 16 * 1024;
 /// From so many columns on there are numbers and longer lines below.

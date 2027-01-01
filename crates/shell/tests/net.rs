@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Fault, Ipv4Addr, Kind, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way, Why};
+use flyback_home::{Fault, Ipv4Addr, Kind, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way, Why};
 use std::{cell::RefCell, collections::BTreeMap, collections::VecDeque, rc::Rc};
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 53);

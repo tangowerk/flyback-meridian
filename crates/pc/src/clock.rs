@@ -1,6 +1,6 @@
 //! The clock with its battery (MC146818) and the 128 bytes of memory in it, in which a PC notes what is built in.
 
-use luneo_beam_pc486::kept;
+use flyback_pc486::kept;
 
 /// A date and a time of day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

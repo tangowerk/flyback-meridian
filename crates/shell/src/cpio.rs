@@ -15,9 +15,9 @@ use crate::{
     work::{Ctx, Found, Out, Res, pause, says},
 };
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use luneo_beam_files::is_name;
-use luneo_beam_home::{Fault, Ink, Zone};
-use luneo_beam_zip::{cpio::{Cpio, Format, Next, Uncpio, plain}, tar::{Kind, Member}};
+use flyback_files::is_name;
+use flyback_home::{Fault, Ink, Zone};
+use flyback_zip::{cpio::{Cpio, Format, Next, Uncpio, plain}, tar::{Kind, Member}};
 
 /// Of one name. No disk takes a longer path.
 const LONGEST: usize = 1024;

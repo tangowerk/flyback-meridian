@@ -1,6 +1,6 @@
 //! The small speaker of a modem: computes the signals of a [`Course`](crate::Course), sample by sample, as they come out of a telephone line.
 
-use luneo_beam_synth::{Filter, Noise, Phase, RATE, sine};
+use flyback_synth::{Filter, Noise, Phase, RATE, sine};
 
 use crate::course::{Heard, Points, Signal};
 
@@ -216,7 +216,7 @@ impl Playing {
     }
 }
 
-impl luneo_beam_synth::Voice for Playing {
+impl flyback_synth::Voice for Playing {
     fn next(&mut self) -> Option<f32> {
         let now = self.now();
         let ends = self.course.ends_at();
@@ -235,7 +235,7 @@ impl luneo_beam_synth::Voice for Playing {
 mod tests {
     use super::*;
     use crate::{Course, Met};
-    use luneo_beam_synth::Voice;
+    use flyback_synth::Voice;
     use std::vec::Vec;
 
     fn sound(signal: Signal, seconds: f32) -> Vec<f32> {

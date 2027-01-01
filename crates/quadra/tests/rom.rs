@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-use luneo_beam_quadra::{Asked, Quadra, TICKS};
+use flyback_quadra::{Asked, Quadra, TICKS};
 
 fn private(name: &str, usual: &str) -> Option<File> {
     let usual = || Some(std::env::var("HOME").ok()? + "/.local/share/luneo-beam/mac/" + usual);

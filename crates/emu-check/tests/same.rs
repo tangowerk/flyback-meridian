@@ -1,6 +1,6 @@
 //! Our copy of badline gives what the original gives (expected.txt).
 
-use luneo_beam_emu_check::{EXPECTED, SCENARIOS, expected};
+use flyback_emu_check::{EXPECTED, SCENARIOS, expected};
 
 #[test]
 fn same_as_the_original() {

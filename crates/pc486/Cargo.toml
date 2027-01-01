@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-pc486"
+name = "flyback-pc486"
 description = "Interpreter of an Intel 486 that decodes ahead, without the standard library"
 version.workspace = true
 edition.workspace = true
@@ -8,8 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-jit = { path = "../jit" }
-luneo-beam-keep = { path = "../keep" }
+flyback-jit = { path = "../jit" }
+flyback-keep = { path = "../keep" }
 libm = "0.2"
 
 [dev-dependencies]

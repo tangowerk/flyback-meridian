@@ -1,7 +1,7 @@
 //! What the other tests don't try: programs that change themselves, interrupts, single steps, pages that go away under a program.
 
-use luneo_beam_pc486::keep::Keeper;
-use luneo_beam_pc486::{Bus, Cpu, Map, PE, PG};
+use flyback_pc486::keep::Keeper;
+use flyback_pc486::{Bus, Cpu, Map, PE, PG};
 
 #[derive(Clone, Default)]
 struct Board {
@@ -40,7 +40,7 @@ impl Bus for Board {
 
 /// In real mode at 0:1000, the stack below it. Interrupt n goes to 0:2000 + 16 n.
 fn machine(code: &[u8]) -> Cpu<Board> {
-    let mut cpu = Cpu::new(Board::default(), luneo_beam_pc486::memory(0x20 << 12));
+    let mut cpu = Cpu::new(Board::default(), flyback_pc486::memory(0x20 << 12));
     for n in 0..64 {
         cpu.mem[4 * n..][..2].copy_from_slice(&(0x2000 + 16 * n as u16).to_le_bytes());
     }

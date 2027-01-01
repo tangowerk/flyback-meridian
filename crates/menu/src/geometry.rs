@@ -1,8 +1,8 @@
 //! Place and size of a mode's picture, and what a PC does to its own, as numbers that somebody types. The pages (menu.rs) go there step by step.
 
 use alloc::{format, string::String};
-use luneo_beam_home::{PLACE, SHAPE};
-use luneo_beam_proto::{Place, Scart, Shape};
+use flyback_home::{PLACE, SHAPE};
+use flyback_proto::{Place, Scart, Shape};
 
 /// As `PLACE` names them.
 pub fn numbers(p: Place) -> [i16; 4] {
@@ -82,7 +82,7 @@ pub fn percent(by: i16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luneo_beam_proto::Mode;
+    use flyback_proto::Mode;
     use std::vec::Vec;
 
     fn all() -> impl Iterator<Item = (&'static str, Scart)> {

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-synth"
+name = "flyback-synth"
 description = "The sounds of luneo-beam itself, computed sample by sample: events, the ticks of a terminal, and parts for others"
 version.workspace = true
 edition.workspace = true

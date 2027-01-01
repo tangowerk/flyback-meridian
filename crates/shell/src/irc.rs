@@ -14,9 +14,9 @@ use crate::{
     work::{Ctx, Res, idle},
 };
 use alloc::{collections::{BTreeMap, VecDeque}, format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_classic::{irc::{Incoming, Message, PORT, SECURE, command, ctcp, folded, is_channel, is_nick, is_target, names, pieces, plain, same, spans}, text::clean};
-use luneo_beam_home::places;
-use luneo_beam_tty::Key;
+use flyback_classic::{irc::{Incoming, Message, PORT, SECURE, command, ctcp, folded, is_channel, is_nick, is_target, names, pieces, plain, same, spans}, text::clean};
+use flyback_home::places;
+use flyback_tty::Key;
 
 const SETTINGS: &str = places::IRC;
 const NEW: &str = "# For irc. server: name [port] [tls]; nick: who you are there; join: channels to go to at once\n";
@@ -130,7 +130,7 @@ fn ink_of(nick: &str) -> u8 {
 /// The colours of a text, in ours. On a dark ground black would be none.
 fn painted(words: &str, usual: u8) -> Spans {
     const INKS: [u8; 16] = [WHITE, DIM, BLUE, GREEN, PINK, PINK, PINK, NORMAL, YELLOW, GREEN, CYAN, CYAN, BLUE, PINK, DIM, BRIGHT];
-    let ink = |s: &luneo_beam_classic::irc::Span| s.color.map_or(if s.bold { BRIGHT } else { usual }, |c| INKS[usize::from(c) % 16]);
+    let ink = |s: &flyback_classic::irc::Span| s.color.map_or(if s.bold { BRIGHT } else { usual }, |c| INKS[usize::from(c) % 16]);
     spans(words).into_iter().map(|s| (ink(&s), s.text)).collect()
 }
 
@@ -159,7 +159,7 @@ struct App {
 }
 
 impl App {
-    fn time(&self, now: (u64, luneo_beam_home::Zone)) -> String {
+    fn time(&self, now: (u64, flyback_home::Zone)) -> String {
         text::clock(now.1.local(now.0))
     }
 

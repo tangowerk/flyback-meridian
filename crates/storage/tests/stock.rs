@@ -3,11 +3,11 @@
 mod common;
 
 use common::{Image, Random, Rig, fsck, mkfs};
-use luneo_beam_files::Error as Trouble;
-use luneo_beam_storage::{Error, Line, Media, News, Part, Passport, Plugged, Stock, format::{Kind, Plan}};
+use flyback_files::Error as Trouble;
+use flyback_storage::{Error, Line, Media, News, Part, Passport, Plugged, Stock, format::{Kind, Plan}};
 use std::task::Poll;
 
-type Files = luneo_beam_files::Files<Part>;
+type Files = flyback_files::Files<Part>;
 
 /// Sockets with sticks, as the USB driver has them.
 struct Table {
@@ -58,7 +58,7 @@ impl Table {
         panic!("no end")
     }
 
-    fn ask<T>(&mut self, name: &str, mut ask: impl FnMut(&mut Files) -> luneo_beam_files::Answer<T, Error>) -> Result<T, Trouble<Error>> {
+    fn ask<T>(&mut self, name: &str, mut ask: impl FnMut(&mut Files) -> flyback_files::Answer<T, Error>) -> Result<T, Trouble<Error>> {
         self.until(|t| {
             let Some(i) = t.stock.find(name) else { return Some(Err(Trouble::Card(Error::Gone))) };
             match ask(&mut t.stock.mounts.borrow_mut()[i].files) {

@@ -9,10 +9,10 @@
 //! along nor is on the card, the kernel stays here, too: the one before may have had it. With `--no-apps` it goes nevertheless.
 //! With `--start` the receiver shows this mode after power on from then on, e.g. 576i50 for SCART or 480p60 for HDMI.
 
-use luneo_beam_app::{App, ENDING, Head};
-use luneo_beam_proto::{Mode, PORT};
-use luneo_beam_systems::System;
-use luneo_beam_update::{APPS_REQUEST, Action, LOG_REQUEST, MAX_KERNEL, SigningKey, Update};
+use flyback_package::{App, ENDING, Head};
+use flyback_proto::{Mode, PORT};
+use flyback_systems::System;
+use flyback_update::{APPS_REQUEST, Action, LOG_REQUEST, MAX_KERNEL, SigningKey, Update};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -130,7 +130,7 @@ const DEMOS: [&str; 1] = ["badapple"];
 
 /// The apps that aren't in the kernel, but that it can't do without, and its helpers.
 fn needed() -> impl Iterator<Item = &'static str> {
-    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS)
+    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(flyback_package::HELPERS)
 }
 
 /// What comes with a kernel: these and the demos.
@@ -226,7 +226,7 @@ fn no_trap<'a>(there: impl Iterator<Item = &'a String> + Clone, without: bool) -
 fn there(address: &str) -> Result<Option<Vec<String>>> {
     match request(address, APPS_REQUEST, &[], 20) {
         Ok(answer) => {
-            let (free, apps) = luneo_beam_update::apps(&answer).ok_or_else(|| format!("the receiver says: {answer}"))?;
+            let (free, apps) = flyback_update::apps(&answer).ok_or_else(|| format!("the receiver says: {answer}"))?;
             let apps: Vec<String> = apps.map(String::from).collect();
             println!("{} KB free on the card{}{}", free >> 10, if apps.is_empty() { "" } else { ", with the apps " }, apps.join(", "));
             Ok(Some(apps))
@@ -254,7 +254,7 @@ fn pack(args: &[String]) -> Result<()> {
 fn pack_app(key: &SigningKey, path: &Path) -> Result<Packed> {
     let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
     let wrong = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
-    if !luneo_beam_update::is_app(name.as_bytes()) {
+    if !flyback_update::is_app(name.as_bytes()) {
         return Err(wrong(&"no name for an app").into());
     }
     let file = std::fs::read(path).map_err(|e| wrong(&e))?;
@@ -281,8 +281,8 @@ fn send_files(words: &[&str]) -> Result<()> {
     let (mut apps, mut kernel) = (Vec::new(), None);
     for file in files {
         let package = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-        let build = luneo_beam_update::build(&package).ok_or_else(|| format!("{file} is no update"))?;
-        if let Some(name) = luneo_beam_update::app(&package).map(String::from) {
+        let build = flyback_update::build(&package).ok_or_else(|| format!("{file} is no update"))?;
+        if let Some(name) = flyback_update::app(&package).map(String::from) {
             apps.push(Packed { name, package });
         } else if kernel.replace((package, build)).is_some() {
             return Err("only one kernel at a time".into());
@@ -340,7 +340,7 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
         }
     }
     apps.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel), apps, without })
+    Ok(Made { package, build, target, wait, for_qemu: flyback_update::is_for_qemu(&kernel), apps, without })
 }
 
 /// Until the receiver runs this build for good, or an old one again.

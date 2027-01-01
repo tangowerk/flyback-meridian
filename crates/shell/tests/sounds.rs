@@ -3,8 +3,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Event;
-use luneo_beam_shell::Key;
+use flyback_home::Event;
+use flyback_shell::Key;
 
 fn desk() -> Desk {
     Desk::new(Fake::new(), "/home", 80)

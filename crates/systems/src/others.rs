@@ -1,14 +1,14 @@
-//! Apps that aren't Beam's: whoever writes one puts what there is to say about it into its file (`luneo_beam_app::about`), and from then on it is a
+//! Apps that aren't Beam's: whoever writes one puts what there is to say about it into its file (`flyback_package::about`), and from then on it is a
 //! [`System`] like all others, until the next start. It has one of a few places, by its name.
 //!
-//! What it is allowed to do doesn't hang on this: its author has written all of it. `luneo_beam_app::trust` says whose a program is.
+//! What it is allowed to do doesn't hang on this: its author has written all of it. `flyback_package::trust` says whose a program is.
 
 // Places that are filled while others look: no other way without a lock.
 #![allow(unsafe_code)]
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed}};
-use luneo_beam_app::about::{self, Uses};
+use flyback_package::about::{self, Uses};
 
 use crate::{About, Choice, Ending, System};
 

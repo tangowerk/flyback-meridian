@@ -1,4 +1,4 @@
-use luneo_beam_update::{MAX_CONFIG, config};
+use flyback_update::{MAX_CONFIG, config};
 
 #[test]
 fn switches_the_kernel_and_back() {
@@ -57,9 +57,9 @@ fn sets_and_keeps_the_start_mode() {
 fn receives_only_if_asked() {
     let from = b"kernel=kernel8.img\n# A line \"# receive\" does it\n";
     assert!(!config::receive(from));
-    let mut out = [0; luneo_beam_update::MAX_CONFIG];
+    let mut out = [0; flyback_update::MAX_CONFIG];
     // It outlives an update, also one that has to leave out comments.
-    let long = [b"kernel=kernel8.img\n# receive\n#".as_slice(), &[b'x'; luneo_beam_update::MAX_CONFIG - 40]].concat();
+    let long = [b"kernel=kernel8.img\n# receive\n#".as_slice(), &[b'x'; flyback_update::MAX_CONFIG - 40]].concat();
     let len = config::make(&long, 1, 9, None, &mut out).unwrap();
     assert!(config::receive(&out[..len]));
 }
@@ -73,8 +73,8 @@ fn has_a_name_of_its_own() {
         assert_eq!(name(bad), None, "{bad}");
     }
     // It outlives an update, also one that has to leave out comments.
-    let mut out = [0; luneo_beam_update::MAX_CONFIG];
-    let long = [b"kernel=kernel8.img\n# name beam-2\n#".as_slice(), &[b'x'; luneo_beam_update::MAX_CONFIG - 40]].concat();
+    let mut out = [0; flyback_update::MAX_CONFIG];
+    let long = [b"kernel=kernel8.img\n# name beam-2\n#".as_slice(), &[b'x'; flyback_update::MAX_CONFIG - 40]].concat();
     let len = config::make(&long, 1, 9, None, &mut out).unwrap();
     assert_eq!(config::name(&out[..len]), Some("beam-2"));
 }

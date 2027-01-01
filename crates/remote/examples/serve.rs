@@ -1,4 +1,4 @@
-//! The shell in a made-up world, for the real `ssh` of this PC: `cargo run -p luneo-beam-remote --example serve -- 2222 [LINE ...]`.
+//! The shell in a made-up world, for the real `ssh` of this PC: `cargo run -p flyback-remote --example serve -- 2222 [LINE ...]`.
 //! `--fast` before the lines: without the pauses that show what happens between turns, for large files. `--crawl`: the same with a card that
 //! takes 32 KB in 20 ms, and says how much waits for it in here at most.
 //! The lines are typed at the device first, e.g. `ssh pair`; whoever asks is let in. Prints the transcript when it changes with `-v`.
@@ -6,9 +6,9 @@
 mod common;
 
 use common::Fake;
-use luneo_beam_home::World;
-use luneo_beam_remote::{LINES, Remote, Scene, Stage, Step, Wire};
-use luneo_beam_shell::{Button, Layout, Shell};
+use flyback_home::World;
+use flyback_remote::{LINES, Remote, Scene, Stage, Step, Wire};
+use flyback_shell::{Button, Layout, Shell};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};

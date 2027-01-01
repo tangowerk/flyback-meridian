@@ -3,10 +3,10 @@
 
 use core::task::Poll;
 
-use beam_app::answer::{self as ours, Answer, Bytes};
-use beam_app::{self as app, App, Beam, Crew, Desk, Host, Size, Start};
-use luneo_beam_emu::{self as emu, System, ask};
-use luneo_beam_systems::Rom;
+use flyback_app::answer::{self as ours, Answer, Bytes};
+use flyback_app::{self as app, App, Beam, Crew, Desk, Host, Size, Start};
+use flyback_emu::{self as emu, System, ask};
+use flyback_systems::Rom;
 
 fn input() -> emu::Input {
     let mut keys = emu::Keys::default();
@@ -46,7 +46,7 @@ fn questions() {
     }
 }
 
-/// Files of apps are there for years, so nothing of this may ever change while the contract is the same (`luneo_beam_app::CONTRACT`): not one byte.
+/// Files of apps are there for years, so nothing of this may ever change while the contract is the same (`flyback_package::CONTRACT`): not one byte.
 /// What is new comes behind, and in a list of its own here.
 #[test]
 fn bytes_stay_as_they_are() {
@@ -108,7 +108,7 @@ fn bytes_stay_as_they_are() {
 
 #[test]
 fn numbers() {
-    use luneo_beam_app as file;
+    use flyback_package as file;
     assert_eq!((app::OPTIONS, app::DRIVES), (emu::WITHIN, emu::DRIVES));
     assert_eq!(file::about::MOST_OPTIONS, emu::WITHIN);
     // Those of src/guest.rs, which isn't there on a PC, and of the link script.
@@ -232,8 +232,8 @@ impl Beams {
         self.report(ask::Ask::Picture { input, rate: 48_000, drive_sound: 0, side: 1, told })
     }
 
-    fn look<T: Answer>(&mut self, look: ask::Look) -> Result<T, luneo_beam_home::Fault> {
-        let answer: Option<Poll<Result<T, luneo_beam_home::Fault>>> = Bytes::new(&self.ask(ask::Ask::Look(look))).whole().unwrap();
+    fn look<T: Answer>(&mut self, look: ask::Look) -> Result<T, flyback_home::Fault> {
+        let answer: Option<Poll<Result<T, flyback_home::Fault>>> = Bytes::new(&self.ask(ask::Ask::Look(look))).whole().unwrap();
         match answer {
             Some(Poll::Ready(answer)) => answer,
             _ => panic!("no answer"),
@@ -265,7 +265,7 @@ fn an_app_at_work() {
     let heard: Vec<u8> = beam.look(ask::Look::Read { path: "heard", from: 0, len: 1000 }).unwrap();
     assert_eq!(heard, b"Time: Time { now: 1, zone: 0 }\nNotes: Notes(\"x\")");
     // Its folder.
-    let list: Vec<luneo_beam_home::Entry> = beam.look(ask::Look::List("")).unwrap();
+    let list: Vec<flyback_home::Entry> = beam.look(ask::Look::List("")).unwrap();
     assert_eq!(list.iter().map(|e| (&*e.name, e.size)).collect::<Vec<_>>(), [("heard", 48), ("n", 1)]);
     assert_eq!(beam.look::<()>(ask::Look::Write { path: "n", from: 0, data: b"41\n" }), Ok(()));
     assert!(beam.look::<()>(ask::Look::Write { path: "n", from: 0, data: b"x" }).is_err());

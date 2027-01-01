@@ -1,7 +1,7 @@
 //! Two people at one machine: whose joystick is where. (The C64's two ports: `joysticks_and_keys_arrive` in emu.rs.)
 
-use luneo_beam_emu::{Emulator, Game, Input, Mouse, Pad, System};
-use luneo_beam_emu_check::{amiga::{Kind, disk}, roms};
+use flyback_emu::{Emulator, Game, Input, Mouse, Pad, System};
+use flyback_emu_check::{amiga::{Kind, disk}, roms};
 
 /// Three pictures for each input, and the last picture. The program shows what the ports say.
 fn shown(e: &mut Emulator, state: &[u8], inputs: &[Input]) -> Vec<u32> {

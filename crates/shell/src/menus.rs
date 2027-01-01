@@ -7,8 +7,8 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::bar::{Menus, Section, Sheet, Wish};
-use luneo_beam_home::{FOR_PC, Geometry, PLACE, SHAPE};
+use flyback_home::bar::{Menus, Section, Sheet, Wish};
+use flyback_home::{FOR_PC, Geometry, PLACE, SHAPE};
 
 /// The menus, only if a program is in front of the shell or has the screen.
 async fn of_program(ctx: &Ctx, command: &str) -> Res<Menus> {

@@ -3,9 +3,9 @@
 use super::{Input, KB, MB, pieces};
 use crate::Target;
 use crate::cable::{Both, FAR, HERE, THERE};
-use luneo_beam_home::{LineId, Net, Reply, SocketAddrV4, Stage, Way};
-use luneo_beam_proto as proto;
-use luneo_beam_secure::{Answer, Stage as Now, Why};
+use flyback_home::{LineId, Net, Reply, SocketAddrV4, Stage, Way};
+use flyback_proto as proto;
+use flyback_secure::{Answer, Stage as Now, Why};
 use smoltcp::socket::{dhcpv4, udp};
 use std::cell::RefCell;
 use std::sync::OnceLock;

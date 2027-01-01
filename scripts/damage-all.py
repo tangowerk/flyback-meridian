@@ -21,7 +21,7 @@ def main():
     root = pathlib.Path(__file__).resolve().parent.parent
     subprocess.run([root / "scripts/damage.sh", "build"], check=True)
     host = subprocess.run(["rustc", "--print", "host-tuple"], check=True, capture_output=True, text=True).stdout.strip()
-    program = root / "target" / host / "damage/luneo-beam-damage"
+    program = root / "target" / host / "damage/flyback-damage"
     targets = sys.argv[4:] or subprocess.run([program, "list"], check=True, capture_output=True, text=True).stdout.split()
     cases, news, lock = dict.fromkeys(targets, 0), dict.fromkeys(targets, 1.0), threading.Lock()
     waiting = list(targets)

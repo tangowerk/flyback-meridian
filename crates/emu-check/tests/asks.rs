@@ -1,12 +1,12 @@
 //! What a guest is asked goes to it as bytes: all of it arrives, and a guest from a file, which nobody has checked, is asked nothing else than one
 //! that is built in.
 
-use luneo_beam_emu::answer::{Answer, Bytes, Report};
-use luneo_beam_emu::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
-use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew, Field, Input, Keys, Mouse, Pad, Roms, System, Told, all};
-use luneo_beam_emu_check::{LAG, NES_LAG, amiga, roms};
-use luneo_beam_home::{Calling, Entry, Fault};
+use flyback_emu::answer::{Answer, Bytes, Report};
+use flyback_emu::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
+use flyback_emu::desk::{Desk, Host};
+use flyback_emu::{Alone, Crew, Field, Input, Keys, Mouse, Pad, Roms, System, Told, all};
+use flyback_emu_check::{LAG, NES_LAG, amiga, roms};
+use flyback_home::{Calling, Entry, Fault};
 use std::cell::{Cell, RefCell};
 use std::task::Poll;
 
@@ -23,7 +23,7 @@ fn start<'a>(system: System, state: Option<&'a [u8]>) -> Start<'a> {
 fn tolds() -> Vec<Option<Told>> {
     let mut all: Vec<_> = [
         Told::Names(vec![("Größe.adf".into(), 7), ("b".into(), u64::MAX)]), Told::Names(vec![]), Told::Read(vec![1; 70_000]), Told::Written,
-        Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9), Told::Noise([7; luneo_beam_emu::NOISE]),
+        Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9), Told::Noise([7; flyback_emu::NOISE]),
         Told::Said(100), Told::HungUp, Told::Failed("why".into()), Told::Words("ä".repeat(1000)), Told::Given { path: "/games/c64/ä.d64".into(), started: true }, Told::Colours { back: 1, text: 2, dim: 3, link: 4, accent: 0xFF_FFFF }, Told::Knows(vec!["d64".into(), "zip".into()]), Told::Knows(vec!["ninechars".into(); 100]),
     ].map(Some).into();
     all.extend([Calling::Asks, Calling::Opening, Calling::Open, Calling::Ended, Calling::Failed("no".into())].map(|how| Some(Told::Taken(vec![2; 30], how))));
@@ -377,7 +377,7 @@ fn roms_are_known_by_their_places() {
 /// A state whose sum comes later, in pieces, is the same as one that is made at once.
 #[test]
 fn a_sum_made_later() {
-    use luneo_beam_emu::state::{Sealing, begin, finish};
+    use flyback_emu::state::{Sealing, begin, finish};
     for len in [0, 1, 7, 8, 100, 4096, 10_001] {
         let mut state = begin(b"TEST", 99);
         state.extend((0..len).map(|i| (i * 7) as u8));

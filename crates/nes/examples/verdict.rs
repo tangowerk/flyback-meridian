@@ -3,7 +3,7 @@
 
 use std::{env, fs};
 
-use luneo_beam_nes::{Config, Nes, Region, palette};
+use flyback_nes::{Config, Nes, Region, palette};
 
 /// The text on the screen: most test programs have their letters at the places of ASCII.
 fn screen(nes: &Nes) -> String {

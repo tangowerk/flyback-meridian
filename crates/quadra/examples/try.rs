@@ -1,5 +1,5 @@
 //! Runs a Quadra with a ROM from QUADRA_ROM or its usual place: try [MILLISECONDS] [PICTURE.ppm]
-use luneo_beam_quadra::*;
+use flyback_quadra::*;
 use std::os::unix::fs::FileExt;
 fn shot(q: &Quadra, file: &str) {
     let (w, h, p) = q.picture();

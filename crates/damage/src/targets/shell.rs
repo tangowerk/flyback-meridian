@@ -3,8 +3,8 @@
 use super::{Input, KB, MB};
 use crate::Target;
 use crate::common::Fake;
-use luneo_beam_home::{Cell, Cells, Ink, Kind, Span, Way};
-use luneo_beam_shell::{Layout, Shell, errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}}};
+use flyback_home::{Cell, Cells, Ink, Kind, Span, Way};
+use flyback_shell::{Layout, Shell, errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}}};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub const ALL: &[Target] = &[
@@ -93,7 +93,7 @@ fn tools() -> Vec<Vec<u8>> {
     all.push(b"\x20*** a.txt\n--- a.txt\n***************\n*** 1,3 ****\n  a 1\n! b 22\n  ab\n--- 1,2 ----\n  a 1\n! b\n".to_vec());
     all.push(b"\x202c\n< b 22\n---\n> b\n3a4,5\n> x\n> y\n".to_vec());
     all.push(b"\x23,p\n2s/\\(b\\) /\\1&/gp\ng/a/s/a/b/\\\nm$\n1,2j\n/a/;+1t0\nu\n'xka\n.r a.txt\nw o\na\nnew\n.\nv/x/d\nf\ne a.txt\nE\nH\nwq\n".to_vec());
-    let mut packs = luneo_beam_zip::cpio::Cpio::new(luneo_beam_zip::cpio::Format::Newc);
+    let mut packs = flyback_zip::cpio::Cpio::new(flyback_zip::cpio::Format::Newc);
     let files = ["a/b", "../c"].map(|name| [packs.begin(name, false, 4, 4_000_000_000).unwrap(), b"evil".to_vec()].concat()).concat();
     all.push([&[47][..], &files, &packs.finish()].concat());
     let mut drawing = b"\x30\x1b[1;31m\xdb\xdb\x1b[0m two\r\n\x1b[5;200Hx\x1a".to_vec();
@@ -242,7 +242,7 @@ fn taken(data: &[u8]) {
                 let n = if large < 3 { (b as usize + 1) * 800 } else { b as usize };
                 large += 1;
                 let say = many(a, n).packed();
-                says.push(if say.len() <= luneo_beam_home::process::MOST_BEAM { say } else { many(a, 64).packed() });
+                says.push(if say.len() <= flyback_home::process::MOST_BEAM { say } else { many(a, 64).packed() });
                 continue;
             }
             0 => Ask::Write { path: from, from: 0, data: Raw(b"mine".to_vec()) },

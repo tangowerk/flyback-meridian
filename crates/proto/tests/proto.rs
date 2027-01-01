@@ -1,4 +1,4 @@
-use luneo_beam_proto::*;
+use flyback_proto::*;
 
 /// xorshift, so failures repeat.
 struct Rng(u64);
@@ -645,11 +645,11 @@ fn a_scene_is_called_once() {
 #[test]
 fn versions_meet() {
     // What both sides must be able to read whatever the other one speaks.
-    let answer = luneo_beam_proto::hello(0x0403_0201);
-    assert_eq!(answer, [b'L', b'B', luneo_beam_proto::VERSION, 0, 1, 2, 3, 4]);
+    let answer = flyback_proto::hello(0x0403_0201);
+    assert_eq!(answer, [b'L', b'B', flyback_proto::VERSION, 0, 1, 2, 3, 4]);
     assert_eq!(Packet::parse(&answer), Ok(Packet::Hello));
     let other = [b'L', b'B', 200, 77, 1, 2, 3, 4, 99];
-    assert_eq!((luneo_beam_proto::version(&other), luneo_beam_proto::session(&other)), (Some(200), Some(0x0403_0201)));
+    assert_eq!((flyback_proto::version(&other), flyback_proto::session(&other)), (Some(200), Some(0x0403_0201)));
     assert_eq!(Packet::parse(&other), Err(Error::Version(200)));
-    assert_eq!((luneo_beam_proto::version(b"LB\x01"), luneo_beam_proto::version(b"XB\x01\0\0\0\0\0")), (None, None));
+    assert_eq!((flyback_proto::version(b"LB\x01"), flyback_proto::version(b"XB\x01\0\0\0\0\0")), (None, None));
 }

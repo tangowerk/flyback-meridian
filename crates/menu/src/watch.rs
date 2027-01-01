@@ -1,7 +1,7 @@
 //! The page that shows live what the controllers send: one of them as large as the screen, two beside each other.
 
 use crate::view::{ACCENT, DIM, EDGE, INK, LETTER, LIGHT, LINE, MARKED, PANEL, View, WHITE};
-use luneo_beam_usb::{Buttons, DEAD_ZONE, Link, PLAYERS, PULLED, Seat, Stick, TILTED};
+use flyback_usb::{Buttons, DEAD_ZONE, Link, PLAYERS, PULLED, Seat, Stick, TILTED};
 
 /// By their bits: short, and in full.
 const NAMES: [(&str, &str); Buttons::COUNT] = [
@@ -33,7 +33,7 @@ pub(crate) fn view(v: &mut View, seats: &[Option<Seat>; PLAYERS], now: u64) {
     v.fill(x - 3, y - 3, width + 6, height + 6, PANEL);
     v.fill(x - 3, y - 3, 2, height + 6, ACCENT);
     v.fill(x + width + 1, y - 3, 2, height + 6, EDGE);
-    v.text(x + 6, y + 5, ACCENT, format_args!("{}", luneo_beam_home::Sheet::Pads.title()));
+    v.text(x + 6, y + 5, ACCENT, format_args!("{}", flyback_home::Sheet::Pads.title()));
     v.fill(x + 6, y + 15, width - 12, 1, LINE);
     let bottom = y + height - 12;
     let column = (width - 12 - GAP) / 2;

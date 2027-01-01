@@ -4,11 +4,11 @@
 use crate::{card::Tree, println, sticks::Trouble, time};
 use alloc::{collections::{BTreeMap, BTreeSet}, format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{self as emu, System};
-use luneo_beam_files::{Answer, Error, Found};
-use luneo_beam_home::{Door, Fault, Kind, Mount, Mounted, Room};
-use luneo_beam_home::Event;
-use luneo_beam_smb::{Goal, Link, Share, State, Who, Wire, hash};
+use flyback_emu::{self as emu, System};
+use flyback_files::{Answer, Error, Found};
+use flyback_home::{Door, Fault, Kind, Mount, Mounted, Room};
+use flyback_home::Event;
+use flyback_smb::{Goal, Link, Share, State, Who, Wire, hash};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::socket::{dns, tcp};
 use smoltcp::time::Duration;
@@ -203,7 +203,7 @@ pub struct Net {
 
 impl Net {
     /// As others know files.
-    fn found(&mut self, folder: &str, f: luneo_beam_smb::Found) -> Found {
+    fn found(&mut self, folder: &str, f: flyback_smb::Found) -> Found {
         if f.entry.kind == Kind::File && System::is_known_in(System::of_place(folder), &f.entry.name) && self.paths.len() < MOST_PATHS {
             self.paths.entry(f.place).or_insert_with(|| format!("{}/{}", folder.trim_end_matches('/'), f.entry.name));
         }
@@ -290,7 +290,7 @@ impl Nets {
     }
 
     /// `ask` gets the path that it has there. It never keeps the turn waiting.
-    pub fn at<T>(&mut self, user: u32, name: &str, rest: &str, ask: &mut dyn FnMut(&mut At, &str) -> Answer<T, Trouble>) -> luneo_beam_home::Answer<T> {
+    pub fn at<T>(&mut self, user: u32, name: &str, rest: &str, ask: &mut dyn FnMut(&mut At, &str) -> Answer<T, Trouble>) -> flyback_home::Answer<T> {
         let Some(number) = self.number(name) else { return Poll::Ready(Err(Fault::NotFound)) };
         let Some(net) = self.all.iter_mut().find(|n| n.number == number) else { return Poll::Ready(Err(Fault::NotFound)) };
         ask(&mut At::Net(net, user), &format!("/{rest}")).map_err(|e| match e {
@@ -300,7 +300,7 @@ impl Nets {
     }
 
     /// Of a file with a game that was found: see `Stored`.
-    pub fn contents(&mut self, user: u32, number: u32, place: u32, from: u64, buffer: &mut [u8]) -> luneo_beam_home::Answer<usize> {
+    pub fn contents(&mut self, user: u32, number: u32, place: u32, from: u64, buffer: &mut [u8]) -> flyback_home::Answer<usize> {
         let Some(net) = self.all.iter_mut().find(|n| n.number == number && n.leaves.is_none()) else { return Poll::Ready(Err(Fault::Other("this share isn't mounted any more".into()))) };
         let Some(path) = net.paths.get(&place) else { return Poll::Ready(Err(Fault::NotFound)) };
         net.share.read(user, path, from, buffer)
@@ -321,7 +321,7 @@ impl Nets {
         }).collect()
     }
 
-    pub fn mount(&mut self, m: &Mount) -> luneo_beam_home::Answer<()> {
+    pub fn mount(&mut self, m: &Mount) -> flyback_home::Answer<()> {
         let now = time::micros();
         if self.name(&m.name).is_some() {
             return Poll::Ready(Err(Fault::Exists));
@@ -355,7 +355,7 @@ impl Nets {
         let before = door.shares.len();
         door.shares.retain(|s| s.name != name);
         if keep {
-            door.shares.push(luneo_beam_home::Share { name: name.clone(), server: goal.server, port: (port != PORT).then_some(port), share: goal.share, user: goal.who.map(|w| (w.user, w.secret)) });
+            door.shares.push(flyback_home::Share { name: name.clone(), server: goal.server, port: (port != PORT).then_some(port), share: goal.share, user: goal.who.map(|w| (w.user, w.secret)) });
             self.kept.insert(name);
         } else {
             self.kept.remove(&name);
@@ -364,7 +364,7 @@ impl Nets {
         Ok(())
     }
 
-    pub fn unmount(&mut self, name: &str) -> luneo_beam_home::Answer<()> {
+    pub fn unmount(&mut self, name: &str) -> flyback_home::Answer<()> {
         let now = time::micros();
         let Some(net) = self.all.iter_mut().find(|n| n.waits.is_none() && n.name == name) else { return Poll::Ready(Err(Fault::NotFound)) };
         let since = *net.leaves.get_or_insert(now);

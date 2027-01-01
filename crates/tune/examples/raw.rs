@@ -1,5 +1,5 @@
 //! Plays a song into a file, 16 bits, left and right, 48 kHz: raw SONG OUT SECONDS [WIDTH]
-use luneo_beam_tune::{Player, Song};
+use flyback_tune::{Player, Song};
 use std::sync::Arc;
 
 fn main() {

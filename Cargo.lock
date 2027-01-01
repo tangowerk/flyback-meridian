@@ -73,8 +73,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 name = "badline-core"
 version = "0.0.13"
 dependencies = [
+ "flyback-modem",
  "libm",
- "luneo-beam-modem",
  "lz4_flex 0.14.2",
 ]
 
@@ -83,18 +83,6 @@ name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
-
-[[package]]
-name = "beam-app"
-version = "3.0.0"
-dependencies = [
- "luneo-beam-app",
- "luneo-beam-emu",
- "luneo-beam-home",
- "luneo-beam-systems",
- "minifb",
- "talc",
-]
 
 [[package]]
 name = "bitbybit"
@@ -427,6 +415,579 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "flyback-a500"
+version = "0.3.0"
+dependencies = [
+ "flyback-modem",
+]
+
+[[package]]
+name = "flyback-app"
+version = "3.0.0"
+dependencies = [
+ "flyback-emu",
+ "flyback-home",
+ "flyback-package",
+ "flyback-systems",
+ "minifb",
+ "talc",
+]
+
+[[package]]
+name = "flyback-bluetooth"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "flyback-bluetooth",
+ "flyback-usb",
+ "getrandom 0.4.4",
+]
+
+[[package]]
+name = "flyback-catalog"
+version = "0.3.0"
+dependencies = [
+ "flyback-classic",
+ "flyback-web",
+]
+
+[[package]]
+name = "flyback-classic"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-control"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-damage"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "badline-core",
+ "digest",
+ "ed25519-dalek",
+ "embedded-sdmmc",
+ "flyback-bluetooth",
+ "flyback-catalog",
+ "flyback-classic",
+ "flyback-control",
+ "flyback-emu",
+ "flyback-emu-check",
+ "flyback-files",
+ "flyback-games",
+ "flyback-grow",
+ "flyback-home",
+ "flyback-menu",
+ "flyback-net",
+ "flyback-package",
+ "flyback-pictures",
+ "flyback-process",
+ "flyback-proto",
+ "flyback-record",
+ "flyback-remote",
+ "flyback-saves",
+ "flyback-secure",
+ "flyback-sftp",
+ "flyback-shell",
+ "flyback-smb",
+ "flyback-storage",
+ "flyback-story",
+ "flyback-term",
+ "flyback-tty",
+ "flyback-tune",
+ "flyback-update",
+ "flyback-usb",
+ "flyback-web",
+ "flyback-zip",
+ "poly1305",
+ "sha2",
+ "smoltcp",
+ "sunset-chacha",
+ "x25519-dalek",
+]
+
+[[package]]
+name = "flyback-emu"
+version = "0.3.0"
+dependencies = [
+ "badline-core",
+ "flyback-a500",
+ "flyback-app",
+ "flyback-home",
+ "flyback-modem",
+ "flyback-neogeo",
+ "flyback-nes",
+ "flyback-pc",
+ "flyback-pc486",
+ "flyback-pictures",
+ "flyback-proto",
+ "flyback-quadra",
+ "flyback-ringlet",
+ "flyback-scene",
+ "flyback-systems",
+ "flyback-term",
+ "flyback-tty",
+ "flyback-tune",
+ "flyback-vectrex",
+ "flyback-web",
+ "flyback-ym2610",
+ "flyback-zip",
+ "libm",
+ "lz4_flex 0.14.2",
+ "nanomp3-core",
+]
+
+[[package]]
+name = "flyback-emu-check"
+version = "0.3.0"
+dependencies = [
+ "badline-core",
+ "chacha20",
+ "flyback-a500",
+ "flyback-emu",
+ "flyback-heap",
+ "flyback-home",
+ "flyback-package",
+ "flyback-process",
+ "flyback-proto",
+ "flyback-systems",
+ "flyback-tune",
+ "flyback-zip",
+ "lz4_flex 0.14.2",
+ "sunset-chacha",
+]
+
+[[package]]
+name = "flyback-files"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-home",
+ "flyback-menu",
+]
+
+[[package]]
+name = "flyback-games"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-systems",
+ "flyback-zip",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "flyback-gpu"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-grow"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-heap"
+version = "0.3.0"
+dependencies = [
+ "linked_list_allocator",
+]
+
+[[package]]
+name = "flyback-home"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-process",
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-intro"
+version = "0.3.0"
+dependencies = [
+ "flyback-tune",
+]
+
+[[package]]
+name = "flyback-jit"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-keep"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-m68040"
+version = "0.3.0"
+dependencies = [
+ "flyback-jit",
+ "flyback-keep",
+]
+
+[[package]]
+name = "flyback-mcp"
+version = "0.3.0"
+dependencies = [
+ "flyback-control",
+ "flyback-shell",
+ "flyback-usb",
+ "miniz_oxide",
+ "serde_json",
+]
+
+[[package]]
+name = "flyback-memory"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-menu"
+version = "0.3.0"
+dependencies = [
+ "flyback-games",
+ "flyback-gpu",
+ "flyback-home",
+ "flyback-proto",
+ "flyback-saver",
+ "flyback-saves",
+ "flyback-signal",
+ "flyback-synth",
+ "flyback-usb",
+]
+
+[[package]]
+name = "flyback-modem"
+version = "0.3.0"
+dependencies = [
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-neogeo"
+version = "0.3.0"
+dependencies = [
+ "flyback-a500",
+ "flyback-ym2610",
+ "flyback-z80",
+ "flyback-zip",
+]
+
+[[package]]
+name = "flyback-nes"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "flyback-net"
+version = "0.3.0"
+dependencies = [
+ "flyback-home",
+ "flyback-remote",
+ "flyback-secure",
+ "flyback-tls",
+ "getrandom 0.4.4",
+ "rustls",
+ "smoltcp",
+ "sunset",
+]
+
+[[package]]
+name = "flyback-opl3"
+version = "0.3.0"
+dependencies = [
+ "flyback-pc486",
+]
+
+[[package]]
+name = "flyback-package"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-pc"
+version = "0.3.0"
+dependencies = [
+ "flyback-modem",
+ "flyback-opl3",
+ "flyback-pc486",
+ "libm",
+ "lz4_flex 0.14.2",
+]
+
+[[package]]
+name = "flyback-pc486"
+version = "0.3.0"
+dependencies = [
+ "flyback-jit",
+ "flyback-keep",
+ "libm",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "flyback-pictures"
+version = "0.3.0"
+dependencies = [
+ "flyback-zip",
+]
+
+[[package]]
+name = "flyback-post"
+version = "0.3.0"
+dependencies = [
+ "flyback-home",
+ "flyback-proto",
+ "flyback-shell",
+ "flyback-term",
+]
+
+[[package]]
+name = "flyback-process"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-proto"
+version = "0.3.0"
+dependencies = [
+ "flyback-memory",
+ "lz4_flex 0.11.7",
+]
+
+[[package]]
+name = "flyback-quadra"
+version = "0.3.0"
+dependencies = [
+ "flyback-keep",
+ "flyback-m68040",
+]
+
+[[package]]
+name = "flyback-record"
+version = "0.3.0"
+dependencies = [
+ "chacha20poly1305",
+ "flyback-intro",
+ "flyback-proto",
+]
+
+[[package]]
+name = "flyback-remote"
+version = "0.3.0"
+dependencies = [
+ "flyback-control",
+ "flyback-home",
+ "flyback-package",
+ "flyback-record",
+ "flyback-shell",
+ "sha2",
+ "sunset",
+]
+
+[[package]]
+name = "flyback-ringlet"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-saver"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-saves"
+version = "0.3.0"
+dependencies = [
+ "lz4_flex 0.14.2",
+]
+
+[[package]]
+name = "flyback-scene"
+version = "0.3.0"
+dependencies = [
+ "libm",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "flyback-secure"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-sftp"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-shadow"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "flyback-shell"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-catalog",
+ "flyback-classic",
+ "flyback-files",
+ "flyback-games",
+ "flyback-home",
+ "flyback-modem",
+ "flyback-package",
+ "flyback-pc",
+ "flyback-pictures",
+ "flyback-proto",
+ "flyback-sftp",
+ "flyback-story",
+ "flyback-systems",
+ "flyback-term",
+ "flyback-tty",
+ "flyback-web",
+ "flyback-zip",
+ "miniz_oxide",
+ "sha2",
+]
+
+[[package]]
+name = "flyback-signal"
+version = "0.3.0"
+dependencies = [
+ "flyback-proto",
+]
+
+[[package]]
+name = "flyback-smb"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "flyback-home",
+ "getrandom 0.4.4",
+ "ghash",
+ "hmac",
+ "sha2",
+]
+
+[[package]]
+name = "flyback-storage"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-files",
+ "flyback-home",
+]
+
+[[package]]
+name = "flyback-story"
+version = "0.3.0"
+dependencies = [
+ "flyback-home",
+ "flyback-proto",
+ "flyback-term",
+]
+
+[[package]]
+name = "flyback-synth"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-systems"
+version = "0.3.0"
+dependencies = [
+ "flyback-package",
+]
+
+[[package]]
+name = "flyback-term"
+version = "0.3.0"
+dependencies = [
+ "flyback-home",
+ "flyback-proto",
+]
+
+[[package]]
+name = "flyback-tls"
+version = "0.3.0"
+dependencies = [
+ "flyback-secure",
+ "ring",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "flyback-tool"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-mcp",
+ "flyback-package",
+ "flyback-pictures",
+ "flyback-process",
+ "flyback-proto",
+ "flyback-systems",
+ "flyback-update",
+ "flyback-video",
+ "serde_json",
+]
+
+[[package]]
+name = "flyback-tty"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-tune"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-update"
+version = "0.3.0"
+dependencies = [
+ "ed25519-dalek",
+]
+
+[[package]]
+name = "flyback-usb"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-vectrex"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "flyback-video"
+version = "0.3.0"
+dependencies = [
+ "flyback-control",
+ "flyback-mcp",
+ "flyback-proto",
+ "flyback-record",
+ "flyback-term",
+ "serde_json",
+]
+
+[[package]]
+name = "flyback-web"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-ym2610"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-z80"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-zip"
+version = "0.3.0"
+dependencies = [
+ "miniz_oxide",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -695,567 +1256,6 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "luneo-beam-a500"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-modem",
-]
-
-[[package]]
-name = "luneo-beam-app"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-bluetooth"
-version = "0.3.0"
-dependencies = [
- "aes",
- "getrandom 0.4.4",
- "luneo-beam-bluetooth",
- "luneo-beam-usb",
-]
-
-[[package]]
-name = "luneo-beam-catalog"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-classic",
- "luneo-beam-web",
-]
-
-[[package]]
-name = "luneo-beam-classic"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-control"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-damage"
-version = "0.3.0"
-dependencies = [
- "aes",
- "badline-core",
- "digest",
- "ed25519-dalek",
- "embedded-sdmmc",
- "luneo-beam-app",
- "luneo-beam-bluetooth",
- "luneo-beam-catalog",
- "luneo-beam-classic",
- "luneo-beam-control",
- "luneo-beam-emu",
- "luneo-beam-emu-check",
- "luneo-beam-files",
- "luneo-beam-games",
- "luneo-beam-grow",
- "luneo-beam-home",
- "luneo-beam-menu",
- "luneo-beam-net",
- "luneo-beam-pictures",
- "luneo-beam-process",
- "luneo-beam-proto",
- "luneo-beam-record",
- "luneo-beam-remote",
- "luneo-beam-saves",
- "luneo-beam-secure",
- "luneo-beam-sftp",
- "luneo-beam-shell",
- "luneo-beam-smb",
- "luneo-beam-storage",
- "luneo-beam-story",
- "luneo-beam-term",
- "luneo-beam-tty",
- "luneo-beam-tune",
- "luneo-beam-update",
- "luneo-beam-usb",
- "luneo-beam-web",
- "luneo-beam-zip",
- "poly1305",
- "sha2",
- "smoltcp",
- "sunset-chacha",
- "x25519-dalek",
-]
-
-[[package]]
-name = "luneo-beam-emu"
-version = "0.3.0"
-dependencies = [
- "badline-core",
- "beam-app",
- "libm",
- "luneo-beam-a500",
- "luneo-beam-home",
- "luneo-beam-modem",
- "luneo-beam-neogeo",
- "luneo-beam-nes",
- "luneo-beam-pc",
- "luneo-beam-pc486",
- "luneo-beam-pictures",
- "luneo-beam-proto",
- "luneo-beam-quadra",
- "luneo-beam-ringlet",
- "luneo-beam-scene",
- "luneo-beam-systems",
- "luneo-beam-term",
- "luneo-beam-tty",
- "luneo-beam-tune",
- "luneo-beam-vectrex",
- "luneo-beam-web",
- "luneo-beam-ym2610",
- "luneo-beam-zip",
- "lz4_flex 0.14.2",
- "nanomp3-core",
-]
-
-[[package]]
-name = "luneo-beam-emu-check"
-version = "0.3.0"
-dependencies = [
- "badline-core",
- "chacha20",
- "luneo-beam-a500",
- "luneo-beam-app",
- "luneo-beam-emu",
- "luneo-beam-heap",
- "luneo-beam-home",
- "luneo-beam-process",
- "luneo-beam-proto",
- "luneo-beam-systems",
- "luneo-beam-tune",
- "luneo-beam-zip",
- "lz4_flex 0.14.2",
- "sunset-chacha",
-]
-
-[[package]]
-name = "luneo-beam-files"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-home",
- "luneo-beam-menu",
-]
-
-[[package]]
-name = "luneo-beam-games"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-systems",
- "luneo-beam-zip",
- "miniz_oxide",
-]
-
-[[package]]
-name = "luneo-beam-gpu"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-grow"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-heap"
-version = "0.3.0"
-dependencies = [
- "linked_list_allocator",
-]
-
-[[package]]
-name = "luneo-beam-home"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-process",
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-intro"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-tune",
-]
-
-[[package]]
-name = "luneo-beam-jit"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-keep"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-m68040"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-jit",
- "luneo-beam-keep",
-]
-
-[[package]]
-name = "luneo-beam-mcp"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-control",
- "luneo-beam-shell",
- "luneo-beam-usb",
- "miniz_oxide",
- "serde_json",
-]
-
-[[package]]
-name = "luneo-beam-memory"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-menu"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-games",
- "luneo-beam-gpu",
- "luneo-beam-home",
- "luneo-beam-proto",
- "luneo-beam-saver",
- "luneo-beam-saves",
- "luneo-beam-signal",
- "luneo-beam-synth",
- "luneo-beam-usb",
-]
-
-[[package]]
-name = "luneo-beam-modem"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-neogeo"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-a500",
- "luneo-beam-ym2610",
- "luneo-beam-z80",
- "luneo-beam-zip",
-]
-
-[[package]]
-name = "luneo-beam-nes"
-version = "0.3.0"
-dependencies = [
- "libm",
-]
-
-[[package]]
-name = "luneo-beam-net"
-version = "0.3.0"
-dependencies = [
- "getrandom 0.4.4",
- "luneo-beam-home",
- "luneo-beam-remote",
- "luneo-beam-secure",
- "luneo-beam-tls",
- "rustls",
- "smoltcp",
- "sunset",
-]
-
-[[package]]
-name = "luneo-beam-opl3"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-pc486",
-]
-
-[[package]]
-name = "luneo-beam-pc"
-version = "0.3.0"
-dependencies = [
- "libm",
- "luneo-beam-modem",
- "luneo-beam-opl3",
- "luneo-beam-pc486",
- "lz4_flex 0.14.2",
-]
-
-[[package]]
-name = "luneo-beam-pc486"
-version = "0.3.0"
-dependencies = [
- "libm",
- "luneo-beam-jit",
- "luneo-beam-keep",
- "miniz_oxide",
-]
-
-[[package]]
-name = "luneo-beam-pictures"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-zip",
-]
-
-[[package]]
-name = "luneo-beam-post"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-home",
- "luneo-beam-proto",
- "luneo-beam-shell",
- "luneo-beam-term",
-]
-
-[[package]]
-name = "luneo-beam-process"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-proto"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-memory",
- "lz4_flex 0.11.7",
-]
-
-[[package]]
-name = "luneo-beam-quadra"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-keep",
- "luneo-beam-m68040",
-]
-
-[[package]]
-name = "luneo-beam-record"
-version = "0.3.0"
-dependencies = [
- "chacha20poly1305",
- "luneo-beam-intro",
- "luneo-beam-proto",
-]
-
-[[package]]
-name = "luneo-beam-remote"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-app",
- "luneo-beam-control",
- "luneo-beam-home",
- "luneo-beam-record",
- "luneo-beam-shell",
- "sha2",
- "sunset",
-]
-
-[[package]]
-name = "luneo-beam-ringlet"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-saver"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-saves"
-version = "0.3.0"
-dependencies = [
- "lz4_flex 0.14.2",
-]
-
-[[package]]
-name = "luneo-beam-scene"
-version = "0.3.0"
-dependencies = [
- "libm",
- "miniz_oxide",
-]
-
-[[package]]
-name = "luneo-beam-secure"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-sftp"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-shadow"
-version = "0.3.0"
-dependencies = [
- "libm",
-]
-
-[[package]]
-name = "luneo-beam-shell"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-app",
- "luneo-beam-catalog",
- "luneo-beam-classic",
- "luneo-beam-files",
- "luneo-beam-games",
- "luneo-beam-home",
- "luneo-beam-modem",
- "luneo-beam-pc",
- "luneo-beam-pictures",
- "luneo-beam-proto",
- "luneo-beam-sftp",
- "luneo-beam-story",
- "luneo-beam-systems",
- "luneo-beam-term",
- "luneo-beam-tty",
- "luneo-beam-web",
- "luneo-beam-zip",
- "miniz_oxide",
- "sha2",
-]
-
-[[package]]
-name = "luneo-beam-signal"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-proto",
-]
-
-[[package]]
-name = "luneo-beam-smb"
-version = "0.3.0"
-dependencies = [
- "aes",
- "ctr",
- "getrandom 0.4.4",
- "ghash",
- "hmac",
- "luneo-beam-home",
- "sha2",
-]
-
-[[package]]
-name = "luneo-beam-storage"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-files",
- "luneo-beam-home",
-]
-
-[[package]]
-name = "luneo-beam-story"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-home",
- "luneo-beam-proto",
- "luneo-beam-term",
-]
-
-[[package]]
-name = "luneo-beam-synth"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-systems"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-app",
-]
-
-[[package]]
-name = "luneo-beam-term"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-home",
- "luneo-beam-proto",
-]
-
-[[package]]
-name = "luneo-beam-tls"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-secure",
- "ring",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "luneo-beam-tool"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-app",
- "luneo-beam-mcp",
- "luneo-beam-pictures",
- "luneo-beam-process",
- "luneo-beam-proto",
- "luneo-beam-systems",
- "luneo-beam-update",
- "luneo-beam-video",
- "serde_json",
-]
-
-[[package]]
-name = "luneo-beam-tty"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-tune"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-update"
-version = "0.3.0"
-dependencies = [
- "ed25519-dalek",
-]
-
-[[package]]
-name = "luneo-beam-usb"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-vectrex"
-version = "0.3.0"
-dependencies = [
- "libm",
-]
-
-[[package]]
-name = "luneo-beam-video"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-control",
- "luneo-beam-mcp",
- "luneo-beam-proto",
- "luneo-beam-record",
- "luneo-beam-term",
- "serde_json",
-]
-
-[[package]]
-name = "luneo-beam-web"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-ym2610"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-z80"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-zip"
-version = "0.3.0"
-dependencies = [
- "miniz_oxide",
-]
 
 [[package]]
 name = "lz4_flex"

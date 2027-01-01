@@ -5,8 +5,8 @@ use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::Pen;
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, BarSpot, Coming, Ink, Part, Limit, Place, Touch, Transcript};
-use luneo_beam_proto::Mode;
+use flyback_home::{Bar, BarSpot, Coming, Ink, Part, Limit, Place, Touch, Transcript};
+use flyback_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
 const BUSY_US: u64 = 200_000;

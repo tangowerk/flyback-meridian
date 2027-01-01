@@ -1,8 +1,8 @@
 //! From the device into a file, as it is: what comes too slowly here would be missing there.
 
 use crate::{Result, is_stopped, script::{self, Line}, stream::HEAD};
-use luneo_beam_mcp::link::Beam;
-use luneo_beam_record::{Answer, Ask, CHALLENGE, Event, HELLO, NAME, Opener, SECRET, hello, take};
+use flyback_mcp::link::Beam;
+use flyback_record::{Answer, Ask, CHALLENGE, Event, HELLO, NAME, Opener, SECRET, hello, take};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
@@ -59,7 +59,7 @@ pub fn receive(beam: Beam, path: &Path, ask: Ask, most: Option<Duration>, script
         None => return Err("the device answers something else: is its version another one?".to_string()),
     };
     // Tests have it behind another one.
-    let port = if port == luneo_beam_record::PORT { at } else { port };
+    let port = if port == flyback_record::PORT { at } else { port };
     println!("{}", match ask {
         Ask::Now => "Connecting.",
         Ask::Next => "Start the device now: with its next start the recording begins.",

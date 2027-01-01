@@ -27,8 +27,8 @@ mod voice;
 use alloc::{boxed::Box, vec::Vec};
 
 use lz4_flex::block::decompress_into;
-use luneo_beam_pc486::Cpu;
-use luneo_beam_pc486::keep::{Keep, Keeper};
+use flyback_pc486::Cpu;
+use flyback_pc486::keep::{Keep, Keeper};
 
 pub use board::Board;
 pub use clock::Date;
@@ -93,7 +93,7 @@ impl Pc {
     pub fn new(config: &Config) -> Self {
         // RAM; the row of mode 13h lies in it, where programs see it. Then the planes and the ROMs as nobody can change them: the BIOS
         // takes the one of the graphics card from there.
-        let mem = luneo_beam_pc486::memory(Self::ram(config) + vga::SIZE + ROMS);
+        let mem = flyback_pc486::memory(Self::ram(config) + vga::SIZE + ROMS);
         Self::with(config, mem)
     }
 

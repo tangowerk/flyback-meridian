@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-modem"
+name = "flyback-modem"
 description = "One modem for all machines of luneo-beam: Hayes commands, the list of numbers, and what a call sounds like"
 version.workspace = true
 edition.workspace = true
@@ -8,4 +8,4 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-synth = { path = "../synth" }
+flyback-synth = { path = "../synth" }

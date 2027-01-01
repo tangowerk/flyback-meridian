@@ -1,6 +1,6 @@
 //! What is in an Amiga's processor and chips.
 
-use luneo_beam_a500::Amiga as Core;
+use flyback_a500::Amiga as Core;
 
 use super::Amiga;
 use crate::inside::{Value, Values};

@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use luneo_beam_pc486::flags::{AF, CF, OF, PF, SF, ZF};
-use luneo_beam_pc486::{Bus, Cpu, Map};
+use flyback_pc486::flags::{AF, CF, OF, PF, SF, ZF};
+use flyback_pc486::{Bus, Cpu, Map};
 
 /// 16 MB of memory and nothing at the ports.
 struct Plain;
@@ -280,7 +280,7 @@ fn vectors() {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
     let mut results: Vec<(usize, usize, Vec<String>)> = std::thread::scope(|s| {
         let work = || {
-            let mut cpu = Cpu::new(Plain, luneo_beam_pc486::memory(16 << 20));
+            let mut cpu = Cpu::new(Plain, flyback_pc486::memory(16 << 20));
             let mut done = Vec::new();
             while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let (run, wrong) = file(&mut cpu, path);

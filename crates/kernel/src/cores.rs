@@ -9,7 +9,7 @@
 //! Core 1 leaves the kernel only in `visit`: before that it puts what the guest is told on the tray, and afterwards it fetches the answer. In
 //! between it is at EL0 and with a map of its own (mmu.rs), where nothing of the kernel or of other guests can be written, or read.
 //!
-//! Core 3 has something else to do now and then: the kernel's own helper (`luneo_beam_app::HELPER`), here "the clerk", a guest with a room and a map of its
+//! Core 3 has something else to do now and then: the kernel's own helper (`flyback_package::HELPER`), here "the clerk", a guest with a room and a map of its
 //! own, for work with the bytes of strangers that is too long for core 0. Whoever comes first has core 3, the clerk or core 1; if that is the clerk a
 //! picture is made with one core less. Neither notices when the other one crashes.
 //!
@@ -27,11 +27,11 @@ use core::fmt::Write;
 use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use luneo_beam_app::{App, BASE, HELPER_ASKED, HELPER_ROOM, ROOM};
-pub use beam_app::Calls;
-use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
-use luneo_beam_menu::Text;
-use luneo_beam_process::Registers;
+use flyback_package::{App, BASE, HELPER_ASKED, HELPER_ROOM, ROOM};
+pub use flyback_app::Calls;
+use flyback_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
+use flyback_menu::Text;
+use flyback_process::Registers;
 
 pub const CORES: usize = 4;
 
@@ -415,7 +415,7 @@ pub unsafe fn move_in(room: usize, app: &App) {
     ENTRIES[room].store(BASE + app.parts.entry, Ordering::Relaxed);
     END[room].store(if heap::is_app(room) { 0 } else { BASE + app.plan.small_end() }, Ordering::Relaxed);
     if heap::is_app(room) {
-        let seen = if app.parts.needs & luneo_beam_app::CHIP != 0 { app.plan.data } else { 0 };
+        let seen = if app.parts.needs & flyback_package::CHIP != 0 { app.plan.data } else { 0 };
         SEEN_BY_CHIP[room - heap::GUESTS].store(seen, Ordering::Relaxed);
     }
     // SAFETY: the caller's word.
@@ -763,7 +763,7 @@ const CLERK_WAITS_US: u64 = 30_000;
 const CLERK_US: u64 = if cfg!(feature = "qemu-card") { 8_000_000 } else { 1_000_000 };
 
 /// Its program, for `move_clerk`, and what came of it.
-struct Arrival(UnsafeCell<(Vec<u8>, Result<(), luneo_beam_app::Error>)>);
+struct Arrival(UnsafeCell<(Vec<u8>, Result<(), flyback_package::Error>)>);
 // SAFETY: core 0 touches it only while the clerk doesn't work, core 3 only while it does.
 unsafe impl Sync for Arrival {}
 static CLERK_FILE: Arrival = Arrival(UnsafeCell::new((Vec::new(), Ok(()))));
@@ -828,8 +828,8 @@ fn move_clerk() {
     // SAFETY: see Arrival.
     let (file, done) = unsafe { &mut *CLERK_FILE.0.get() };
     *done = match App::read(file) {
-        Ok(app) if app.parts.needs & luneo_beam_app::HELPER == 0 => Err(luneo_beam_app::Error::Other),
-        Ok(app) if !app.plan.fits_helper() => Err(luneo_beam_app::Error::TooLarge),
+        Ok(app) if app.parts.needs & flyback_package::HELPER == 0 => Err(flyback_package::Error::Other),
+        Ok(app) if !app.plan.fits_helper() => Err(flyback_package::Error::TooLarge),
         Ok(app) => {
             CLERK_ENTRY.store(BASE + app.parts.entry, Ordering::Relaxed);
             // SAFETY: core 3 is the only one that ever goes there, and is here.
@@ -843,7 +843,7 @@ fn move_clerk() {
 }
 
 /// What came of `load_clerk`, after its answer. Its file isn't needed any more.
-pub fn clerk_moved() -> Result<(), luneo_beam_app::Error> {
+pub fn clerk_moved() -> Result<(), flyback_package::Error> {
     assert!(!CLERK_HAS.load(Ordering::Relaxed));
     // SAFETY: see Arrival.
     let (file, done) = unsafe { &mut *CLERK_FILE.0.get() };
@@ -853,7 +853,7 @@ pub fn clerk_moved() -> Result<(), luneo_beam_app::Error> {
 
 /// Asks it something, once it has moved in. False: ask again.
 pub fn ask_clerk(question: &[u8]) -> bool {
-    assert!(!CLERK_HAS.load(Ordering::Relaxed) && question.len() <= luneo_beam_app::BLOCK);
+    assert!(!CLERK_HAS.load(Ordering::Relaxed) && question.len() <= flyback_package::BLOCK);
     if WORK[CLERK].load(Ordering::Acquire) != IDLE {
         if is_tool_on() {
             gic::pause(CLERK);

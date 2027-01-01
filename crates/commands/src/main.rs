@@ -1,4 +1,4 @@
-//! `/apps/commands.app`: `luneo_beam_shell::errand` as a program for crates/process. All that it needs of the system are four calls, one of which only Beam's own get
+//! `/apps/commands.app`: `flyback_shell::errand` as a program for crates/process. All that it needs of the system are four calls, one of which only Beam's own get
 //! an answer to.
 #![no_std]
 #![no_main]
@@ -10,9 +10,9 @@ use core::{
     fmt::{self, Write},
     ptr::null_mut,
 };
-use luneo_beam_heap::Heap;
-use luneo_beam_process::{BEAM, MOST_BEAM, PLACE};
-use luneo_beam_shell::errand::there::{self, Wire};
+use flyback_heap::Heap;
+use flyback_process::{BEAM, MOST_BEAM, PLACE};
+use flyback_shell::errand::there::{self, Wire};
 extern crate alloc;
 use alloc::{vec, vec::Vec};
 

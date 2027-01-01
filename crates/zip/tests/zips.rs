@@ -1,7 +1,7 @@
 //! Files made here, as others write them and as nobody should: what was packed comes out, or it is said what is wrong. Never a panic, never more memory
 //! than was allowed.
 
-use luneo_beam_zip::{Entries, Entry, Fault, LIST, MOST, Stream, TAIL, Unpack, find};
+use flyback_zip::{Entries, Entry, Fault, LIST, MOST, Stream, TAIL, Unpack, find};
 use miniz_oxide::deflate::compress_to_vec;
 
 const LARGE: usize = 4 << 20;

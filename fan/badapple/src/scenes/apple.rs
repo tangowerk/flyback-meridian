@@ -1,11 +1,11 @@
 //! The beginning, cut to the drums: a line, a light, an apple that falls into a hand; and the hand that throws it, and the title.
 
-use luneo_beam_shadow::curve::ellipse;
-use luneo_beam_shadow::letters::text;
-use luneo_beam_shadow::math::{Dice, P2, Place, TAU, V3, arrive, floor, hit, leave, mix, p2, part, sin, smooth, swing, v3};
-use luneo_beam_shadow::sheet::{Ink, Sheet};
-use luneo_beam_shadow::solid::{Camera, Frame};
-use luneo_beam_shadow::synth::Drum;
+use flyback_shadow::curve::ellipse;
+use flyback_shadow::letters::text;
+use flyback_shadow::math::{Dice, P2, Place, TAU, V3, arrive, floor, hit, leave, mix, p2, part, sin, smooth, swing, v3};
+use flyback_shadow::sheet::{Ink, Sheet};
+use flyback_shadow::solid::{Camera, Frame};
+use flyback_shadow::synth::Drum;
 
 use crate::play::{Now, Paper, Scene};
 use crate::props;

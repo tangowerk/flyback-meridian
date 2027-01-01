@@ -1,5 +1,5 @@
 //! ROMs, games and songs of our own that need the most time, as files for scripts/bench.py: bench FOLDER
-use luneo_beam_emu_check::{DOS, KERNAL, LAG, NES_LAG, amiga, songs};
+use flyback_emu_check::{DOS, KERNAL, LAG, NES_LAG, amiga, songs};
 
 fn main() {
     let folder = std::path::PathBuf::from(std::env::args().nth(1).expect("a folder"));

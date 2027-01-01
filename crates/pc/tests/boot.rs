@@ -1,6 +1,6 @@
 //! From switching on to a program that draws, through the BIOS: `boot.asm` is on the disk.
 
-use luneo_beam_pc::{Asked, Config, Pc, SECTOR};
+use flyback_pc::{Asked, Config, Pc, SECTOR};
 
 const SECTORS: usize = 4096;
 

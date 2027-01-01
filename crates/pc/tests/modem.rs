@@ -1,7 +1,7 @@
 //! A program that dials with COM1 and shows what comes back: `modem.asm` is on the disk.
 
-use luneo_beam_modem::{Event, Fail};
-use luneo_beam_pc::{Asked, Config, Pc, SECTOR};
+use flyback_modem::{Event, Fail};
+use flyback_pc::{Asked, Config, Pc, SECTOR};
 
 const SECTORS: usize = 4096;
 

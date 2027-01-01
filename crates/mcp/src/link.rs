@@ -1,6 +1,6 @@
 //! Beam over the system's own `ssh` and `sftp`: keys, known hosts and encryption are theirs, and nothing is kept here.
 
-use luneo_beam_control::{Answer, Ask, NAME, take};
+use flyback_control::{Answer, Ask, NAME, take};
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc::{Receiver, RecvTimeoutError, channel}};

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-games"
+name = "flyback-games"
 description = "The games and ROMs on the SD card of the luneo-beam receiver"
 version.workspace = true
 edition.workspace = true
@@ -8,8 +8,8 @@ repository.workspace = true
 
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
-luneo-beam-systems = { path = "../systems" }
-luneo-beam-zip = { path = "../zip" }
+flyback-systems = { path = "../systems" }
+flyback-zip = { path = "../zip" }
 
 [dev-dependencies]
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

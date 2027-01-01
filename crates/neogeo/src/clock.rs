@@ -1,6 +1,6 @@
 //! The clock with the calendar (uPD4990A), which is told and asked bit by bit. It counts the machine's own time.
 
-use luneo_beam_ym2610::kept;
+use flyback_ym2610::kept;
 
 /// Seconds, minutes, hours, day of the month, month, year since 1900.
 #[derive(Clone)]

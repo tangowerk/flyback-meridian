@@ -372,7 +372,7 @@ pub fn film(pieces: usize) -> Vec<u8> {
         for line in [[less, less, 2 * size, 0], [size, less, 0, 2 * size], [size, size, less.wrapping_mul(2), 0], [less, size, 0, less.wrapping_mul(2)], [0, 0, up as u8, right as u8]] {
             piece.extend(line);
         }
-        piece.resize(luneo_beam_vectrex::film::PIECE, 0);
+        piece.resize(flyback_vectrex::film::PIECE, 0);
         piece
     }).collect()
 }

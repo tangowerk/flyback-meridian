@@ -6,10 +6,10 @@ use crate::{display::Display, picture::Picture, time};
 use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
-use luneo_beam_games::System;
-use luneo_beam_home::{Bar, BarSpot, Coming, Letters, Limit, Part, Place, Touch, Transcript};
-use luneo_beam_proto::{Mode, dither};
-use luneo_beam_term::{Faces, Hit, Screen, depth, menu_place};
+use flyback_games::System;
+use flyback_home::{Bar, BarSpot, Coming, Letters, Limit, Part, Place, Touch, Transcript};
+use flyback_proto::{Mode, dither};
+use flyback_term::{Faces, Hit, Screen, depth, menu_place};
 
 /// Drawn per turn of the main loop: about this long, asked for every few lines.
 const TURN_US: u64 = 600;
@@ -254,7 +254,7 @@ impl OwnLetters {
 #[cfg(feature = "home-test")]
 pub fn test(mut display: Display) -> ! {
     use crate::restart;
-    use luneo_beam_term::sample;
+    use flyback_term::sample;
 
     // SAFETY: called once, and nothing else runs.
     let mut picture = unsafe { Picture::new() };

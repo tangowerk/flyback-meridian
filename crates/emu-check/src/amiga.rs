@@ -5,7 +5,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_a500::{DISK_SIZE, floppy::{TRACK, encode}, medium::TRACK_DATA};
+use flyback_a500::{DISK_SIZE, floppy::{TRACK, encode}, medium::TRACK_DATA};
 
 const ROM_SIZE: usize = 0x4_0000;
 const ROM: u32 = 0xFC_0000;

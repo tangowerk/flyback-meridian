@@ -1,9 +1,9 @@
 //! What the start screen comes to on the line, and how long packing and sealing take on this computer:
-//! `cargo run --release -p luneo-beam-record --example measure`.
+//! `cargo run --release -p flyback-record --example measure`.
 
-use luneo_beam_intro::{Music, Scene, Sound, Spectrum};
-use luneo_beam_proto::{Mode, dither};
-use luneo_beam_record::{PIECE, Packer, SECRET, Sealer};
+use flyback_intro::{Music, Scene, Sound, Spectrum};
+use flyback_proto::{Mode, dither};
+use flyback_record::{PIECE, Packer, SECRET, Sealer};
 use std::time::{Duration, Instant};
 
 fn main() {

@@ -5,9 +5,9 @@ use crate::Target;
 use crate::common::Fake;
 use crate::ssh::{Frame, Peer, Said, kexinit, string};
 use ed25519_dalek::SigningKey;
-use luneo_beam_home::{Kind, Known, World, places};
-use luneo_beam_remote::{Caller, Remote, Scene, Stage, State, Step, Wire, keys, print};
-use luneo_beam_shell::{Layout, Shell};
+use flyback_home::{Kind, Known, World, places};
+use flyback_remote::{Caller, Remote, Scene, Stage, State, Step, Wire, keys, print};
+use flyback_shell::{Layout, Shell};
 use std::cell::Cell;
 
 pub const ALL: &[Target] = &[
@@ -258,7 +258,7 @@ fn guests() -> Vec<Vec<u8>> {
     let open = |flags: u8| file(3, &[&[0, 0, 0, flags], &[0; 4]]);
     let start = |name| vec![(0, session(0)), request("subsystem", &string(name))];
     let more = |begin: Vec<(u8, Vec<u8>)>, rest: Vec<(u8, Vec<u8>)>| talk(NONE, &[begin, rest].concat());
-    use luneo_beam_control::Ask;
+    use flyback_control::Ask;
     let steps = vec![Step::Key(4, true), Step::Rest(20), Step::Key(4, false), Step::Mouse(3, -3, 1), Step::Button(0, true), Step::Pad(0, 5)];
     let asks = [Ask::State, Ask::Picture, Ask::Act(steps), Ask::Wait { still: Some(100), most: 1000, spare: 2 }, Ask::Bring(0), Ask::Insert { drive: 0, disk: Some(1) }];
     let end = || vec![(0, vec![96, 0, 0, 0, 0]), (0, vec![97, 0, 0, 0, 0])];
@@ -268,8 +268,8 @@ fn guests() -> Vec<Vec<u8>> {
         more(start(b"sftp"), [vec![words(&[0, 0, 0, 0, 1, 0, 0, 0, 3]), sftp(16, &[&path(".")]), sftp(17, &[&path("/games")]), sftp(11, &[&path("/games")]), sftp(12, &[&handle]), sftp(12, &[&handle]), sftp(4, &[&handle])], end()].concat()),
         more(start(b"sftp"), vec![words(&[0, 0, 0, 0, 1, 0, 0, 0, 3]), open(1), sftp(8, &[&handle]), sftp(5, &[&handle, &[0; 8], &[0, 0, 40, 0]]), sftp(4, &[&handle]), open(0x1A), sftp(6, &[&handle, &[0; 8], &string(b"some data")]), sftp(4, &[&handle])]),
         more(start(b"sftp"), vec![words(&[0, 0, 0, 0, 1, 0, 0, 0, 3]), sftp(14, &[&path("/new"), &[0; 4]]), sftp(18, &[&path("/games/a.d64"), &path("/new/b.d64")]), sftp(13, &[&path("/new/b.d64")]), sftp(15, &[&path("/new")]), sftp(200, &[&path("posix-rename@openssh.com"), &path("/a"), &path("/b")]), file(9, &[&[0, 0, 0, 1], &[0; 8]])]),
-        more(start(luneo_beam_control::NAME.as_bytes()), asks.iter().map(|a| (AS_IT_IS, [&[94, 0, 0, 0, 0][..], &string(&a.write())].concat())).collect()),
-        more(start(luneo_beam_record::NAME.as_bytes()), vec![(AS_IT_IS, [&[94, 0, 0, 0, 0][..], &string(&[1, 1])].concat())]),
+        more(start(flyback_control::NAME.as_bytes()), asks.iter().map(|a| (AS_IT_IS, [&[94, 0, 0, 0, 0][..], &string(&a.write())].concat())).collect()),
+        more(start(flyback_record::NAME.as_bytes()), vec![(AS_IT_IS, [&[94, 0, 0, 0, 0][..], &string(&[1, 1])].concat())]),
     ]
 }
 
@@ -301,7 +301,7 @@ fn away(data: &[u8]) -> (State, Vec<u8>) {
         let out = caller.output().to_vec();
         caller.sent(out.len());
         peer.feed(&out);
-        while let Some(luneo_beam_home::News::Bytes(bytes, _)) = caller.news() {
+        while let Some(flyback_home::News::Bytes(bytes, _)) = caller.news() {
             told += bytes.len();
         }
         if trusted.is_none() {
@@ -355,7 +355,7 @@ fn hosts() -> Vec<Vec<u8>> {
 
 /// What a host says to somebody who wants its files.
 fn client(data: &[u8]) {
-    use luneo_beam_sftp::{Ask, Client};
+    use flyback_sftp::{Ask, Client};
     let mut input = Input(data);
     let mut c = Client::default();
     let handle = [1; 4];

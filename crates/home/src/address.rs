@@ -1,5 +1,5 @@
 //! The address of this device in the network: from there (DHCP), or one that a person has given it. The shell shows it and leaves wishes, the main loop
-//! (`luneo_beam_net::Addresses`) does them, and the card has what is kept.
+//! (`flyback_net::Addresses`) does them, and the card has what is kept.
 //!
 //! A wrong address would lock out whoever comes from the network. So a new one is on trial: if nobody keeps it, the one before comes back.
 

@@ -29,12 +29,12 @@ global_asm!(
     ".section .text.start, \"ax\"",
     ".global _start",
     "_start:",
-    "bl beam_app_answer",
+    "bl flyback_app_answer",
     "svc #0",
-    // beam_app_on(work, stack): on another stack.
-    ".section .text.beam_app_on, \"ax\"",
-    ".global beam_app_on",
-    "beam_app_on:",
+    // flyback_app_on(work, stack): on another stack.
+    ".section .text.flyback_app_on, \"ax\"",
+    ".global flyback_app_on",
+    "flyback_app_on:",
     "stp x29, x30, [sp, #-32]!",
     "str x19, [sp, #16]",
     "mov x19, sp",
@@ -50,7 +50,7 @@ global_asm!(
 
 unsafe extern "C" {
     static __heap: u8;
-    fn beam_app_on(work: extern "C" fn(*mut u8), stack: usize, with: *mut u8);
+    fn flyback_app_on(work: extern "C" fn(*mut u8), stack: usize, with: *mut u8);
 }
 
 /// Where it is: x0 and x1.
@@ -120,7 +120,7 @@ pub unsafe fn answer<A: App>([told, len, hands, end]: [usize; 4], mine: &Mine<A>
             unsafe { (*work.cast::<&mut dyn FnMut()>())() }
         }
         // SAFETY: memory between the mark and the heap, for nobody else; the top is a multiple of 16.
-        unsafe { beam_app_on(enter, (mark as usize + stack) & !15, (&raw mut work).cast()) };
+        unsafe { flyback_app_on(enter, (mark as usize + stack) & !15, (&raw mut work).cast()) };
         // SAFETY: written above.
         assert!(unsafe { mark.read_volatile() } == MARK, "its stack was too small");
     } else {

@@ -23,7 +23,7 @@
 _start:
 .if FOR_QEMU
     b       1f
-    .ascii  "QEMU"                      // luneo_beam_update::is_for_qemu
+    .ascii  "QEMU"                      // flyback_update::is_for_qemu
 1:
 .endif
     mov     x19, x0                     // device tree
@@ -235,7 +235,7 @@ opens_stack:
 1:  ldp     x2, x3, [sp], #16
     b       no_stack
 
-// cores.rs `run_tool`: goes to EL0 with all the registers that x0 has (luneo_beam_process::Registers), x1: who it is then. Returns when the tool stops for any
+// cores.rs `run_tool`: goes to EL0 with all the registers that x0 has (flyback_process::Registers), x1: who it is then. Returns when the tool stops for any
 // reason, with its registers where they were: x0 is ESR_EL1, x1 FAR_EL1; x0 is all ones after `gic::pause`. Interrupts are masked before and after.
 .global enter_tool
 enter_tool:

@@ -1,8 +1,8 @@
 //! The noise of disk drives as WAV files, to judge it without a Pi: `drives DIR [KICKSTART BASIC,KERNAL,CHARGEN,DOS DISK.adf DISK.d64]`.
 //! What the drives of an Amiga did goes into NAME.steps beside them, for tools/drives/reference.py. Without ROMs only what is made up by hand (seek, knock against the stop); with them what the real systems do.
 
-use luneo_beam_emu::drives::{Doings, Mixer, kinds};
-use luneo_beam_emu::{Emulator, Game, Input, Progress, Roms, System};
+use flyback_emu::drives::{Doings, Mixer, kinds};
+use flyback_emu::{Emulator, Game, Input, Progress, Roms, System};
 use std::{env, fmt::Write as _, fs, path::Path, sync::LazyLock, time::Instant};
 
 /// Samples a second: 48,000, or what the variable RATE says.

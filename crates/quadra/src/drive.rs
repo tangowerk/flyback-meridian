@@ -1,6 +1,6 @@
 //! What hangs on the SCSI bus: hard disks and CD-ROM drives. They know their commands, and ask the owner of the machine for sectors.
 
-use luneo_beam_keep::{Keep, Keeper, kept};
+use flyback_keep::{Keep, Keeper, kept};
 use alloc::vec::Vec;
 
 pub const SECTOR: usize = 512;

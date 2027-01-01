@@ -7,7 +7,7 @@ key=$(scripts/update-key.sh)
 # First the apps: the kernel knows them by their sums.
 [ "$1" != install ] || scripts/apps.sh > /dev/null
 scripts/build.sh > /dev/null
-cargo build --quiet --release --package luneo-beam-tool --target-dir target
+cargo build --quiet --release --package flyback-tool --target-dir target
 action=$1
 shift
 exec target/release/flyback update "$action" --key "$key" "$@"

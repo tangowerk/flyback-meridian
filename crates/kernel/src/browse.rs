@@ -3,10 +3,10 @@
 use crate::{card::{Shelf, User}, nas::{self, NET}, println, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::Poll;
-use luneo_beam_emu::System;
-use luneo_beam_games::State;
-use luneo_beam_home::{Fault, Kind};
-use luneo_beam_menu::{Folder, Item};
+use flyback_emu::System;
+use flyback_games::State;
+use flyback_home::{Fault, Kind};
+use flyback_menu::{Folder, Item};
 
 /// What the device has in the first folder for itself: nobody looks for songs there.
 const OURS: [&str; 5] = ["overlays", "roms", "saves", "ssh", "system"];

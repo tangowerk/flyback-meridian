@@ -8,7 +8,7 @@ For something that reads and writes text in the shell a [program in C or Rust](t
 ## In five minutes
 
 You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/luneo-beam/releases) `flyback`, the program in
-`beam-tools-x86_64-linux.tar.gz` (or `cargo run -p luneo-beam-tool --` in Beam's repository).
+`beam-tools-x86_64-linux.tar.gz` (or `cargo run -p flyback-tool --` in Beam's repository).
 
 ```sh
 flyback app new hello                    # a folder with a small app
@@ -23,14 +23,14 @@ FOLDER 1,50` writes what it shows in these pictures. `cargo run -- --shots FOLDE
 buttons of a controller meanwhile; `cargo run -- --help` has all of it.
 
 The folder's `Cargo.toml` takes the crate `beam-app` from the release that `flyback` is of. For a version that isn't released yet there is no such tag in the repository, and cargo says so:
-`flyback app new --local PATH/crates/beam-app hello` takes it from a folder with Beam's source instead, and so does that path in a `Cargo.toml` that is there already.
+`flyback app new --local PATH/crates/flyback-app hello` takes it from a folder with Beam's source instead, and so does that path in a `Cargo.toml` that is there already.
 
 Copy the file to `/apps` on the card (`scp hello.app beam:/apps/`, or put the card into a PC). It is there at once: in the menu, and in the shell as `/apps/hello`. A newer file with the
 same name takes its place. `cat /hello/bounces` reads one of its values while it runs, which is the best way to look into an app on a real Pi.
 
 ## The program
 
-Everything is in `src/main.rs`: a value with the trait [`App`](../crates/beam-app/src/lib.rs). Beam calls `run` for every picture, with all that is held on keyboard, mouse and
+Everything is in `src/main.rs`: a value with the trait [`App`](../crates/flyback-app/src/lib.rs). Beam calls `run` for every picture, with all that is held on keyboard, mouse and
 controllers, and `draw` when it wants to see the picture. The crate's own documentation (`cargo doc --open`) has every function.
 
 - **Time.** At 50 pictures a second there are 20 ms for each. A longer one is a gap in the sound; cut long work into slices. After 5 seconds in one call Beam ends the app.
@@ -150,7 +150,7 @@ A new app can't have the name of one of Beam's. Up to 16 apps by others have a p
 ## Another language, another linker
 
 `flyback app pack FOLDER PROGRAM` takes any ELF program for 64 bit ARM that is linked with `flyback app link > link.ld`. How it is called and what it answers is in
-[`guest.rs`](../crates/beam-app/src/guest.rs), [`ask.rs`](../crates/beam-app/src/ask.rs) and [`answer.rs`](../crates/beam-app/src/answer.rs).
+[`guest.rs`](../crates/flyback-app/src/guest.rs), [`ask.rs`](../crates/flyback-app/src/ask.rs) and [`answer.rs`](../crates/flyback-app/src/answer.rs).
 
 ## What stays
 

@@ -12,7 +12,7 @@ mod sockets;
 
 use classics::{picture, screen, shows, until};
 use common::{Desk, Fake};
-use luneo_beam_home::{Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Waiting, Way, World};
+use flyback_home::{Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Waiting, Way, World};
 use std::{collections::VecDeque, io::{Read, Write}, net::TcpListener, sync::{Arc, Mutex}, thread, time::Duration};
 
 const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 7, 1);

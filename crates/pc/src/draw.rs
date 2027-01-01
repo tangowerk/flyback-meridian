@@ -3,7 +3,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_pc486::kept;
+use flyback_pc486::kept;
 
 use crate::vga::Vga;
 

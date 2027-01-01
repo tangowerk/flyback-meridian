@@ -11,7 +11,7 @@ use core::cell::UnsafeCell;
 use core::ptr::addr_of;
 
 use crate::heap;
-use luneo_beam_app::{BASE, Behind, HELPER_ASKED, HELPER_ROOM, Plan, ROOM};
+use flyback_package::{BASE, Behind, HELPER_ASKED, HELPER_ROOM, Plan, ROOM};
 
 pub const BLOCK: usize = 2 << 20;
 /// Everything from here to 4 GiB is peripherals (GENET, PCIe, GIC, the BCM2835 block).
@@ -82,7 +82,7 @@ struct Apps {
 unsafe impl Sync for Apps {}
 
 static APPS: Apps = Apps { low: UnsafeCell::new([0; 512]), room: UnsafeCell::new([[0; 512]; heap::ROOMS]), level1: UnsafeCell::new([[0; 512]; heap::ROOMS]) };
-const _: () = assert!(BASE.is_multiple_of(1 << 30) && BASE >> 30 < 64 && BASE >> 30 != PCIE >> 30 && ROOM <= 1 << 30 && luneo_beam_app::BLOCK == BLOCK);
+const _: () = assert!(BASE.is_multiple_of(1 << 30) && BASE >> 30 < 64 && BASE >> 30 != PCIE >> 30 && ROOM <= 1 << 30 && flyback_package::BLOCK == BLOCK);
 
 static ROOMS: Rooms = Rooms { level3: UnsafeCell::new([[0; 512]; FINE]), level2: UnsafeCell::new([[0; 512]; heap::GUESTS]), level1: UnsafeCell::new([[0; 512]; heap::GUESTS]) };
 

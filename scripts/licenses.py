@@ -47,7 +47,7 @@ def packages_pc():
     data = json.loads(run.stdout)
     by_id = {p["id"]: p for p in data["packages"]}
     nodes = {n["id"]: n["deps"] for n in data["resolve"]["nodes"]}
-    left = [i for i, p in by_id.items() if p["name"] == "luneo-beam-tool"]
+    left = [i for i, p in by_id.items() if p["name"] == "flyback-tool"]
     used = set()
     while left:
         if (one := left.pop()) not in used:

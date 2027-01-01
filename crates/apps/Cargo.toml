@@ -1,6 +1,6 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/apps.sh), with its own profile.
 [package]
-name = "luneo-beam-apps"
+name = "flyback-apps"
 description = "Apps of the luneo-beam receiver as files of their own"
 version = "0.3.0"
 edition = "2024"
@@ -10,13 +10,13 @@ publish = false
 
 [dependencies]
 linked_list_allocator = "0.10.6"
-luneo-beam-app = { path = "../app" }
-beam-app = { path = "../beam-app", default-features = false }
-luneo-beam-emu = { path = "../emu" }
+flyback-package = { path = "../app" }
+flyback-app = { path = "../flyback-app", default-features = false }
+flyback-emu = { path = "../emu" }
 
 [features]
 # With the made-up system for tests, never for people.
-probe = ["luneo-beam-emu/probe"]
+probe = ["flyback-emu/probe"]
 
 [lib]
 test = false
@@ -103,43 +103,43 @@ codegen-units = 1
 panic = "abort"
 
 # The chips of the Neo Geo, on a Pi: 2.8 ms a picture instead of 3.1, for 24 KB.
-[profile.release.package.luneo-beam-neogeo]
+[profile.release.package.flyback-neogeo]
 opt-level = 3
 
 # Every cycle of a beam.
-[profile.release.package.luneo-beam-vectrex]
+[profile.release.package.flyback-vectrex]
 opt-level = 3
 
 # As in the kernel, or the profile wouldn't fit (scripts/apps.sh, which builds crates/emu at this level, too, for the apps that have one).
-[profile.release.package.luneo-beam-pc]
+[profile.release.package.flyback-pc]
 opt-level = 3
 
-[profile.release.package.luneo-beam-pc486]
+[profile.release.package.flyback-pc486]
 opt-level = 3
 
-[profile.release.package.luneo-beam-m68040]
+[profile.release.package.flyback-m68040]
 opt-level = 3
 
-[profile.release.package.luneo-beam-quadra]
+[profile.release.package.flyback-quadra]
 opt-level = 3
 
-[profile.release.package.luneo-beam-jit]
+[profile.release.package.flyback-jit]
 opt-level = 3
 
-[profile.release.package.luneo-beam-opl3]
+[profile.release.package.flyback-opl3]
 opt-level = 3
 
 [profile.release.package.badline-core]
 opt-level = 3
 
-[profile.release.package.luneo-beam-nes]
+[profile.release.package.flyback-nes]
 opt-level = 3
 
-[profile.release.package.luneo-beam-a500]
+[profile.release.package.flyback-a500]
 opt-level = 3
 
-[profile.release.package.luneo-beam-z80]
+[profile.release.package.flyback-z80]
 opt-level = 3
 
-[profile.release.package.luneo-beam-ym2610]
+[profile.release.package.flyback-ym2610]
 opt-level = 3

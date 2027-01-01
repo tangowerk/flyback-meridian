@@ -4,7 +4,7 @@
 use std::arch::{asm, global_asm};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use luneo_beam_pc486::{Bus, Cpu, DS, Map, SS};
+use flyback_pc486::{Bus, Cpu, DS, Map, SS};
 
 struct Plain;
 
@@ -165,7 +165,7 @@ fn like_a_real_one() {
 }
 
 fn some(next: &AtomicUsize, rounds: usize) -> (usize, f64) {
-    let mut cpu = Cpu::new(Plain, luneo_beam_pc486::memory(1 << 16));
+    let mut cpu = Cpu::new(Plain, flyback_pc486::memory(1 << 16));
     let (mut wrong, mut worst) = (0, 0f64);
     loop {
         let which = next.fetch_add(1, Ordering::Relaxed);

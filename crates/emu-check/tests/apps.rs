@@ -1,8 +1,8 @@
 //! The apps with folders as people have them: files of all kinds and names, damaged, gone or changed since the folder was read, and keys in any order. No
 //! panic, no more memory than a guest has, no picture that takes long, and states that are never refused.
 
-use luneo_beam_emu::{Emulator, Input, Pad, Progress, Roms, System, Told, Wish, sum};
-use luneo_beam_emu_check::songs;
+use flyback_emu::{Emulator, Input, Pad, Progress, Roms, System, Told, Wish, sum};
+use flyback_emu_check::songs;
 use std::alloc::{GlobalAlloc, Layout, System as Memory};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -209,7 +209,7 @@ fn wander(system: System, random: &mut Random, pictures: usize) -> Duration {
     longest
 }
 
-/// `FUZZ=1000 cargo test -p luneo-beam-emu-check --test apps -- --nocapture` looks longer.
+/// `FUZZ=1000 cargo test -p flyback-emu-check --test apps -- --nocapture` looks longer.
 fn wander_all(system: System) {
     let rounds = std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
     let mut longest = Duration::ZERO;

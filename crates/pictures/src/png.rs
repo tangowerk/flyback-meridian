@@ -2,7 +2,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_zip::inflate::{Inflate, Source};
+use flyback_zip::inflate::{Inflate, Source};
 
 use crate::sink::Sink;
 use crate::{DAMAGED, Fault, be16, be32};

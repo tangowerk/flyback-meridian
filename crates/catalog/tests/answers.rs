@@ -1,7 +1,7 @@
 //! What the sources answer, whole and damaged. The answers are made up, in the form that the real ones have.
 
-use luneo_beam_catalog::{Place, archive, csdb, decoded, licence, name_of, own::{NEW, Source, sources}};
-use luneo_beam_web::Url;
+use flyback_catalog::{Place, archive, csdb, decoded, licence, name_of, own::{NEW, Source, sources}};
+use flyback_web::Url;
 
 const LIST: &str = r#"{"responseHeader":{"status":0},"response":{"numFound":252,"start":0,"docs":[
 {"collection":["open_source_software"],"creator":"Kim","downloads":107,"identifier":"tiny920a","item_size":596710,"licenseurl":"https://creativecommons.org/licenses/by/4.0/","title":"tiny draughts 9.20","year":1993},

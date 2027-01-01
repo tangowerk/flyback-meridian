@@ -42,8 +42,8 @@ mod on {
     use alloc::{format, string::String, vec::Vec};
     use core::arch::asm;
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-    use luneo_beam_gpu::{Effect, Fit};
-    use luneo_beam_proto::{Mode, dither, dithers_alike};
+    use flyback_gpu::{Effect, Fit};
+    use flyback_proto::{Mode, dither, dithers_alike};
 
     const NAMES: [&str; 10] = ["draw", "lines", "dither", "show", "upload", "clean texture", "clean before", "clean after", "binned", "rendered"];
     /// Ticks of the timer, and how often.

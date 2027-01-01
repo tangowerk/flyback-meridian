@@ -2,7 +2,7 @@
 
 use std::task::Poll;
 
-use luneo_beam_emu::{Emulator, Input, MOST, Mouse, Pad, Progress, Roms, System, Told, Wish};
+use flyback_emu::{Emulator, Input, MOST, Mouse, Pad, Progress, Roms, System, Told, Wish};
 
 /// A BMP of one colour with a white frame.
 fn bitmap(width: u32, height: u32, colour: [u8; 3]) -> Vec<u8> {

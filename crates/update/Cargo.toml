@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-update"
+name = "flyback-update"
 description = "Signed update packages for the luneo-beam receiver"
 version.workspace = true
 edition.workspace = true

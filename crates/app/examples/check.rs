@@ -1,6 +1,6 @@
 //! Whether this Beam can load an app: `check FILE`. For packages that are made by hand, see scripts/showcase-check.py.
 
-use luneo_beam_app::{App, Head};
+use flyback_package::{App, Head};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).ok_or("usage: check FILE")?;

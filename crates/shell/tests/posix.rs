@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
+use flyback_home::Kind;
 use std::{fs, path::PathBuf, process::{Command, Stdio}};
 
 /// In the folder that every script starts in.
@@ -468,7 +468,7 @@ fn awk() {
     ]);
 }
 
-/// `cargo test --release -p luneo-beam-shell --test posix -- --ignored --nocapture`: a Pi takes about five times as long.
+/// `cargo test --release -p flyback-shell --test posix -- --ignored --nocapture`: a Pi takes about five times as long.
 #[test]
 #[ignore]
 fn time_of_a_turn() {

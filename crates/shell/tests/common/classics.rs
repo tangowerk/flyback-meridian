@@ -1,8 +1,8 @@
 //! The made-up servers of `scripts/fake_classics.py`, on real sockets of this computer.
 
 use super::{common::{Desk, Fake}, sockets::Sockets};
-use luneo_beam_home::Part;
-use luneo_beam_tty::{MouseAct, MouseButton};
+use flyback_home::Part;
+use flyback_tty::{MouseAct, MouseButton};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader},
@@ -93,8 +93,8 @@ pub fn click(d: &mut Desk, words: &str) {
 /// With `PICTURES=folder` the screen as the TV set has it, as `NAME-COLUMNS.ppm`.
 pub fn picture(d: &Desk, name: &str) {
     let Some(folder) = std::env::var_os("PICTURES") else { return };
-    let mode = luneo_beam_proto::Mode::from_name("576i50").unwrap();
-    let mut screen = luneo_beam_term::Screen::new(mode, d.columns < 60, Default::default());
+    let mode = flyback_proto::Mode::from_name("576i50").unwrap();
+    let mut screen = flyback_term::Screen::new(mode, d.columns < 60, Default::default());
     screen.show(d.shell.transcript(), 0);
     let (width, height, wide, tall) = (mode.width(), mode.height(), 1280, 960);
     let mut pixels = vec![0u32; width * height];

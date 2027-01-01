@@ -28,7 +28,7 @@ def build():
     subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "--manifest-path", ROOT / "crates/usb-check/Cargo.toml",
                     "--target-dir", ROOT / "target", "--target", TARGET], check=True,
                    env=os.environ | {"CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS": flags})
-    return ROOT / f"target/{TARGET}/release/luneo-beam-usb-check"
+    return ROOT / f"target/{TARGET}/release/flyback-usb-check"
 
 
 def run(*command):
@@ -326,7 +326,7 @@ def several(kernel, folder):
 
 def exfat(kernel, folder):
     """A stick with exFAT, written here and read by code that has nothing to do with USB; pulled out in the middle, too."""
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-files", "--example", "volume"], check=True, cwd=ROOT)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "flyback-files", "--example", "volume"], check=True, cwd=ROOT)
     rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
     image = f"{folder}/a.img"
     with open(image, "wb") as f:

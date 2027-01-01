@@ -1,6 +1,6 @@
 //! The chip with the time and 256 bytes that stay when the machine is off. It hangs on three lines of the first VIA.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 
 #[derive(Clone, Debug)]
 pub struct Clock {

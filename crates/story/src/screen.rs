@@ -2,7 +2,7 @@
 //! where their lines begin, so that a screen of another width only has to break them anew, and a person can look back.
 
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
-use luneo_beam_home::{Cell, Cells};
+use flyback_home::{Cell, Cells};
 
 /// Letters of the lower window that are kept for looking back, and of one paragraph.
 const MOST_LETTERS: usize = 40_000;

@@ -1,6 +1,6 @@
 //! Writes the image of an empty disk: `blank FILE [NAME]`, unformatted without a name.
 
-use luneo_beam_emu::{System, blank_disk};
+use flyback_emu::{System, blank_disk};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

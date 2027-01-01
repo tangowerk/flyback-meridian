@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-proto"
+name = "flyback-proto"
 description = "Wire protocol of the luneo-beam receiver"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-luneo-beam-memory = { path = "../memory" }
+flyback-memory = { path = "../memory" }
 
 [dev-dependencies]
 lz4_flex = "0.11"

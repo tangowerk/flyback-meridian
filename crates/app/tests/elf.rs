@@ -1,6 +1,6 @@
 //! What the linker writes becomes the parts of an app, or there is a reason why not.
 
-use luneo_beam_app::{App, BASE, BLOCK, Parts, elf, write};
+use flyback_package::{App, BASE, BLOCK, Parts, elf, write};
 
 /// Flags, address, bytes in the file, bytes in memory.
 type Piece = (u32, usize, usize, usize);

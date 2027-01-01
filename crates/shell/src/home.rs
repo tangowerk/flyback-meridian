@@ -10,7 +10,7 @@ use crate::{
     work::{Ctx, Out, Res},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Kind, Volume, Where};
+use flyback_home::{Ink, Kind, Volume, Where};
 
 /// What moves, the states last: they change most, and a copy that was broken off is gone on with.
 const FOLDERS: [&str; 7] = ["/games", "/roms", "/music", "/pictures", "/home", "/programs", "/saves"];

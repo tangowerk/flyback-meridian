@@ -1,10 +1,10 @@
-//! How many instructions a second: four small loops, with and without the MMU. `cargo run --release -p luneo-beam-m68040 --example speed`.
+//! How many instructions a second: four small loops, with and without the MMU. `cargo run --release -p flyback-m68040 --example speed`.
 //! The numbers are only good for comparing one version with another on the same computer.
 
 #[path = "../tests/machine/mod.rs"]
 mod machine;
 
-use luneo_beam_m68040::float::Float;
+use flyback_m68040::float::Float;
 use machine::*;
 use std::time::Instant;
 

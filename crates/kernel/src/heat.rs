@@ -3,7 +3,7 @@
 
 use crate::{mailbox::{self, Message}, println, time};
 use core::fmt;
-use luneo_beam_menu::Chip;
+use flyback_menu::Chip;
 
 const ARM: u32 = 3;
 /// Bits of GET_THROTTLED: now; the same 16 higher: at some time since the start.

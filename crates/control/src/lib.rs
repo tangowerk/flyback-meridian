@@ -34,7 +34,7 @@ pub enum Step {
     Mouse(i8, i8, i8),
     /// Left, right, middle: 0 to 2.
     Button(u8, bool),
-    /// All that is held on pad 0 or 1 from now on: bits as `luneo_beam_usb::Buttons`.
+    /// All that is held on pad 0 or 1 from now on: bits as `flyback_usb::Buttons`.
     Pad(u8, u32),
     /// Milliseconds.
     Rest(u16),

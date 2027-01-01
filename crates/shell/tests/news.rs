@@ -8,8 +8,8 @@ mod sockets;
 
 use classics::{Servers, click, desk, picture, run, screen, shows, until};
 use common::Desk;
-use luneo_beam_home::Kind::File;
-use luneo_beam_shell::Button;
+use flyback_home::Kind::File;
+use flyback_shell::Button;
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -200,7 +200,7 @@ fn in_a_pipe() {
     assert!(e.contains("192.168.7.9"), "{e}");
 }
 
-/// `PICTURES=folder cargo test -p luneo-beam-shell --test news pictures` writes how it looks.
+/// `PICTURES=folder cargo test -p flyback-shell --test news pictures` writes how it looks.
 #[test]
 fn pictures() {
     let servers = Servers::start();

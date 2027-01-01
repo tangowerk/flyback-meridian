@@ -2,7 +2,7 @@
 
 use crate::keys;
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Door, Known};
+use flyback_home::{Door, Known};
 use sunset::{ChanData, ChanFail, ChanHandle, Error, Event, PubKey, Result, Runner, ServEvent, Server, SignKey};
 
 /// Bytes that wait in here in each direction.
@@ -202,8 +202,8 @@ impl Line {
                 ServEvent::SessionSubsystem(r) => {
                     wants = match r.command()? {
                         "sftp" => Some(Wants::Files),
-                        luneo_beam_control::NAME => Some(Wants::Control),
-                        luneo_beam_record::NAME => Some(Wants::Record),
+                        flyback_control::NAME => Some(Wants::Control),
+                        flyback_record::NAME => Some(Wants::Record),
                         _ => None,
                     }.filter(|_| self.opened.is_some());
                     if wants.is_some() { r.succeed()? } else { r.fail()? }

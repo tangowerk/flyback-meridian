@@ -4,7 +4,7 @@ use crate::{Door, Event, Geometry, Menus, Net, Voice, Wish, Zone};
 use alloc::format;
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::task::Poll;
-use luneo_beam_process::{Begin, End, News, Reply, Want};
+use flyback_process::{Begin, End, News, Reply, Want};
 
 /// 0xRRGGBB, line by line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
-pub use beam_app::{Entry, Fault, Kind};
+pub use flyback_app::{Entry, Fault, Kind};
 
 /// What a folder lies on, in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -453,7 +453,7 @@ pub trait World {
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;
 
-    /// Lets this program run as a tool (`luneo_beam_process`). The answer is the tool's number.
+    /// Lets this program run as a tool (`flyback_process`). The answer is the tool's number.
     fn start_tool(&mut self, _file: &Arc<Vec<u8>>, _begin: &Begin) -> Answer<u32> {
         Poll::Ready(Err(Fault::Other("programs don't run here".into())))
     }

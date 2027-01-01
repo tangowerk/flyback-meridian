@@ -20,9 +20,9 @@ use crate::{
     work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, collections::BTreeMap, format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_classic::{flow, mime::Message, nntp::{self, Answers, Group, Head, PORT, Read, SECURE, Status, active, article, command, draft, head, is_group, threads, wants_mail}, text::clean};
-use luneo_beam_home::places;
-use luneo_beam_tty::Key;
+use flyback_classic::{flow, mime::Message, nntp::{self, Answers, Group, Head, PORT, Read, SECURE, Status, active, article, command, draft, head, is_group, threads, wants_mail}, text::clean};
+use flyback_home::places;
+use flyback_tty::Key;
 
 const SETTINGS: &str = places::NEWS;
 /// Without TLS and with it.
@@ -338,7 +338,7 @@ struct App {
     page: View,
     note: String,
     wanted: String,
-    zone: luneo_beam_home::Zone,
+    zone: flyback_home::Zone,
 }
 
 fn len(text: &str) -> usize {

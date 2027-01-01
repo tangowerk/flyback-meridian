@@ -2,8 +2,8 @@
 #![allow(dead_code)]
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::{Answer, Error, Files};
-use luneo_beam_home::{Fault, Kind};
+use flyback_files::{Answer, Error, Files};
+use flyback_home::{Fault, Kind};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -79,7 +79,7 @@ impl BlockDevice for Card {
     }
 }
 
-impl luneo_beam_files::Device for Card {
+impl flyback_files::Device for Card {
     /// Takes its time to store a block.
     fn begin(&self, block: &Block, at: BlockIdx) -> Result<(), std::io::Error> {
         self.write(std::slice::from_ref(block), at)?;

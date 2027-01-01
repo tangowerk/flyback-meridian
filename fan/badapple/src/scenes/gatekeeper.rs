@@ -1,10 +1,10 @@
 //! The gatekeeper mows, and what falls is the picture: each cut leaves another half of it the other way round.
 
-use luneo_beam_shadow::body::Pose;
-use luneo_beam_shadow::cloth::Air;
-use luneo_beam_shadow::math::{P2, Place, TAU, V3, arrive, drift, hit, leave, mix, p2, part, sin, smooth, v3};
-use luneo_beam_shadow::sheet::Ink;
-use luneo_beam_shadow::solid::Camera;
+use flyback_shadow::body::Pose;
+use flyback_shadow::cloth::Air;
+use flyback_shadow::math::{P2, Place, TAU, V3, arrive, drift, hit, leave, mix, p2, part, sin, smooth, v3};
+use flyback_shadow::sheet::Ink;
+use flyback_shadow::solid::Camera;
 
 use crate::figure::{Figure, Who};
 use crate::play::{Now, Paper, Scene};
@@ -99,7 +99,7 @@ impl Scene for Gatekeeper {
                 // The blade's way: a line that closes from its ends.
                 let wide = 0.10 * hit(age, 9.0);
                 if n == i && wide > 0.002 {
-                    let (way, side) = (p2(luneo_beam_shadow::math::cos(turned), sin(turned)), p2(-sin(turned), luneo_beam_shadow::math::cos(turned)));
+                    let (way, side) = (p2(flyback_shadow::math::cos(turned), sin(turned)), p2(-sin(turned), flyback_shadow::math::cos(turned)));
                     let long = 3.2;
                     frame.add(sheet, [cut.1 - way * long, cut.1 + side * wide, cut.1 + way * long, cut.1 - side * wide]);
                     sheet.ink(Ink::WHITE);

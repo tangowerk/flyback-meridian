@@ -12,7 +12,7 @@ pub fn dither(line: &mut [u32], y: usize, interlaced: bool) {
         let t = row[i / 4 % 2];
         [3 - t, t, 3 - t, 0][i % 4]
     });
-    add_bytes(luneo_beam_memory::bytes(line), &add);
+    add_bytes(flyback_memory::bytes(line), &add);
 }
 
 /// As bytes one instruction does it for four pixels, but only if the compiler doesn't know the numbers: then it takes every byte alone, to leave

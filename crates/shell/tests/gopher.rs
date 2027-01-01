@@ -8,7 +8,7 @@ mod sockets;
 
 use classics::{Servers, click, desk, picture, run, screen, shows, until};
 use common::Desk;
-use luneo_beam_shell::Button;
+use flyback_shell::Button;
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -148,7 +148,7 @@ fn files_and_places() {
 #[test]
 fn with_a_controller() {
     let (servers, mut d) = (Servers::start(), desk(40));
-    d.world.put("/home/gopher.txt", luneo_beam_home::Kind::File, format!("Here: gopher://192.168.7.9:{}/\n", servers.port("gopher")).as_bytes());
+    d.world.put("/home/gopher.txt", flyback_home::Kind::File, format!("Here: gopher://192.168.7.9:{}/\n", servers.port("gopher")).as_bytes());
     d.shell.text("gopher\n");
     shows(&mut d, "Here");
     d.push(Button::Ok);
@@ -239,8 +239,8 @@ fn a_capsule() {
     d.press(LEFT);
     shows(&mut d, "A picture");
     // What is new is no picture for this world, whatever it is called: so one is there.
-    d.world.put("/tmp", luneo_beam_home::Kind::Folder, b"");
-    d.world.put("/tmp/gopher.png", luneo_beam_home::Kind::Game, b"old");
+    d.world.put("/tmp", flyback_home::Kind::Folder, b"");
+    d.world.put("/tmp/gopher.png", flyback_home::Kind::Game, b"old");
     click(&mut d, "A picture");
     until(&mut d, "picture", |d| d.world.started.last().is_some_and(|p| p == "/tmp/gopher.png"));
     assert!(d.world.nodes["/tmp/gopher.png"].data.starts_with(b"\x89PNG"));
@@ -280,14 +280,14 @@ fn who_is_trusted() {
     *print.lock().unwrap() = 1;
     let said = run(&mut d, &format!("gemini -p {at}/about.gmi"));
     assert!(said.starts_with("gemini: 9.9.9.9:") && said.contains("another certificate") && d.world.data("/home/.gemini") == line(0xAB), "{said}");
-    d.world.put("/home/.gemini", luneo_beam_home::Kind::File, b"");
+    d.world.put("/home/.gemini", flyback_home::Kind::File, b"");
     assert_eq!(run(&mut d, &format!("gemini -p '{at}/ask?x' | tr -d '\\r'")), "You said x");
     assert!(run(&mut d, &format!("gemini -p {at}/ask")).contains("it asks: Which word?"));
     assert!(run(&mut d, &format!("gemini -p {at}/rubbish")).contains("it doesn't speak Gemini"));
     assert_eq!(run(&mut d, &format!("gemini -o x.zip {at}/all.zip; wc -c < x.zip")).lines().last(), Some("1000003"));
 }
 
-/// `PICTURES=folder cargo test -p luneo-beam-shell --test gopher pictures` writes how it looks.
+/// `PICTURES=folder cargo test -p flyback-shell --test gopher pictures` writes how it looks.
 #[test]
 fn pictures() {
     let servers = Servers::start();

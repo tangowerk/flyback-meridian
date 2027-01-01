@@ -2,7 +2,7 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_emu::{Calling, Emulator, Input as Hands, Progress, Roms, System, Told, Wish};
+use flyback_emu::{Calling, Emulator, Input as Hands, Progress, Roms, System, Told, Wish};
 
 pub const ALL: &[Target] = &[
     Target { name: "radio", seeds: stations, run: |d| _ = listen(System::Radio, d), longest: 12 * KB, memory: 32 * MB, cases: 60 },

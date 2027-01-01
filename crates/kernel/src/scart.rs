@@ -8,8 +8,8 @@
 use crate::fb::Framebuffer;
 use crate::{PERIPHERALS, clock, display, println, time, uart};
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_proto::{Signal, split};
-use luneo_beam_signal::adapter;
+use flyback_proto::{Signal, split};
+use flyback_signal::adapter;
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 /// The top bits choose the channel of HDMI 1.
@@ -185,7 +185,7 @@ pub fn pointer(word: usize) -> usize {
     LIST_MEMORY + (LIST_AT as usize + word) * 4
 }
 
-/// Measures whether the fields are those of this signal: the check in `luneo-beam-signal` has to tell the modes apart.
+/// Measures whether the fields are those of this signal: the check in `flyback-signal` has to tell the modes apart.
 #[cfg(feature = "test-keys")]
 fn is_right(t: &Signal) -> bool {
     const ENABLE: usize = PIXEL_VALVE + 0x24;
@@ -296,8 +296,8 @@ pub fn log_colours() {
     }
     let list: [u32; 17] = core::array::from_fn(|i| read(LIST_MEMORY + (LIST_AT as usize + i) * 4));
     // The check before a signal gets out has to tell the modes apart.
-    for (name, mode) in luneo_beam_proto::Mode::PRESETS {
-        if let luneo_beam_proto::Mode::Scart(t) = mode && matches!(name, "480i60" | "576i50" | "240p60-384") {
+    for (name, mode) in flyback_proto::Mode::PRESETS {
+        if let flyback_proto::Mode::Scart(t) = mode && matches!(name, "480i60" | "576i50" | "240p60-384") {
             println!("is it {name}? {}", is_right(&t.plain()));
         }
     }

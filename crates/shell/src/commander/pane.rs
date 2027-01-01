@@ -19,7 +19,7 @@ use core::{
     ops::Range,
     task::{Context, Poll},
 };
-use luneo_beam_home::{Entry, Fault, Kind, Room};
+use flyback_home::{Entry, Fault, Kind, Room};
 
 /// Names that are looked at in one turn.
 const AT_ONCE: usize = 400;
@@ -477,7 +477,7 @@ pub enum Look {
 const MEDIA: [&str; 13] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "mp3", "wav", "ogg", "flac", "mod", "xm", "sid"];
 
 pub fn kind(e: &Entry) -> Look {
-    let is_media = || MEDIA.iter().any(|m| luneo_beam_systems::has_ending(&e.name, m));
+    let is_media = || MEDIA.iter().any(|m| flyback_systems::has_ending(&e.name, m));
     match e.kind {
         Kind::Folder => Look::Folder,
         _ if is_media() => Look::Media,

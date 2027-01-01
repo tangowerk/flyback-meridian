@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 use core::mem::{offset_of, size_of};
 
-use luneo_beam_jit::{Asm, Cond, Label, Reg, Shift, Size::*, ZR};
+use flyback_jit::{Asm, Cond, Label, Reg, Shift, Size::*, ZR};
 
 use crate::blocks::{Blocks, Op, Run};
 use crate::flags::{DF, Flags, IF};

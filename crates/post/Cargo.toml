@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-post"
+name = "flyback-post"
 description = "How the self test after the start words and lays out what it found"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dev-dependencies]
-luneo-beam-home = { path = "../beam" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-shell = { path = "../shell" }
-luneo-beam-term = { path = "../term" }
+flyback-home = { path = "../home" }
+flyback-proto = { path = "../proto" }
+flyback-shell = { path = "../shell" }
+flyback-term = { path = "../term" }

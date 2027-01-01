@@ -32,7 +32,7 @@ use core::pin::Pin;
 pub use moving::{Ask, Moving};
 use core::task::{Context, Poll, Waker};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
-use luneo_beam_home::{Entry, Fault, Room, Zone};
+use flyback_home::{Entry, Fault, Room, Zone};
 
 /// A card that needn't be waited for while it stores a block, which takes some of them 20 ms now and then. One that only has what a
 /// `BlockDevice` has is asked for a single block at a time.

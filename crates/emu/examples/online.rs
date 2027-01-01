@@ -1,4 +1,4 @@
-//! What the TV set shows of an app that uses the network: `cargo run --release -p luneo-beam-emu --example online APP OUT.ppm [KEYS]`
+//! What the TV set shows of an app that uses the network: `cargo run --release -p flyback-emu --example online APP OUT.ppm [KEYS]`
 //!
 //! KEYS are pressed one after the other: `L R U D` arrows, `O` OK, `B` back, `E` escape, `T` tab, small letters and digits themselves; `.` waits a second. All calls go to
 //! `SERVER` (127.0.0.1:8099, scripts/fake_web.py), whatever they name. `NOTES` is a file with its notes. With `SOUND` what is heard is written there, 16 bits, stereo, 48 kHz.
@@ -7,7 +7,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant, SystemTime};
 
-use luneo_beam_emu::{Calling, Emulator, Input, PIECE, Progress, Roms, System, Told, Wish};
+use flyback_emu::{Calling, Emulator, Input, PIECE, Progress, Roms, System, Told, Wish};
 
 struct Tv {
     app: Emulator,

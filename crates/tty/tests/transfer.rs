@@ -1,5 +1,5 @@
 //! Files from one side to the other over good and bad lines, and with other programs.
-use luneo_beam_tty::transfer::{Call, Ear, File, News, PROGRAM, Protocol, SEQUENTIAL, Transfer, Why};
+use flyback_tty::transfer::{Call, Ear, File, News, PROGRAM, Protocol, SEQUENTIAL, Transfer, Why};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -270,7 +270,7 @@ fn with(command: &mut Command, side: &mut Side) -> String {
     said.join().unwrap()
 }
 
-/// `cargo test -p luneo-beam-tty --test transfer -- --ignored lrzsz`
+/// `cargo test -p flyback-tty --test transfer -- --ignored lrzsz`
 #[test]
 #[ignore = "needs lrzsz"]
 fn lrzsz() {

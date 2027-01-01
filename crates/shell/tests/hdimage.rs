@@ -5,9 +5,9 @@ mod common;
 mod pack;
 
 use common::{Desk, Fake};
-use luneo_beam_files::image::{Head, Old, SECTOR, Tree, entries, partition};
-use luneo_beam_home::Kind;
-use luneo_beam_pc::{Asked, Config, Pc};
+use flyback_files::image::{Head, Old, SECTOR, Tree, entries, partition};
+use flyback_home::Kind;
+use flyback_pc::{Asked, Config, Pc};
 use pack::zip;
 use std::process::Command;
 
@@ -134,8 +134,8 @@ fn a_folder_becomes_a_disk_that_starts_the_game() {
     // Not over one that is there, unless somebody says so.
     d.world.put("/games/pc/cave.img", Kind::Game, b"mine");
     assert!(d.run("hdimage Cave").contains("/games/pc/cave.img is there already. Replace it?"));
-    d.push(luneo_beam_shell::Button::Right);
-    d.push(luneo_beam_shell::Button::Ok);
+    d.push(flyback_shell::Button::Right);
+    d.push(flyback_shell::Button::Ok);
     assert_eq!(data(&d, "/games/pc/cave.img"), b"mine");
     d.run("hdimage -f -s 40M -r setup Cave");
     let mut disk = data(&d, "/games/pc/cave.img");
@@ -151,8 +151,8 @@ fn what_starts_the_game() {
     let mut d = Desk::new(w, "/home", 80);
     let asked = d.run("hdimage Cave my.img");
     assert!(asked.contains("Which one starts the game?") && asked.contains("PLAY.BAT") && !asked.contains("SETUP"), "{asked}");
-    d.push(luneo_beam_shell::Button::Right);
-    d.push(luneo_beam_shell::Button::Ok);
+    d.push(flyback_shell::Button::Right);
+    d.push(flyback_shell::Button::Ok);
     let auto = |d: &Desk| String::from_utf8(files(&data(d, "/home/my.img")).remove(0).1).unwrap();
     assert!(auto(&d).ends_with("C:\r\nCD \\CAVE\r\nCALL PLAY.BAT\r\n"), "{}", d.last());
     assert_eq!(d.run("hdimage -f -r 'level data/map1.dat' Cave my.img"), "hdimage: level data/map1.dat isn't a program in it: .exe, .com or .bat");

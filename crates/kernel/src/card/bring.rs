@@ -4,8 +4,8 @@ use super::{Shelf, User, apps::{FOLDER, LEFT_OUT}};
 use crate::println;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{App, Head, choice::{Step as Kept, left_out_text}};
-use luneo_beam_home::{Answer, Fault};
+use flyback_package::{App, Head, choice::{Step as Kept, left_out_text}};
+use flyback_home::{Answer, Fault};
 use sha2::{Digest, Sha256};
 
 /// So much stays free on the card: states and settings are written there, too.
@@ -49,7 +49,7 @@ impl Bring {
         let keep = match App::read(file) {
             Ok(a) if a.parts.name.eq_ignore_ascii_case(app) || super::apps::system(app).is_some_and(|s| s.about().name.eq_ignore_ascii_case(a.parts.name)) => Kept::Now,
             Ok(_) => return Err(format!("{app}.app has another app in it")),
-            Err(luneo_beam_app::Error::Contract(_) | luneo_beam_app::Error::Needs(_)) => Kept::Next,
+            Err(flyback_package::Error::Contract(_) | flyback_package::Error::Needs(_)) => Kept::Next,
             Err(why) => return Err(format!("{app}.app: {why}")),
         };
         // Of one for another contract nobody knows here what is in it: the kernel that it is for does.

@@ -3,7 +3,7 @@
 
 use crate::{println, time};
 use core::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
-use luneo_beam_home::Zone;
+use flyback_home::Zone;
 use smoltcp::socket::udp;
 use smoltcp::wire::{IpAddress, Ipv4Address};
 

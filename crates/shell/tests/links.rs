@@ -8,8 +8,8 @@ mod sockets;
 
 use classics::{Servers, click, screen, shows, until};
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
-use luneo_beam_systems::others::learn;
+use flyback_home::Kind;
+use flyback_systems::others::learn;
 use std::sync::Once;
 
 const LEFT: u8 = 0x50;

@@ -22,7 +22,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = (ROOT / "target/release/flyback", "app")
 # Made on the first day of contract 3, and never again as long as that is the number: whatever people have made must run in every later Beam.
-FIRST = ROOT / "crates/beam-app/tests/files/first.app"
+FIRST = ROOT / "crates/flyback-app/tests/files/first.app"
 WORK = ROOT / "target/app-test"
 HOME = str(pathlib.Path.home())
 
@@ -51,13 +51,13 @@ def edit(name, *changes):
 
 
 def new(name, *changes):
-    run(*TOOL, "new", name, "--local", ROOT / "crates/beam-app")
+    run(*TOOL, "new", name, "--local", ROOT / "crates/flyback-app")
     # All of them build into one folder.
     return edit(name, *changes)
 
 
 def main():
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "flyback-tool"], cwd=ROOT, check=True)
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     os.environ["CARGO_TARGET_DIR"] = str(WORK / "target")
@@ -109,7 +109,7 @@ def main():
         ("eats", [(main_rs, begin, "        if self.pictures == 1 { core::mem::forget(alloc::vec![1u8; 200 << 20]); }\n" + begin)], "it gave up in picture 2: memory allocation of 209715200 bytes failed"),
         ("leaves", [(main_rs, begin, "        if self.pictures == 20 { beam.leave(); }\n" + begin)], "made 21 pictures, with nobody to answer what it asks for, then it ended itself"),
         ("toolarge", [(main_rs, "const SIZE: Size = Size::PAL;", "const SIZE: Size = Size { width: 800, height: 600, clock: 50, ticks: 1 };")], "a picture of 800x600"),
-        ("digs", [(main_rs, "beam_app::app!(Hello);", DIG), (main_rs, begin, "        dig(self.pictures as u32 * 60);\n" + begin)], "its stack was too small"),
+        ("digs", [(main_rs, "flyback_app::app!(Hello);", DIG), (main_rs, begin, "        dig(self.pictures as u32 * 60);\n" + begin)], "its stack was too small"),
         ("words", [("app.txt", "title: Hello", "tittle: Hello")], 'there is no line "title: ..."'),
         ("slips", [("app.txt", "memory: 32", "memmory: 32")], "nobody knows this line: memmory: 32"),
         ("newer", [("app.txt", "memory: 32", "uses: wings")], 'it wants "wings"'),
@@ -136,7 +136,7 @@ def main():
 
     # A program of 12 MB with 64 MB in use, as a browser has.
     big = new("big", ("app.txt", "memory: 32\n", ""), (main_rs, "        // The first option", "        let all: Vec<Vec<u8>> = (0..64 << 10).map(|i| alloc::vec![i as u8; 1000]).collect();\n        core::mem::forget(all);\n        assert!(core::hint::black_box(DATA)[5 << 20] == 0);\n        // The first option"),
-              (main_rs, "beam_app::app!(Hello);", "static DATA: &[u8] = include_bytes!(\"../data.bin\");\nbeam_app::app!(Hello, stack = 16);"))
+              (main_rs, "flyback_app::app!(Hello);", "static DATA: &[u8] = include_bytes!(\"../data.bin\");\nflyback_app::app!(Hello, stack = 16);"))
     (big / "data.bin").write_bytes(bytes(12 << 20))
     said("made 50 pictures", run(*TOOL, "build", "big"))
     programs()
@@ -220,7 +220,7 @@ fn dig(deep: u32) -> u32 {
     if deep == 0 { 0 } else { dig(deep - 1) + here[7] }
 }
 
-beam_app::app!(Hello, stack = 1);"""
+flyback_app::app!(Hello, stack = 1);"""
 
 if __name__ == "__main__":
     main()

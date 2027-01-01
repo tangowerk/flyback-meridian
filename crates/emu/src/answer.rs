@@ -1,6 +1,6 @@
-//! What a guest answers, as bytes. Nearly all of it is what apps of others say, too: crates/beam-app, `answer.rs`.
+//! What a guest answers, as bytes. Nearly all of it is what apps of others say, too: crates/flyback-app, `answer.rs`.
 
-pub use beam_app::answer::*;
+pub use flyback_app::answer::*;
 
 use crate::{Error, Rom, System};
 
@@ -9,7 +9,7 @@ pub(crate) fn all_roms() -> impl Iterator<Item = &'static Rom> {
 }
 
 /// For the way: ROMs by their places in our own lists.
-impl From<Error> for beam_app::Error {
+impl From<Error> for flyback_app::Error {
     fn from(why: Error) -> Self {
         match why {
             Error::Ending => Self::Ending,
@@ -24,9 +24,9 @@ impl From<Error> for beam_app::Error {
 }
 
 /// Places that aren't in our lists are left out: a guest says them.
-impl From<beam_app::Error> for Error {
-    fn from(why: beam_app::Error) -> Self {
-        use beam_app::Error as Its;
+impl From<flyback_app::Error> for Error {
+    fn from(why: flyback_app::Error) -> Self {
+        use flyback_app::Error as Its;
         match why {
             Its::Ending => Self::Ending,
             Its::Roms(places) => Self::Roms(places.into_iter().filter_map(|i| all_roms().nth(i)).collect()),

@@ -1,7 +1,7 @@
 //! Reads whole cards made here: FAT16 and FAT32, long names, scattered clusters, and the same cards broken in many ways.
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_games::{Error, Files, GameId, Library, Load, State, Stored, System};
+use flyback_games::{Error, Files, GameId, Library, Load, State, Stored, System};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 const PARTITION: u32 = 2048;

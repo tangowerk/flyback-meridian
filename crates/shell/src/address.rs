@@ -1,4 +1,4 @@
-//! `ip`: where this device is in the network, and another place for it. The main loop does it (`luneo_beam_net::Addresses`); here it is only said.
+//! `ip`: where this device is in the network, and another place for it. The main loop does it (`flyback_net::Addresses`); here it is only said.
 
 use crate::{
     commands::{none, say, say_all},
@@ -10,7 +10,7 @@ use crate::{
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Fixed, Ink, Ipv4Addr, Link, Move, TRIAL_US, Wired, mask, prefix};
+use flyback_home::{Fixed, Ink, Ipv4Addr, Link, Move, TRIAL_US, Wired, mask, prefix};
 
 /// What `ip get` knows, in the order in which `ip` shows it.
 pub const VALUES: &str = "address mask gateway names from left link mac name";
@@ -158,7 +158,7 @@ fn read(words: &[&str], now: &Now) -> Res<Fixed> {
         }
     };
     let mut fixed = Fixed { address: own, prefix, router, names };
-    fixed.names.truncate(if rest.is_empty() { luneo_beam_home::MOST_NAMES } else { usize::MAX });
+    fixed.names.truncate(if rest.is_empty() { flyback_home::MOST_NAMES } else { usize::MAX });
     fixed.check().map_err(|why| format!("ip: {why}"))?;
     Ok(fixed)
 }
@@ -318,7 +318,7 @@ async fn renew(ctx: &Ctx) -> Res<Input> {
 
 /// `hostname NAME`, or `None`: the one in config.txt.
 pub async fn rename(ctx: &Ctx, name: Option<String>) -> Res<Input> {
-    if let Some(name) = &name && !luneo_beam_home::is_name(name) {
+    if let Some(name) = &name && !flyback_home::is_name(name) {
         return Err(format!("hostname: {name} can't be a name: up to 32 letters, digits and hyphens, and no hyphen at an end"));
     }
     wish(ctx, Move::Name(name)).await;

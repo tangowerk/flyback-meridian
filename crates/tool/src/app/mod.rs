@@ -12,14 +12,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use luneo_beam_app::{App, BLOCK, Head, SMALL, about::{self, About}};
+use flyback_package::{App, BLOCK, Head, SMALL, about::{self, About}};
 
 use crate::me;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const TARGET: &str = "aarch64-unknown-none";
-const LINK: &str = include_str!("../../../beam-app/link.ld");
+const LINK: &str = include_str!("../../../flyback-app/link.ld");
 /// The folder to begin with: `examples/hello-app`.
 const HELLO: [(&str, &str); 5] = [
     ("Cargo.toml", include_str!("../../../../examples/hello-app/Cargo.toml")), ("app.txt", include_str!("../../../../examples/hello-app/app.txt")),
@@ -47,7 +47,7 @@ Apps for Beam, and programs for its shell (docs/apps.md, docs/tools.md):
                         the app reads in pieces
   --shots FOLDER N,N    check: writes these of its pictures
   --local KIT           new: takes the crate beam-app from this folder and not
-                        from the release: crates/beam-app of Beam's source
+                        from the release: crates/flyback-app of Beam's source
 
 Apps need Rust, programs in C a compiler for ARM; FLYBACK_CC names another one.";
 
@@ -94,7 +94,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
 
 /// Names of all that Beam brings: nobody else's app can be called so.
 fn ours() -> impl Iterator<Item = &'static str> {
-    luneo_beam_systems::System::ALL.iter().flat_map(|s| [s.folder(), s.about().name])
+    flyback_systems::System::ALL.iter().flat_map(|s| [s.folder(), s.about().name])
 }
 
 fn is_free(name: &str) -> bool {
@@ -117,8 +117,8 @@ fn new(folder: &Path, local: Option<PathBuf>) -> Result<()> {
         let mut text = text.replace("name: hello", &format!("name: {name}")).replace("name = \"hello\"", &format!("name = \"{name}\""));
         if let (Some(local), "Cargo.toml") = (&local, file) {
             // To try a change of beam-app itself.
-            let line = text.lines().find(|l| l.starts_with("beam-app = ")).ok_or("no beam-app in the template")?.to_string();
-            text = text.replace(&line, &format!("beam-app = {{ path = {:?} }}", fs::canonicalize(local)?));
+            let line = text.lines().find(|l| l.starts_with("flyback-app = ")).ok_or("no beam-app in the template")?.to_string();
+            text = text.replace(&line, &format!("flyback-app = {{ path = {:?} }}", fs::canonicalize(local)?));
         }
         fs::write(folder.join(file), text)?;
     }
@@ -176,7 +176,7 @@ fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<(
 
 fn check(file: &Path, shots: Option<Vec<String>>) -> Result<()> {
     let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    if luneo_beam_process::is_program(&bytes) {
+    if flyback_process::is_program(&bytes) {
         return program::check(file);
     }
     let head = Head::read(&bytes)?;

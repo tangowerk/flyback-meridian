@@ -1,8 +1,8 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Limit, Page, Part, Place, Point, Row, Span, Stands, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
-use luneo_beam_proto::Mode;
-use luneo_beam_term::{Faces, GROUND, Screen, Strip, sample};
+use flyback_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Limit, Page, Part, Place, Point, Row, Span, Stands, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
+use flyback_proto::Mode;
+use flyback_term::{Faces, GROUND, Screen, Strip, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
 
 const MODES: [&str; 8] = ["576i50", "480i60", "288p50", "240p60", "240p60-256", "240p60-320", "720p50", "160x200@60"];

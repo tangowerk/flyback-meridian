@@ -84,7 +84,7 @@ pub fn build(folder: &Path, out: Option<PathBuf>) -> Result<()> {
 /// What Beam would say to this file.
 pub fn check(file: &Path) -> Result<()> {
     let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    luneo_beam_process::check(&bytes).map_err(|why| format!("{}: {why}", file.display()))?;
+    flyback_process::check(&bytes).map_err(|why| format!("{}: {why}", file.display()))?;
     println!("{}: a program for Beam's shell, {} KB", file.display(), bytes.len().div_ceil(1024));
     Ok(())
 }
@@ -98,7 +98,7 @@ fn rust(folder: &Path, out: &Path) -> Result<()> {
     let target = PathBuf::from(meta["target_directory"].as_str().ok_or("cargo doesn't say where it builds")?);
     // Rust links nothing that can be anywhere for this target, so it goes where Beam has its programs.
     let mut flags = vec!["-Clinker=rust-lld".to_string(), "-Clink-self-contained=yes".into(), "-Ctarget-feature=+crt-static".into(), "-Crelocation-model=static".into()];
-    let place = luneo_beam_process::PLACE;
+    let place = flyback_process::PLACE;
     // The second one nobody reads, but it is looked for within 4 GB of the program.
     flags.extend([format!("-Clink-arg=--image-base={place:#x}"), format!("-Clink-arg=--defsym=_DYNAMIC={place:#x}")]);
     // Not a word of who has built it.
@@ -145,7 +145,7 @@ fn kit() -> Result<PathBuf> {
     let mut sum = DefaultHasher::new();
     CURSES.hash(&mut sum);
     let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache"))).unwrap_or_else(std::env::temp_dir);
-    let folder = cache.join("beam-app").join(format!("kit-{:016x}", sum.finish()));
+    let folder = cache.join("flyback-app").join(format!("kit-{:016x}", sum.finish()));
     if !CURSES.iter().all(|(name, text)| fs::read(folder.join(name)).is_ok_and(|t| t == text.as_bytes())) {
         fs::create_dir_all(&folder)?;
         for (name, text) in CURSES {

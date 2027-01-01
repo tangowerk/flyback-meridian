@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use luneo_beam_pc486::{Bus, Cpu, Map};
+use flyback_pc486::{Bus, Cpu, Map};
 
 const ROM: u32 = 0x10_0000;
 
@@ -49,7 +49,7 @@ fn test386() {
     let Ok(rom) = std::fs::read(folder.join("test386.bin")) else {
         return println!("not there: scripts/80386-tests.sh fetches it");
     };
-    let mut mem = luneo_beam_pc486::memory(0x12_0000);
+    let mut mem = flyback_pc486::memory(0x12_0000);
     mem[ROM as usize..][..rom.len()].copy_from_slice(&rom);
     let mut cpu = Cpu::new(Board::default(), mem);
     let until = 200_000_000;
@@ -61,7 +61,7 @@ fn test386() {
         std::fs::write(to, &text).unwrap();
     }
     println!("{} instructions, posts {:02x?}", cpu.count, cpu.bus.post);
-    assert!(cpu.bus.post.last() == Some(&0xFF), "stopped at {:x}:{:x}, down: {}, text ends {:?}", cpu.selector(luneo_beam_pc486::CS), cpu.eip, cpu.shut_down, &text[text.len().saturating_sub(300)..]);
+    assert!(cpu.bus.post.last() == Some(&0xFF), "stopped at {:x}:{:x}, down: {}, text ends {:?}", cpu.selector(flyback_pc486::CS), cpu.eip, cpu.shut_down, &text[text.len().saturating_sub(300)..]);
     // What it calculated, as a real processor does.
     let right = std::fs::read_to_string(folder.join("test386-EE-reference.txt")).unwrap();
     for (n, (got, want)) in text.lines().zip(right.lines()).enumerate() {

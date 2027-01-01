@@ -19,9 +19,9 @@ use crate::{
     work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_classic::{flow, gemini::page, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
-use luneo_beam_home::{SocketAddrV4, Way, places};
-use luneo_beam_tty::Key;
+use flyback_classic::{flow, gemini::page, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
+use flyback_home::{SocketAddrV4, Way, places};
+use flyback_tty::Key;
 
 /// Places to begin with, until somebody changes the list.
 const FILE: &str = places::GOPHER;
@@ -266,7 +266,7 @@ impl App {
         let body = match a.kind() {
             Kind::Menu | Kind::Search => Body::Menu(menu(&data)),
             Kind::Gemini if got.kind == "text/gemini" => Body::Menu(page(&data, &a)),
-            Kind::Page | Kind::Gemini if a.kind() == Kind::Page || got.kind == "text/html" => Body::Text(mime::strip(&luneo_beam_classic::text::decode(&data))),
+            Kind::Page | Kind::Gemini if a.kind() == Kind::Page || got.kind == "text/html" => Body::Text(mime::strip(&flyback_classic::text::decode(&data))),
             _ => Body::Text(plain(&data)),
         };
         let heading = match &body {
@@ -346,7 +346,7 @@ impl App {
         // The shell asks before it does that.
         self.board.leave();
         // Some say the port of gopher for it.
-        let port = if a.port == luneo_beam_classic::gopher::PORT { 23 } else { a.port };
+        let port = if a.port == flyback_classic::gopher::PORT { 23 } else { a.port };
         let done = favour(&self.ctx, Favour::Telnet { address: to.ip().to_string(), port, name: a.host.clone(), login: shown(&a.selector) }).await;
         self.board.take();
         done

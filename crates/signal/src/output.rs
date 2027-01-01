@@ -2,7 +2,7 @@
 
 use crate::adapter::Found;
 use core::fmt;
-use luneo_beam_proto::Mode;
+use flyback_proto::Mode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Output {

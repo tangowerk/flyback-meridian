@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_shadow::curve::between;
-use luneo_beam_shadow::math::{Place, TAU, V3, cos, mix, sin, v3};
-use luneo_beam_shadow::sheet::Sheet;
-use luneo_beam_shadow::solid::{Blob, Camera, cloth, hull, limb, turned};
+use flyback_shadow::curve::between;
+use flyback_shadow::math::{Place, TAU, V3, cos, mix, sin, v3};
+use flyback_shadow::sheet::Sheet;
+use flyback_shadow::solid::{Blob, Camera, cloth, hull, limb, turned};
 
 fn rod(sheet: &mut Sheet, camera: &Camera, place: &Place, from: f32, to: f32, r: f32) {
     limb(sheet, camera, &[(place.point(v3(0.0, from, 0.0)), r), (place.point(v3(0.0, to, 0.0)), r)], 0.0);

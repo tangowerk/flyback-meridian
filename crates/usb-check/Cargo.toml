@@ -1,6 +1,6 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/usb-qemu-test.py).
 [package]
-name = "luneo-beam-usb-check"
+name = "flyback-usb-check"
 description = "The kernel's USB driver against the USB devices that QEMU has, without the rest of the kernel"
 version = "0.3.0"
 edition = "2024"
@@ -10,9 +10,9 @@ publish = false
 
 [dependencies]
 linked_list_allocator = "0.10.6"
-luneo-beam-files = { path = "../files" }
-luneo-beam-storage = { path = "../storage" }
-luneo-beam-usb = { path = "../usb" }
+flyback-files = { path = "../files" }
+flyback-storage = { path = "../storage" }
+flyback-usb = { path = "../usb" }
 
 # The kernel's own, for the sticks of its other tests.
 [lints.rust]
@@ -24,7 +24,7 @@ codegen-units = 1
 panic = "abort"
 
 [[bin]]
-name = "luneo-beam-usb-check"
+name = "flyback-usb-check"
 path = "src/main.rs"
 test = false
 bench = false

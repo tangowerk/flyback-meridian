@@ -1,7 +1,7 @@
 //! The pilot plays many games, and nonsense is pressed.
 
-use luneo_beam_ringlet::world::{ARRIVE, CLEAR, Event, FIELD, HOLLOW, MOTE, OVER, PLAY, Point, THORN, Thing, crowd};
-use luneo_beam_ringlet::{BACK, BEST, Canvas, DEMO, DOWN, FIRE, Game, Held, LEFT, NAME, PLAYED, RIGHT, TITLE, UP};
+use flyback_ringlet::world::{ARRIVE, CLEAR, Event, FIELD, HOLLOW, MOTE, OVER, PLAY, Point, THORN, Thing, crowd};
+use flyback_ringlet::{BACK, BEST, Canvas, DEMO, DOWN, FIRE, Game, Held, LEFT, NAME, PLAYED, RIGHT, TITLE, UP};
 
 fn run(game: &mut Game, buttons: i32) {
     game.run(Held { buttons, letter: 0 }, 0, &mut Vec::new());

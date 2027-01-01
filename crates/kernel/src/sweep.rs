@@ -6,9 +6,9 @@
 use crate::{card::{Shelf, User}, play::whose, println};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu as emu;
-use luneo_beam_games::{State, Stored};
-use luneo_beam_home::{Fault, Kind};
+use flyback_emu as emu;
+use flyback_games::{State, Stored};
+use flyback_home::{Fault, Kind};
 
 const BLOCK: usize = 512;
 
@@ -22,7 +22,7 @@ pub struct Sweep {
 }
 
 /// What stands in a journal: the place of its image on the card, the size and the path.
-pub fn note(found: &luneo_beam_files::Found, path: &str) -> String {
+pub fn note(found: &flyback_files::Found, path: &str) -> String {
     format!("{} {} {path}", found.cluster, found.entry.size)
 }
 

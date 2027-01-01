@@ -1,6 +1,6 @@
 //! The two DMA controllers (8237): channels 0 to 3 move bytes, 5 to 7 words. Here they only know where; who moves something asks [`Dma::next`].
 
-use luneo_beam_pc486::kept;
+use flyback_pc486::kept;
 
 #[derive(Clone, Copy, Default)]
 struct Channel {

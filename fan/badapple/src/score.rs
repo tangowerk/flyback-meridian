@@ -6,8 +6,8 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_shadow::math::{exp, floor};
-use luneo_beam_shadow::synth::{Drum, Kit, Patch, Synth, Wave};
+use flyback_shadow::math::{exp, floor};
+use flyback_shadow::synth::{Drum, Kit, Patch, Synth, Wave};
 
 /// Beats a minute, bars in all, and sixteenths in a bar.
 pub const TEMPO: f32 = 138.0;

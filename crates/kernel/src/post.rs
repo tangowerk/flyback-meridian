@@ -7,12 +7,12 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use core::task::Poll;
-use luneo_beam_games::State;
-use luneo_beam_home::{Paired, What, Zone};
-use luneo_beam_post::{self as words, Link, Marks, Memory, Row, fit, section};
-use luneo_beam_proto::Mode;
-use luneo_beam_shell::Shell;
-use luneo_beam_storage::{Plugged, home::Home};
+use flyback_games::State;
+use flyback_home::{Paired, What, Zone};
+use flyback_post::{self as words, Link, Marks, Memory, Row, fit, section};
+use flyback_proto::Mode;
+use flyback_shell::Shell;
+use flyback_storage::{Plugged, home::Home};
 use smoltcp::wire::Ipv4Address;
 
 /// Between two lines, for the look.
@@ -236,7 +236,7 @@ impl Post {
         let width = about.columns.saturating_sub(Shell::REPORTED);
         if !core::mem::replace(&mut self.begun, true) {
             let build = status.build().map_or(String::new(), |b| format!(", {b}"));
-            self.show(shell, "Beam", &fit(&format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), luneo_beam_intro::release()), width), true);
+            self.show(shell, "Beam", &fit(&format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), flyback_intro::release()), width), true);
             self.since = now;
         }
         loop {
@@ -418,10 +418,10 @@ fn empty(sticks: &Sticks) -> Vec<(u8, String)> {
 }
 
 /// The same for what is held in hands.
-fn held(link: luneo_beam_usb::Link, name: &str, id: (u16, u16), words: String, short: &str) -> Row {
+fn held(link: flyback_usb::Link, name: &str, id: (u16, u16), words: String, short: &str) -> Row {
     let link = match link {
-        luneo_beam_usb::Link::Bluetooth => Link::Bluetooth,
-        _ if luneo_beam_usb::link(name) == luneo_beam_usb::Link::Receiver => Link::Receiver,
+        flyback_usb::Link::Bluetooth => Link::Bluetooth,
+        _ if flyback_usb::link(name) == flyback_usb::Link::Receiver => Link::Receiver,
         _ => Link::Usb2,
     };
     Row::hand(link, if name.is_empty() { format!("{:04x}:{:04x}", id.0, id.1) } else { name.into() }, words, short)
@@ -430,7 +430,7 @@ fn held(link: luneo_beam_usb::Link, name: &str, id: (u16, u16), words: String, s
 /// Keyboards, mice and controllers.
 #[inline(never)]
 fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
-    let usb = luneo_beam_usb::Link::Usb;
+    let usb = flyback_usb::Link::Usb;
     let plugged = sticks.plugged();
     let seats = keys.seats.borrow();
     let mut rows = Vec::new();
@@ -457,7 +457,7 @@ fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
     for (i, seat) in seats.all().iter().enumerate() {
         let Some(seat) = seat else { continue };
         let mut words = format!("gamepad, player {}", i + 1);
-        if seat.link != luneo_beam_usb::Link::Bluetooth {
+        if seat.link != flyback_usb::Link::Bluetooth {
             playing.push(seat.id);
             if let Some(p) = plugged.iter().find(|p| p.id == seat.id && !p.hands.pad.is_empty()) {
                 words = words + ", " + p.hands.pad;
@@ -477,7 +477,7 @@ fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
     }
     for (i, pad) in about.paired.iter().enumerate() {
         if !pad.here && pad.what == What::Pad {
-            rows.push((PAIRED | i as u32, held(luneo_beam_usb::Link::Bluetooth, &pad.name, (0, 0), words::AWAY.into(), "paired")));
+            rows.push((PAIRED | i as u32, held(flyback_usb::Link::Bluetooth, &pad.name, (0, 0), words::AWAY.into(), "paired")));
         }
     }
     rows

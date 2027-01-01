@@ -1,9 +1,9 @@
-//! Reads pictures and says how long it took: `cargo run --release -p luneo-beam-pictures --example decode [--fine] [--out DIR] FILE...`
+//! Reads pictures and says how long it took: `cargo run --release -p flyback-pictures --example decode [--fine] [--out DIR] FILE...`
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use luneo_beam_pictures::{Decoder, Goal};
+use flyback_pictures::{Decoder, Goal};
 
 fn main() {
     let (mut goal, mut out, mut args) = (Goal::Screen, None, std::env::args().skip(1));

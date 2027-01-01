@@ -8,7 +8,7 @@
 use crate::slow::{LATE_US, TICK_US};
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Cell, Cells, Ink, Letters, Line, Page, Part, Row, Span, Tick};
+use flyback_home::{Cell, Cells, Ink, Letters, Line, Page, Part, Row, Span, Tick};
 
 /// So long after a key what changes where the cursor is may be what was typed.
 const ECHO_US: u64 = 500_000;

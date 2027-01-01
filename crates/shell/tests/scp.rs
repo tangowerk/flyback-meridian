@@ -5,7 +5,7 @@ mod common;
 mod sockets;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Ask, Kind};
+use flyback_home::{Ask, Kind};
 use sockets::{Sockets, sftp_server};
 use std::{
     ffi::OsStr,

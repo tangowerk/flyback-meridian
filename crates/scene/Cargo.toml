@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-scene"
+name = "flyback-scene"
 description = "Three dimensions for luneo-beam: meshes, a camera, and what the graphics chip needs to draw them"
 version.workspace = true
 edition.workspace = true

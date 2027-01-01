@@ -1,6 +1,6 @@
 //! Small songs with one channel, each for one thing that a player has to do, to compare with other players: cases DIR
-use luneo_beam_tune::make::{Sheet, Voice, cell};
-use luneo_beam_tune::{Cell, Loop};
+use flyback_tune::make::{Sheet, Voice, cell};
+use flyback_tune::{Cell, Loop};
 
 const OFF: u8 = 97;
 

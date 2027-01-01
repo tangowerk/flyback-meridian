@@ -11,8 +11,8 @@ publish = false
 [workspace]
 
 [dependencies]
-beam-app = { path = "../../crates/beam-app" }
-luneo-beam-shadow = { path = "../../crates/shadow" }
+flyback-app = { path = "../../crates/flyback-app" }
+flyback-shadow = { path = "../../crates/shadow" }
 
 [profile.release]
 opt-level = 3

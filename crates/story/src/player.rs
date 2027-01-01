@@ -7,7 +7,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use luneo_beam_home::Cells;
+use flyback_home::Cells;
 
 /// Moves that can be taken back, and the bytes for them.
 const MOST_MOVES: usize = 50;

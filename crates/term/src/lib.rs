@@ -27,7 +27,7 @@ pub use pointer::{Image, image as pointer};
 pub use screen::Screen;
 pub use strip::{Strip, depth, menu_place};
 
-use luneo_beam_home::Ink;
+use flyback_home::Ink;
 
 /// Nearly black, as a tube that is switched on.
 pub const GROUND: u32 = 0x0A_0602;

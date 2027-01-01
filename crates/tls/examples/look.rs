@@ -1,8 +1,8 @@
-//! Greets computers in the real network and says what the engine thinks of them: `cargo run -p luneo-beam-tls --example look -- NAME[:PORT]...`
+//! Greets computers in the real network and says what the engine thinks of them: `cargo run -p flyback-tls --example look -- NAME[:PORT]...`
 //! With a port that isn't of the web it only reads what the server says first; 1965 is Gemini.
 
-use luneo_beam_secure::{Answer, Ask, FRESH, PIECE, PRINT, Stage, What};
-use luneo_beam_tls::Engine;
+use flyback_secure::{Answer, Ask, FRESH, PIECE, PRINT, Stage, What};
+use flyback_tls::Engine;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant, SystemTime};

@@ -4,8 +4,8 @@ mod common;
 mod pack;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
-use luneo_beam_zip::tar;
+use flyback_home::Kind;
+use flyback_zip::tar;
 use pack::zip;
 use std::{
     fs,

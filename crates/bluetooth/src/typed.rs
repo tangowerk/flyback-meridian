@@ -2,7 +2,7 @@
 //! afterwards shows that this is the keyboard that the person has in hand. Somebody who sits in between just then and passes everything on isn't noticed.
 
 use alloc::vec::Vec;
-use luneo_beam_usb::{Decoder, Key};
+use flyback_usb::{Decoder, Key};
 
 const ENTER: [u8; 2] = [0x28, 0x58];
 const BACKSPACE: u8 = 0x2A;

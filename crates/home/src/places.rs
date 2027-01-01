@@ -4,7 +4,7 @@
 //! What the firmware starts from and what an update needs stays in the root: `config.txt`, `tryboot.txt`, the kernels, `update.pub`, `overlays`. The mark
 //! of a disk that is a home stays in the root of that disk (`beam-home.txt`), as whoever looks for it doesn't know yet what that disk is.
 //!
-//! Until 2026-12 all of it lay in the root and in `/ssh`. `luneo_beam_files::Moving` brings it here at the first start and keeps the old places
+//! Until 2026-12 all of it lay in the root and in `/ssh`. `flyback_files::Moving` brings it here at the first start and keeps the old places
 //! as a copy for older kernels, see there.
 
 use alloc::string::String;

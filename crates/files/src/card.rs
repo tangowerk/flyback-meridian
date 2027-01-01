@@ -5,7 +5,7 @@ use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::ToString, vec, ve
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
 use embedded_sdmmc::{Block, BlockIdx};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 pub(crate) const BLOCK: usize = 512;
 pub(crate) type Data = [u8; BLOCK];
@@ -159,7 +159,7 @@ pub(crate) struct Core<D> {
     pub open: RefCell<Vec<Open>>,
     /// As on the card: local.
     pub time: Cell<u64>,
-    pub zone: Cell<luneo_beam_home::Zone>,
+    pub zone: Cell<flyback_home::Zone>,
     /// A block that somebody else has just read of a file, to go on from there: `LOST` as soon as its cluster is given back.
     pub place: RefCell<Rc<Cell<u32>>>,
     /// The one of the files that the Pi starts from which may be changed: only `exchange` does that.

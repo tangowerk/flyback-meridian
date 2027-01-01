@@ -3,7 +3,7 @@
 //!
 //! PLAN: `2:tab,5:right,7:down*3`: from this second on for a tenth of one, `down*3` for three seconds. Keys by name or usage (`2b`).
 
-use luneo_beam_emu::{Emulator, Input, Progress, Roms, System, Told, Wish};
+use flyback_emu::{Emulator, Input, Progress, Roms, System, Told, Wish};
 use std::{env, fs, path::Path, time::{Duration, Instant}};
 
 fn key(name: &str) -> u8 {
@@ -45,7 +45,7 @@ fn main() {
     if let [make, dir] = &args[..]
         && make == "make"
     {
-        return luneo_beam_emu_check::songs::all().into_iter().for_each(|(name, data)| fs::write(Path::new(dir).join(name), data).unwrap());
+        return flyback_emu_check::songs::all().into_iter().for_each(|(name, data)| fs::write(Path::new(dir).join(name), data).unwrap());
     }
     let [file, dir, seconds, plan @ ..] = &args[..] else { return eprintln!("player FILE DIR SECONDS [PLAN]") };
     let (file, dir) = (Path::new(file), Path::new(dir));

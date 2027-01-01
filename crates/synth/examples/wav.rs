@@ -1,6 +1,6 @@
-//! Writes every sound as a WAV file: `cargo run -p luneo-beam-synth --example wav -- DIR`.
+//! Writes every sound as a WAV file: `cargo run -p flyback-synth --example wav -- DIR`.
 
-use luneo_beam_synth::{Desk, Event, RATE, Tick};
+use flyback_synth::{Desk, Event, RATE, Tick};
 use std::{fs, path::Path};
 
 fn write(dir: &Path, name: &str, samples: &[i16]) {

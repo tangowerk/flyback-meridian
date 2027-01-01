@@ -1,7 +1,7 @@
 //! The list of storage in the network that comes back after a start: a line for each, `name TAB //server:port/share TAB user TAB hash`.
 
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::Share;
+use flyback_home::Share;
 
 /// More would be another file.
 const MOST: usize = 16;

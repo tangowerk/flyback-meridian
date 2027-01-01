@@ -1,7 +1,7 @@
 //! Apps for Beam. One is a value with a few functions, called for every picture:
 //!
 //! ```
-//! use beam_app::{App, Beam, Crew, Input, Pad, Size, Start};
+//! use flyback_app::{App, Beam, Crew, Input, Pad, Size, Start};
 //!
 //! struct Square { x: usize }
 //!
@@ -302,7 +302,7 @@ macro_rules! app {
     ($app:ty, stack = $megabytes:expr) => {
         #[cfg(target_os = "none")]
         #[unsafe(no_mangle)]
-        extern "C" fn beam_app_answer(told: *const u8, len: usize, hands: usize, end: usize) -> $crate::guest::Answer {
+        extern "C" fn flyback_app_answer(told: *const u8, len: usize, hands: usize, end: usize) -> $crate::guest::Answer {
             static MINE: $crate::guest::Mine<$app> = $crate::guest::Mine::new();
             // SAFETY: only `_start` calls this, with what the kernel says.
             unsafe { $crate::guest::answer([told as usize, len, hands, end], &MINE, $megabytes << 20) }

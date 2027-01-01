@@ -405,7 +405,7 @@ mod tests {
         }
     }
 
-    /// `FUZZ=100000 cargo test -p luneo-beam-tune survives` looks longer.
+    /// `FUZZ=100000 cargo test -p flyback-tune survives` looks longer.
     fn rounds(usual: usize) -> usize {
         std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
     }

@@ -15,7 +15,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, collections::VecDeque, string::{String, ToString}, sync::Arc, task::Wake, vec::Vec};
 use core::{future::Future, mem::take, pin::{Pin, pin}, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Poll::{self, Pending, Ready}, Waker}};
-use luneo_beam_home::{
+use flyback_home::{
     Answer, Choice, Disks, Door, Entry, Fault, Guest, Ipv4Addr, LineId, Link, Net, News, Open, Picture, Room, Setting, SocketAddrV4, Stage, Way, World, Zone,
 };
 
@@ -314,7 +314,7 @@ impl Net for Remote<'_> {
         None
     }
 
-    fn answer(&mut self, _: LineId, _: luneo_beam_home::Reply) {}
+    fn answer(&mut self, _: LineId, _: flyback_home::Reply) {}
 
     fn resize(&mut self, _: LineId, _: (u16, u16)) {}
 }
@@ -396,7 +396,7 @@ pub fn run(wire: &mut dyn Wire) {
             Ok(Some(Batch::Things(things))) => {
                 let row = |thing| match thing {
                     Thing::Row(line, _) => line,
-                    other => text::line(luneo_beam_home::Ink::Normal, other.text()),
+                    other => text::line(flyback_home::Ink::Normal, other.text()),
                 };
                 desk.over(Step::Lines { rows: things.into_iter().map(row).collect(), open });
             }

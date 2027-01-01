@@ -8,9 +8,9 @@ use alloc::{string::String, vec, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::Poll;
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
-use luneo_beam_files::{Device, Files};
-use luneo_beam_storage::{DOUBT_US, Error, Part, Taken};
-use luneo_beam_update::{MAX_CONFIG, config};
+use flyback_files::{Device, Files};
+use flyback_storage::{DOUBT_US, Error, Part, Taken};
+use flyback_update::{MAX_CONFIG, config};
 
 /// Disks with motors take their time, and the bootloader has cut their power.
 const LONGEST_US: u64 = 15_000_000;
@@ -204,8 +204,8 @@ fn look(mount: u32, origin: Origin) -> Match {
         wait(|| match files.read(path, from, data) {
             Poll::Pending => Ok(None),
             Poll::Ready(Ok(n)) => Ok(Some(n)),
-            Poll::Ready(Err(luneo_beam_files::Error::Fault(_))) => Ok(Some(0)),
-            Poll::Ready(Err(luneo_beam_files::Error::Card(_))) => Err(Error::Gone),
+            Poll::Ready(Err(flyback_files::Error::Fault(_))) => Ok(Some(0)),
+            Poll::Ready(Err(flyback_files::Error::Card(_))) => Err(Error::Gone),
         }).unwrap_or(0)
     };
     let mut text = [0; MAX_CONFIG];

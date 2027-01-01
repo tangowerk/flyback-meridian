@@ -1,7 +1,7 @@
 //! Apps and kernels to receivers of all ages: what `flyback update` sends, in which order, and what it says.
 
-use luneo_beam_app::{Parts, write};
-use luneo_beam_update::{APPS_REQUEST, MAX_PACKAGE, app, build};
+use flyback_package::{Parts, write};
+use flyback_update::{APPS_REQUEST, MAX_PACKAGE, app, build};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener};
 use std::path::{Path, PathBuf};

@@ -1,7 +1,7 @@
 //! Machines that dial with a modem at their serial port, each with a small program of ours, and a network that is made up.
 
-use luneo_beam_emu::{Calling, Emulator, Game, Input, JOURNAL, System, Told, Wish};
-use luneo_beam_emu_check::{amiga, roms};
+use flyback_emu::{Calling, Emulator, Game, Input, JOURNAL, System, Told, Wish};
+use flyback_emu_check::{amiga, roms};
 
 /// As the Amiga hears it: its own command, then the call.
 const CALL: &str = "ATE0DTbbs.example\r\r\nCONNECT 9600\r\nWelcome.\r\nYour name? ";

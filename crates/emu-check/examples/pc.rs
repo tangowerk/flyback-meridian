@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use luneo_beam_emu::{Emulator, Game, Input, JOURNAL, Roms, System, Told, Wish};
+use flyback_emu::{Emulator, Game, Input, JOURNAL, Roms, System, Told, Wish};
 
 struct Player {
     e: Emulator,

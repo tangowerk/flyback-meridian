@@ -37,7 +37,7 @@ beam-tools-x86_64-linux/flyback update status ADDRESS   # or copy it to a folder
 Until version 0.2.0 these were four programs: `beam-update`, `beam-app`, `beam-mcp`, `beam-record`. In the archive these names are links to `flyback`, and it does the same when it is called by one of them, so scripts
 and settings go on. That stays until version 1.0. Whoever copies only `flyback` makes the links anew where they are needed: `ln -s flyback beam-update`.
 
-Whoever has [Rust](https://rustup.rs) builds it from this repository: `cargo build --release -p luneo-beam-tool`, then it is `target/release/flyback`. For Windows and
+Whoever has [Rust](https://rustup.rs) builds it from this repository: `cargo build --release -p flyback-tool`, then it is `target/release/flyback`. For Windows and
 macOS there is none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card in a PC, as `kernel8.img` and with what is in `apps.zip` in the folder `apps`. The release has both.
 
 ## Back to an older kernel

@@ -3,7 +3,7 @@
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::Poll;
 
-use luneo_beam_home::{Answer, Entry, Fault, Kind};
+use flyback_home::{Answer, Entry, Fault, Kind};
 
 use super::look::{LEVELS, MODES};
 use super::{LONGEST, Viewer};

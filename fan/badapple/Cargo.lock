@@ -12,16 +12,8 @@ checksum = "c880a97d28a3681c0267bd29cff89621202715b065127cd445fa0f0fe0aa2880"
 name = "badapple"
 version = "0.1.1"
 dependencies = [
- "beam-app",
- "luneo-beam-shadow",
-]
-
-[[package]]
-name = "beam-app"
-version = "3.0.0"
-dependencies = [
- "minifb",
- "talc",
+ "flyback-app",
+ "flyback-shadow",
 ]
 
 [[package]]
@@ -73,6 +65,21 @@ name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+
+[[package]]
+name = "flyback-app"
+version = "3.0.0"
+dependencies = [
+ "minifb",
+ "talc",
+]
+
+[[package]]
+name = "flyback-shadow"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "futures"
@@ -217,13 +224,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
 dependencies = [
  "scopeguard",
-]
-
-[[package]]
-name = "luneo-beam-shadow"
-version = "0.3.0"
-dependencies = [
- "libm",
 ]
 
 [[package]]

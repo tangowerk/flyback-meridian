@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-story"
+name = "flyback-story"
 description = "Text adventures: the Z-machine, its screen, and what a person types"
 version.workspace = true
 edition.workspace = true
@@ -7,8 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-luneo-beam-home = { path = "../beam" }
+flyback-home = { path = "../home" }
 
 [dev-dependencies]
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-term = { path = "../term" }
+flyback-proto = { path = "../proto" }
+flyback-term = { path = "../term" }

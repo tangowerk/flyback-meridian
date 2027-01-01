@@ -6,7 +6,7 @@ Nothing is filmed or guessed: the device sends the pixels it shows, and the samp
 ## Use
 
 1. Pair the PC, as for SSH: `ssh pair` at the device, `ssh ADDRESS` on the PC, yes at the device.
-2. Get it: `flyback` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p luneo-beam-tool`, then it is `target/release/flyback`. It needs `ssh` and `ffmpeg`.
+2. Get it: `flyback` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p flyback-tool`, then it is `target/release/flyback`. It needs `ssh` and `ffmpeg`.
 3. Record:
 
    ```sh

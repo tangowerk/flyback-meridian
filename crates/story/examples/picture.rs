@@ -1,10 +1,10 @@
 //! Plays a story and writes its screen as a picture, as it looks on the display: `picture FILE MODE COLUMNS THEME OUT.ppm LINE...`
 //! A line `+` is a key on a page that waits.
 
-use luneo_beam_home::{Block, Ink, Part, Place, Span, Transcript};
-use luneo_beam_proto::Mode;
-use luneo_beam_story::{Key, Player, THEMES};
-use luneo_beam_term::Screen;
+use flyback_home::{Block, Ink, Part, Place, Span, Transcript};
+use flyback_proto::Mode;
+use flyback_story::{Key, Player, THEMES};
+use flyback_term::Screen;
 use std::{io::Write, sync::Arc};
 
 fn main() {

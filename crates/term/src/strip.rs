@@ -4,8 +4,8 @@ use crate::font::{self, DOTS, Font};
 use crate::frame::{Element, Frame, Kind, mix};
 use crate::{GROUND, Geometry, colour, pointer};
 use alloc::{vec, vec::Vec};
-use luneo_beam_home::bar::{Bar, BarSpot, Hanging, Kind as Is};
-use luneo_beam_home::Ink;
+use flyback_home::bar::{Bar, BarSpot, Hanging, Kind as Is};
+use flyback_home::Ink;
 
 /// Darker than the bar, and lighter than the shell's ground.
 const MENU: u32 = 0x1A_1206;
@@ -329,9 +329,9 @@ mod tests {
 
     #[test]
     fn tells_where_its_menu_is() {
-        use luneo_beam_home::bar::Entry;
+        use flyback_home::bar::Entry;
         for mode in ["576i50", "240p60-256", "720p50"] {
-            let g = Geometry::new(luneo_beam_proto::Mode::from_name(mode).unwrap(), false);
+            let g = Geometry::new(flyback_proto::Mode::from_name(mode).unwrap(), false);
             let mut bar = bar(Some("Hex"), "18:52");
             assert_eq!(menu_place(&bar, &g), None);
             for (title, many) in [(0, 3), (5, 3), (5, 60)] {

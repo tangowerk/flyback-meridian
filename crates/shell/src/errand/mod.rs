@@ -2,7 +2,7 @@
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!
 //! Their code is the same as if they were built in: it has a `Ctx`, a `Port` and a `World`. `there` makes these for them inside of the program, and says with one call of
-//! its own (`luneo_beam_process::BEAM`) what is new; `here` is the shell's side of it. What goes to and fro is in `talk`.
+//! its own (`flyback_process::BEAM`) what is new; `here` is the shell's side of it. What goes to and fro is in `talk`.
 //!
 //! Such a program does what a command may do, without a question. So it has to be Beam's own: the kernel knows its SHA-256, or a signed update has brought it. All
 //! others never get to say a word here. And as it still reads what strangers send, nothing that it says is believed: `here` checks sizes and numbers.
@@ -19,7 +19,7 @@ use alloc::string::String;
 use core::{future::poll_fn, task::Poll::{Pending, Ready}};
 
 /// The file's name in `/apps`, and what it is called in its head.
-pub use luneo_beam_app::COMMANDS as FILE;
+pub use flyback_package::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
 pub const VERSION: u32 = 5;

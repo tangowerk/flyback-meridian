@@ -3,8 +3,8 @@
 //! Every mode is 4:3, whatever its pixels are. A photo gets the most lines there are. A drawing or a screen of an old machine gets a mode in
 //! which each of its lines is one, two or more whole ones, and as many pixels wide as fits its shape: a TV set draws lines, across it draws a wave.
 
-use luneo_beam_pictures::{Axis, Head};
-use luneo_beam_proto::Mode;
+use flyback_pictures::{Axis, Head};
+use flyback_proto::Mode;
 
 /// In the order in which one goes through them.
 pub const MODES: [&str; 6] = ["576i50", "480i60", "288p50", "240p60", "288p50-320", "240p60-320"];

@@ -2,12 +2,12 @@
 
 use crate::view::Text;
 use core::fmt::Write;
-use luneo_beam_games::{DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, Picture, System};
-use luneo_beam_gpu::{Effect, Look};
-use luneo_beam_home::Zone;
-use luneo_beam_proto::{Mode, Place, Scart, Shape};
-use luneo_beam_saver::{MINUTES, Saver};
-use luneo_beam_synth::{KINDS, Kind, LEVELS, Level, Manner};
+use flyback_games::{DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, Picture, System};
+use flyback_gpu::{Effect, Look};
+use flyback_home::Zone;
+use flyback_proto::{Mode, Place, Scart, Shape};
+use flyback_saver::{MINUTES, Saver};
+use flyback_synth::{KINDS, Kind, LEVELS, Level, Manner};
 
 /// None; those of `telnet` and `dial`; `ssh`, too.
 pub const MODEM_SOUNDS: [&str; 3] = ["off", "on", "all"];

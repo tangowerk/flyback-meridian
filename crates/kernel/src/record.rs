@@ -8,10 +8,10 @@ use crate::{audio::Audio, display::{self, Display, Pulled}, mmu, post, osd::Priv
 use alloc::{string::{String, ToString}, vec, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use luneo_beam_home::Door;
-use luneo_beam_proto::Mode;
-use luneo_beam_record::{Answer, Ask, CHALLENGE, HELLO, MOST_PIXELS, Note, PIECE, PORT, Recorder, SECRET, Screen, Sealer, Shape, Vsync, is_hello};
-use luneo_beam_remote::Remote;
+use flyback_home::Door;
+use flyback_proto::Mode;
+use flyback_record::{Answer, Ask, CHALLENGE, HELLO, MOST_PIXELS, Note, PIECE, PORT, Recorder, SECRET, Screen, Sealer, Shape, Vsync, is_hello};
+use flyback_remote::Remote;
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp::{Socket, SocketBuffer, State};
 use smoltcp::time::Duration;
@@ -199,7 +199,7 @@ impl Running {
         audio.tap(false);
         self.log(time::micros());
         let end = self.recorder.end(samples, sum);
-        crate::audio::tell(luneo_beam_synth::Event::Saved);
+        crate::audio::tell(flyback_synth::Event::Saved);
         println!("record: ends, {} pictures, {} of them dropped, {} samples, sum {:#018x}", end.shown, end.dropped, end.samples, end.sum);
     }
 

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use luneo_beam_app::{Head, MOST_LICENCE, Parts, about::About, elf, write};
-use luneo_beam_pictures::{Decoder, Goal};
+use flyback_package::{Head, MOST_LICENCE, Parts, about::About, elf, write};
+use flyback_pictures::{Decoder, Goal};
 use serde_json::Value;
 
 use super::{Result, TARGET, cargo, is_free};

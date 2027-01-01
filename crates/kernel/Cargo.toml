@@ -1,6 +1,6 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/build.sh), with its own profile.
 [package]
-name = "luneo-beam-kernel"
+name = "flyback-kernel"
 description = "Bare metal luneo-beam receiver for the Raspberry Pi 4"
 version = "0.3.0"
 edition = "2024"
@@ -11,47 +11,47 @@ publish = false
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 linked_list_allocator = "0.10.6"
-luneo-beam-app = { path = "../app" }
-luneo-beam-bluetooth = { path = "../bluetooth" }
-beam-app = { path = "../beam-app", default-features = false }
-luneo-beam-emu = { path = "../emu" }
-luneo-beam-files = { path = "../files" }
-luneo-beam-games = { path = "../games" }
-luneo-beam-gpu = { path = "../gpu" }
-luneo-beam-grow = { path = "../grow" }
-luneo-beam-heap = { path = "../heap" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-intro = { path = "../intro" }
-luneo-beam-saver = { path = "../saver" }
-luneo-beam-menu = { path = "../menu" }
-luneo-beam-net = { path = "../net" }
-luneo-beam-post = { path = "../post" }
-luneo-beam-process = { path = "../process" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-record = { path = "../record" }
-luneo-beam-saves = { path = "../saves" }
-luneo-beam-secure = { path = "../secure" }
-luneo-beam-shell = { path = "../shell" }
-luneo-beam-signal = { path = "../signal" }
-luneo-beam-smb = { path = "../smb" }
-luneo-beam-storage = { path = "../storage" }
-luneo-beam-synth = { path = "../synth" }
-luneo-beam-term = { path = "../term" }
-luneo-beam-update = { path = "../update" }
-luneo-beam-usb = { path = "../usb" }
+flyback-package = { path = "../app" }
+flyback-bluetooth = { path = "../bluetooth" }
+flyback-app = { path = "../flyback-app", default-features = false }
+flyback-emu = { path = "../emu" }
+flyback-files = { path = "../files" }
+flyback-games = { path = "../games" }
+flyback-gpu = { path = "../gpu" }
+flyback-grow = { path = "../grow" }
+flyback-heap = { path = "../heap" }
+flyback-home = { path = "../home" }
+flyback-intro = { path = "../intro" }
+flyback-saver = { path = "../saver" }
+flyback-menu = { path = "../menu" }
+flyback-net = { path = "../net" }
+flyback-post = { path = "../post" }
+flyback-process = { path = "../process" }
+flyback-proto = { path = "../proto" }
+flyback-record = { path = "../record" }
+flyback-saves = { path = "../saves" }
+flyback-secure = { path = "../secure" }
+flyback-shell = { path = "../shell" }
+flyback-signal = { path = "../signal" }
+flyback-smb = { path = "../smb" }
+flyback-storage = { path = "../storage" }
+flyback-synth = { path = "../synth" }
+flyback-term = { path = "../term" }
+flyback-update = { path = "../update" }
+flyback-usb = { path = "../usb" }
 sha2 = { version = "0.11", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = [
     "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "socket-dns", "auto-icmp-echo-reply",
 ] }
 getrandom = "0.4"
-luneo-beam-remote = { path = "../remote" }
-luneo-beam-zip = { path = "../zip" }
+flyback-remote = { path = "../remote" }
+flyback-zip = { path = "../zip" }
 
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
-test-keys = ["luneo-beam-bluetooth/count"]
+test-keys = ["flyback-bluetooth/count"]
 # The made-up system of crates/emu/src/probe.rs, to test with two systems.
-probe = ["luneo-beam-emu/probe"]
+probe = ["flyback-emu/probe"]
 # Shows made-up transcripts of the shell instead of everything else.
 home-test = []
 # Guests run with all the rights of the kernel, to compare (cores.rs `enter`).
@@ -77,7 +77,7 @@ doctest = false
 bench = false
 
 [[bin]]
-name = "luneo-beam-kernel"
+name = "flyback-kernel"
 path = "src/program.rs"
 test = false
 bench = false
@@ -91,29 +91,29 @@ codegen-units = 1
 panic = "abort"
 
 # Without the program around it (program.rs), which scripts/rustc-names.sh builds at level 3. That would save another 170 KB, but drawing would take twice as long.
-[profile.release.package.luneo-beam-kernel]
+[profile.release.package.flyback-kernel]
 opt-level = "s"
 
 # Much code that seldom runs. What the kernel weighs takes its time over the network and to the card.
 # "z" saves 350 KB against "s". `time_of_a_turn` in its tests, on a PC: most turns as long as before, a few with
 # patterns or very long lines up to 1.6 times (0.4 ms at most), sort shorter.
-[profile.release.package.luneo-beam-shell]
+[profile.release.package.flyback-shell]
 opt-level = "z"
 
 # What programs for the shell ask of it: copying, which is the same at any level.
-[profile.release.package.luneo-beam-process]
+[profile.release.package.flyback-process]
 opt-level = "s"
-[profile.release.package.luneo-beam-classic]
+[profile.release.package.flyback-classic]
 opt-level = "z"
 
 # Text adventures wait for people: what a line sets off takes milliseconds.
-[profile.release.package.luneo-beam-story]
+[profile.release.package.flyback-story]
 opt-level = "z"
 
-[profile.release.package.luneo-beam-tty]
+[profile.release.package.flyback-tty]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-remote]
+[profile.release.package.flyback-remote]
 opt-level = "s"
 
 [profile.release.package.sunset]
@@ -162,74 +162,74 @@ opt-level = "s"
 opt-level = "s"
 
 # Waits for the card, the network and people.
-[profile.release.package.luneo-beam-files]
+[profile.release.package.flyback-files]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-grow]
+[profile.release.package.flyback-grow]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-net]
+[profile.release.package.flyback-net]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-secure]
+[profile.release.package.flyback-secure]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-menu]
+[profile.release.package.flyback-menu]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-games]
+[profile.release.package.flyback-games]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-usb]
+[profile.release.package.flyback-usb]
 opt-level = "s"
 
 [profile.release.package.embedded-sdmmc]
 opt-level = "s"
 
 # "z" takes three times as long for a picture and saves 5 KB.
-[profile.release.package.luneo-beam-ringlet]
+[profile.release.package.flyback-ringlet]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-pictures]
+[profile.release.package.flyback-pictures]
 opt-level = "s"
 
 # Around the machines; what is quick is in crates of its own.
-[profile.release.package.luneo-beam-zip]
+[profile.release.package.flyback-zip]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-emu]
+[profile.release.package.flyback-emu]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-systems]
+[profile.release.package.flyback-systems]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-web]
+[profile.release.package.flyback-web]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-storage]
+[profile.release.package.flyback-storage]
 opt-level = "s"
 
 # Seldom runs: what is in the transcript (not how it is drawn), tables of states, updates.
-[profile.release.package.luneo-beam-home]
+[profile.release.package.flyback-home]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-saves]
+[profile.release.package.flyback-saves]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-post]
+[profile.release.package.flyback-post]
 opt-level = "z"
 
-[profile.release.package.luneo-beam-update]
+[profile.release.package.flyback-update]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-smb]
+[profile.release.package.flyback-smb]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-bluetooth]
+[profile.release.package.flyback-bluetooth]
 opt-level = "z"
 
-[profile.release.package.luneo-beam-modem]
+[profile.release.package.flyback-modem]
 opt-level = "s"
 
-[profile.release.package.luneo-beam-synth]
+[profile.release.package.flyback-synth]
 opt-level = "s"

@@ -11,8 +11,8 @@ pub mod csdb;
 pub mod own;
 
 use alloc::{string::{String, ToString}, vec::Vec};
-use luneo_beam_classic::{mime, text::{clean, short}};
-use luneo_beam_web::{Json, Url};
+use flyback_classic::{mime, text::{clean, short}};
+use flyback_web::{Json, Url};
 
 /// Of a list, and files of one thing. More of them nobody goes through.
 pub const MOST: usize = 200;
@@ -173,7 +173,7 @@ pub fn decoded(text: &str) -> String {
             }
         }
     }
-    luneo_beam_classic::text::decode(&out)
+    flyback_classic::text::decode(&out)
 }
 
 /// What the file at an address is called.

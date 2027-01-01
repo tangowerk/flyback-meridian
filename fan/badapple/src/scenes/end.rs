@@ -1,8 +1,8 @@
 //! The apple lies in the hand, and it is red. Then the tube goes out, and says whom to thank.
 
-use luneo_beam_shadow::letters::text;
-use luneo_beam_shadow::math::{Place, arrive, hit, leave, mix, p2, part, smooth, v3};
-use luneo_beam_shadow::sheet::Ink;
+use flyback_shadow::letters::text;
+use flyback_shadow::math::{Place, arrive, hit, leave, mix, p2, part, smooth, v3};
+use flyback_shadow::sheet::Ink;
 
 use super::apple::{APPLE_Y, PALM, SIZE, close, palm};
 use crate::play::{Now, Paper, Scene};

@@ -13,11 +13,11 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cmp::Reverse;
-use luneo_beam_classic::text::clean;
-use luneo_beam_home::{Cell, Cells, Letters};
-use luneo_beam_pictures::{Decoder, Goal, Picture, look};
-use luneo_beam_tty::{Kind, Terminal};
-use luneo_beam_web::{Json, Url};
+use flyback_classic::text::clean;
+use flyback_home::{Cell, Cells, Letters};
+use flyback_pictures::{Decoder, Goal, Picture, look};
+use flyback_tty::{Kind, Terminal};
+use flyback_web::{Json, Url};
 
 const ASKS: &str = "https://openaccess-api.clevelandart.org/api/artworks/?cc0=1&has_image=1&type=Painting&technique=oil&limit=1&fields=title,creators,creation_date,share_license_status,images,url&skip=";
 /// Where its pictures are: this, or something before it.
@@ -355,7 +355,7 @@ async fn of_text(ctx: &Ctx, data: &[u8]) -> Res<Drawn> {
     }
     let screen = terminal.screen();
     rows.extend(screen.cells().chunks(columns).map(<[_]>::to_vec));
-    let is_empty = |c: &luneo_beam_tty::Cell| matches!(c.letter, ' ' | '\0') && c.paper == 0;
+    let is_empty = |c: &flyback_tty::Cell| matches!(c.letter, ' ' | '\0') && c.paper == 0;
     while rows.last().is_some_and(|r| r.iter().all(is_empty)) {
         rows.pop();
     }

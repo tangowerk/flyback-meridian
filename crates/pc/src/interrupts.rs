@@ -1,6 +1,6 @@
 //! The two interrupt controllers (8259): lines 0 to 7 at the first, 8 to 15 at the second, which hangs on line 2 of the first.
 
-use luneo_beam_pc486::kept;
+use flyback_pc486::kept;
 
 #[derive(Clone, Default)]
 struct Controller {

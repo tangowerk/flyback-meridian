@@ -1,7 +1,7 @@
 //! The music player with a folder of songs: what comes after what, and that nobody hears a gap.
 
-use luneo_beam_emu::{Emulator, Input, MOST, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::songs;
+use flyback_emu::{Emulator, Input, MOST, Progress, Roms, System, Told, Wish};
+use flyback_emu_check::songs;
 use badline_core::c64::{C64, Roms as CoreRoms, psid::SidTune, sid::SidModel};
 use badline_core::cpu::Bus;
 use std::task::Poll;
@@ -381,7 +381,7 @@ fn an_old_state_is_taken() {
     let at = 20 + 2 + "eight.mod".len() + 8;
     old.drain(at..at + 3);
     old[3] = b'1';
-    let sum = luneo_beam_emu::sum(&old[20..]).to_le_bytes();
+    let sum = flyback_emu::sum(&old[20..]).to_le_bytes();
     old[12..20].copy_from_slice(&sum);
     let mut again = Table::new(folder(), 0);
     again.e.load_state(&old).unwrap();

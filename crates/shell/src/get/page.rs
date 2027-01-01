@@ -11,9 +11,9 @@ use crate::{
     work::{Ctx, Res, idle},
 };
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use luneo_beam_catalog::{Detail, Found, List, Place, archive, csdb, own};
-use luneo_beam_classic::flow;
-use luneo_beam_tty::Key;
+use flyback_catalog::{Detail, Found, List, Place, archive, csdb, own};
+use flyback_classic::flow;
+use flyback_tty::Key;
 
 /// CSDb gets so long between two questions, however quick somebody is.
 const CALM_US: u64 = 3_000_000;

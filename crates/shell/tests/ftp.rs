@@ -8,7 +8,7 @@ mod sockets;
 
 use classics::{Servers, desk, run, until};
 use common::Desk;
-use luneo_beam_home::Kind;
+use flyback_home::Kind;
 
 fn big() -> Vec<u8> {
     (0..1_000_003u64).map(|i| ((i * i) >> 9) as u8).collect()
@@ -171,7 +171,7 @@ fn say_yes(d: &mut Desk, line: &str) -> String {
     d.shell.text("\n");
     d.turn();
     for _ in 0..50 {
-        let asks = |d: &Desk| d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, luneo_beam_home::Part::Buttons(_)));
+        let asks = |d: &Desk| d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, flyback_home::Part::Buttons(_)));
         until(d, line, |d| d.shell.is_reading() || !d.shell.is_busy() || asks(d));
         if !asks(d) {
             d.settle();

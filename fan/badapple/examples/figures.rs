@@ -1,6 +1,6 @@
 //! All figures side by side, turned: figures FOLDER.
 use badapple::figure::{Figure, Who};
-use luneo_beam_shadow::{Camera, Press, Sheet, body::Pose, cloth::Air, math::*, press::One, solid::Frame, look::Look};
+use flyback_shadow::{Camera, Press, Sheet, body::Pose, cloth::Air, math::*, press::One, solid::Frame, look::Look};
 
 fn main() {
     let folder = std::env::args().nth(1).expect("a folder");

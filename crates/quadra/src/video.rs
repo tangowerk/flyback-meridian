@@ -1,6 +1,6 @@
 //! The chip for the picture and its table of colours. The memory for the picture is plain, the processor writes into it as it likes.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 
 /// Ticks between two pictures of the 13 inch colour monitor: 66.67 Hz.
 const PICTURE: u64 = 11_750;

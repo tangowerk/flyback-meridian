@@ -29,7 +29,7 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use luneo_beam_home::{Fault, Ink, Kind, Line};
+use flyback_home::{Fault, Ink, Kind, Line};
 
 /// Lists, functions and scripts inside each other: each needs some of the stack (`stack` in the tests; the kernel has 4 MB).
 const DEEPEST: usize = 100;

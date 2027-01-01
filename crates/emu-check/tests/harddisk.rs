@@ -2,9 +2,9 @@
 
 use std::task::Poll;
 
-use luneo_beam_emu::{Emulator, Error, Game, Input, JOURNAL, MOST, Mouse, Progress, System, Told, Wish};
-use luneo_beam_emu_check::amiga::{ROUNDS, after_hard_disk_user, after_rounds, hard_disk, hard_disk_user};
-use luneo_beam_emu_check::roms;
+use flyback_emu::{Emulator, Error, Game, Input, JOURNAL, MOST, Mouse, Progress, System, Told, Wish};
+use flyback_emu_check::amiga::{ROUNDS, after_hard_disk_user, after_rounds, hard_disk, hard_disk_user};
+use flyback_emu_check::roms;
 
 const NAME: &str = "Work.HDF";
 const SECTOR: usize = 512;

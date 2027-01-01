@@ -2,7 +2,7 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_classic::{Lines, flow, ftp, gemini, gopher, irc, mime, nntp, text, tftp, whois};
+use flyback_classic::{Lines, flow, ftp, gemini, gopher, irc, mime, nntp, text, tftp, whois};
 
 pub const ALL: &[Target] = &[
     Target { name: "ftp", seeds: transfers, run: transfer, longest: 40 * KB, memory: 2 * MB, cases: 6000 },
@@ -235,6 +235,6 @@ fn packet(data: &[u8]) {
         _ => (),
     }
     if let Some(host) = whois::next(&String::from_utf8_lossy(data)) {
-        assert!(luneo_beam_classic::is_host(&host));
+        assert!(flyback_classic::is_host(&host));
     }
 }

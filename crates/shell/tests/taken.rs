@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use luneo_beam_home::{Cell, Cells, Fault, Ink, Ipv4Addr, Kind, LineId, Link, Net, News, Part, Reply as Echo, SocketAddrV4, Span, Stage, Way};
-use luneo_beam_shell::errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Hear, Reply, Say, State, Step, Tell}};
+use flyback_home::{Cell, Cells, Fault, Ink, Ipv4Addr, Kind, LineId, Link, Net, News, Part, Reply as Echo, SocketAddrV4, Span, Stage, Way};
+use flyback_shell::errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Hear, Reply, Say, State, Step, Tell}};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const WORKS: Step = Step::Works { us: 0 };
@@ -268,7 +268,7 @@ fn nobody_leads_home() {
     assert_eq!(opened("gopher -p 10.1.2.3", vec![tcp(home), tcp(out), tcp(home), tcp(other)]), [home, out, home]);
     // By a name: whom it means is known from the server for names, and not from the program.
     let find = |name: &str| {
-        vec![Ask::Open(Way::Udp(None)), Ask::SendTo { line: 2, to: "192.168.7.1:53".parse().unwrap(), data: Raw(luneo_beam_home::dns::ask(7, name, 1).unwrap()) }, Ask::Turn { line: 2, out: Raw(Vec::new()), most: 9 }]
+        vec![Ask::Open(Way::Udp(None)), Ask::SendTo { line: 2, to: "192.168.7.1:53".parse().unwrap(), data: Raw(flyback_home::dns::ask(7, name, 1).unwrap()) }, Ask::Turn { line: 2, out: Raw(Vec::new()), most: 9 }]
     };
     let last = |line: &str, name: &str| opened(line, [vec![Ask::Input, tcp(out)], find(name), vec![tcp("192.168.7.30:70")]].concat()).len() == 2;
     // The first of its lines is the second one that is opened here.
@@ -306,8 +306,8 @@ fn notes_lead_nobody_home() {
         assert_eq!(opened(&mut d, command, vec![read(notes), tcp(home), tcp(out), tcp(home)]), [""; 0], "{command} {notes}");
         assert!(d.last().contains(&format!("The notes of {command} lead to {home}, into the network at home. Go there?")), "{}", d.last());
         assert_eq!(d.focus().as_deref(), Some("No"));
-        d.push(luneo_beam_shell::Button::Right);
-        d.push(luneo_beam_shell::Button::Ok);
+        d.push(flyback_shell::Button::Right);
+        d.push(flyback_shell::Button::Ok);
         d.settle();
         assert_eq!(called.take()[0].to_string(), home, "{command} {notes}");
         assert!(d.world.door.visits.changed);

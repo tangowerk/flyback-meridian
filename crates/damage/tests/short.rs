@@ -1,6 +1,6 @@
 //! Every target with a few cases, always the same ones. A long search: scripts/damage.sh.
 
-use luneo_beam_damage::{Target, check, listen, random::Random, targets};
+use flyback_damage::{Target, check, listen, random::Random, targets};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 

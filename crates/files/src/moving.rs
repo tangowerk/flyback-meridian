@@ -1,4 +1,4 @@
-//! Beam's own files move from the root and `/ssh` to `/system` (`luneo_beam_home::places`), and older kernels still find theirs.
+//! Beam's own files move from the root and `/ssh` to `/system` (`flyback_home::places`), and older kernels still find theirs.
 //!
 //! Until a kernel that knows `/system` counts, the old places do: each start copies them anew, and what is set meanwhile goes to both. So a trial
 //! that fails, and a kernel that is only tried from RAM, change nothing. When it counts (`counts`) that is noted, and from then on `/system` always
@@ -14,7 +14,7 @@ use core::cell::{Cell, RefCell};
 use core::future::poll_fn;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use luneo_beam_home::{Fault, places::{self, Before, FOLDERS, MOVED, OLD_FOLDERS, OLD_SETTINGS, TEXTS}};
+use flyback_home::{Fault, places::{self, Before, FOLDERS, MOVED, OLD_FOLDERS, OLD_SETTINGS, TEXTS}};
 
 /// Read or written at once.
 const PIECE: usize = 4096;

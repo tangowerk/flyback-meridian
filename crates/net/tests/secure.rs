@@ -4,8 +4,8 @@ mod common;
 mod other;
 
 use common::{Both, FAR, now};
-use luneo_beam_home::{Fault, LineId, MOST_LINES, Net, SocketAddrV4, Stage, Way};
-use luneo_beam_tls::Engine;
+use flyback_home::{Fault, LineId, MOST_LINES, Net, SocketAddrV4, Stage, Way};
+use flyback_tls::Engine;
 use other::{BOTH, NOW, engine, server};
 use rustls::{ServerConfig, ServerConnection};
 use smoltcp::iface::SocketHandle;
@@ -287,7 +287,7 @@ fn a_helper_that_lies() {
         assert!(w.net.lines.answered(bytes).is_err());
     }
     let mut answer = Vec::new();
-    luneo_beam_secure::Answer { call: 77, stage: luneo_beam_secure::Stage::Open, send: b"x", plain: b"y" }.put(&mut answer);
+    flyback_secure::Answer { call: 77, stage: flyback_secure::Stage::Open, send: b"x", plain: b"y" }.put(&mut answer);
     assert!(w.net.lines.answered(&answer).is_err());
     assert_eq!((w.net.lines.stage(line), w.net.bytes(line)), (Stage::Opening, vec![]));
     // No random numbers.

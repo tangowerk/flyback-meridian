@@ -1,6 +1,6 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/apps.sh), with its own profile.
 [package]
-name = "luneo-beam-commands"
+name = "flyback-commands"
 description = "Commands of luneo-beam's shell that aren't in the kernel: a program like those that people bring, but Beam's own"
 version = "0.3.0"
 edition = "2024"
@@ -9,9 +9,9 @@ repository = "https://github.com/tangowerk/luneo-beam"
 publish = false
 
 [dependencies]
-luneo-beam-heap = { path = "../heap" }
-luneo-beam-process = { path = "../process" }
-luneo-beam-shell = { path = "../shell" }
+flyback-heap = { path = "../heap" }
+flyback-process = { path = "../process" }
+flyback-shell = { path = "../shell" }
 
 [[bin]]
 name = "commands"
@@ -28,5 +28,5 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-[profile.release.package.luneo-beam-shell]
+[profile.release.package.flyback-shell]
 opt-level = "z"

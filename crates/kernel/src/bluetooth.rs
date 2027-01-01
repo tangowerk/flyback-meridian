@@ -8,9 +8,9 @@ use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
-use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
-use luneo_beam_home::{Air, Fault, Near, Paired, Seek, What, places};
-use luneo_beam_usb::{Battery, Buttons, Decoder, Link, Moved, Reader, Swap, Who, is_low, percent};
+use flyback_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
+use flyback_home::{Air, Fault, Near, Paired, Seek, What, places};
+use flyback_usb::{Battery, Buttons, Decoder, Link, Moved, Reader, Swap, Who, is_low, percent};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = places::RADIO;
@@ -128,7 +128,7 @@ impl Bluetooth {
                 if !mailbox::is_busy() && (uart::is_quiet() || time::micros() > *until) {
                     uart::make_way(true);
                     ON.store(true, Relaxed);
-self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::mem::take(patch), own_address(mac), self.desk.clone()));
+self.state = State::On(flyback_bluetooth::run(Box::new(Line::new()), core::mem::take(patch), own_address(mac), self.desk.clone()));
                 }
             }
             State::On(flow) => {
@@ -199,7 +199,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
         let news = match data.strip_prefix(b"LB-AIR") {
             Some([b'o', n, a, b, c, d, how, len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
                 let (vendor, product) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
-                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, description: description.to_vec(), ..Default::default() };
+                let input = flyback_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, description: description.to_vec(), ..Default::default() };
                 // One of those that are paired, by its name, or nobody of them.
                 let who = self.desk.borrow().bonds.iter().find(|b| b.title == input.name).map_or(7 + u32::from(*n), Bond::who);
                 News::Opened { link: link(*n), who, input, is_new: how & 1 != 0, types: how & 2 != 0 }
@@ -354,7 +354,7 @@ impl Device {
         }
         let was_low = core::mem::replace(&mut self.charge, battery).is_some_and(|c| is_low(&c));
         if !was_low && self.charge.as_deref().is_some_and(is_low) {
-            crate::audio::tell(luneo_beam_synth::Event::Battery);
+            crate::audio::tell(flyback_synth::Event::Battery);
         }
         println!("bluetooth: {:04x}:{:04x}: battery {}", self.who.id.0, self.who.id.1, self.charge.as_deref().unwrap_or("not in use"));
         true
@@ -455,7 +455,7 @@ pub use trial::look;
 mod trial {
     use super::*;
     use crate::global::Global;
-    use luneo_beam_bluetooth::{Around, Error, Kind};
+    use flyback_bluetooth::{Around, Error, Kind};
 
     /// Whether somebody waits, and what came of it.
     static ASKED: Global<(bool, Option<String>)> = Global::new((false, None));

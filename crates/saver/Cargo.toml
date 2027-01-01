@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-saver"
+name = "flyback-saver"
 description = "What the screen of luneo-beam shows when nobody has pressed a key for a while"
 version.workspace = true
 edition.workspace = true

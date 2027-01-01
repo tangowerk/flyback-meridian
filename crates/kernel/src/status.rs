@@ -4,9 +4,9 @@ use crate::{audio::Audio, card, date, display::Display, heat::Heat, mailbox, pic
 use alloc::{boxed::Box, format, string::String};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use luneo_beam_intro::Scene;
-use luneo_beam_proto::{Mode, PORT, VERSION, dither};
-use luneo_beam_saver::{Moment, Saver, Stage, TURN, Time};
+use flyback_intro::Scene;
+use flyback_proto::{Mode, PORT, VERSION, dither};
+use flyback_saver::{Moment, Saver, Stage, TURN, Time};
 use smoltcp::wire::Ipv4Address;
 
 /// In the network too.

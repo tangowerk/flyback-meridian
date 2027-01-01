@@ -1,6 +1,6 @@
 //! The 6809 against its data sheet: the length of every instruction, and what each does to numbers and flags, said once more in another way.
 
-use luneo_beam_vectrex::cpu::{Bus, Cpu, flag::*};
+use flyback_vectrex::cpu::{Bus, Cpu, flag::*};
 
 struct Flat {
     memory: Vec<u8>,

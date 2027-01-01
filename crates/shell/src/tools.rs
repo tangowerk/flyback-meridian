@@ -10,7 +10,7 @@ use crate::{
     work::{Ctx, Res, Thing, pause},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec::Vec};
-use luneo_beam_home::Ink;
+use flyback_home::Ink;
 
 /// Whether what stands in `[ ]` is true.
 pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {

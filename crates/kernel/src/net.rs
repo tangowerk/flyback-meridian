@@ -4,12 +4,12 @@
 
 use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, rest, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{format, vec::Vec};
-use luneo_beam_menu::Settings;
-use luneo_beam_net::{Addresses, Moved};
-use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
-use luneo_beam_signal::output::Output;
-use luneo_beam_storage::News;
-use luneo_beam_synth::Event;
+use flyback_menu::Settings;
+use flyback_net::{Addresses, Moved};
+use flyback_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
+use flyback_signal::output::Output;
+use flyback_storage::News;
+use flyback_synth::Event;
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketSet};
 use smoltcp::socket::{tcp, udp};
 use smoltcp::time::Instant;
@@ -159,7 +159,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                                 if status.version(theirs) {
                                     println!("a sender at {} speaks version {theirs} of the protocol, this receiver {VERSION}", from.endpoint);
                                 }
-                                let session = luneo_beam_proto::session(data).unwrap_or(0);
+                                let session = flyback_proto::session(data).unwrap_or(0);
                                 let _ = socket.send_slice(&hello(session), from.endpoint);
                             }
                             continue;

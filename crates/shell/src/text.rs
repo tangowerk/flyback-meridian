@@ -1,7 +1,7 @@
 //! Pieces of lines, sizes and times as a person reads them.
 
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Line, Span, day};
+use flyback_home::{Ink, Line, Span, day};
 
 pub fn span(ink: Ink, text: impl Into<String>) -> Span {
     Span { ink, text: text.into() }

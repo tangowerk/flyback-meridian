@@ -162,7 +162,7 @@ impl Weather {
             return "The time isn't known yet".to_string();
         }
         let local = here(self.desk.now, self.desk.zone);
-        let (_, month, day) = luneo_beam_home::day(local);
+        let (_, month, day) = flyback_home::day(local);
         format!("{} {day} {}", weekday(local), MONTHS[(month as usize - 1) % 12])
     }
 

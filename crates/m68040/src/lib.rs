@@ -32,7 +32,7 @@ mod translate;
 
 use alloc::vec::Vec;
 
-pub use luneo_beam_jit::Zone;
+pub use flyback_jit::Zone;
 pub use memory::Map;
 
 use blocks::Blocks;

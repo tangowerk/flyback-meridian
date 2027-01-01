@@ -1,4 +1,4 @@
-//! The graphics chip (V3D 4.2): runs the jobs of `luneo-beam-gpu` for effects and those of `luneo-beam-scene`, one at a time, without interrupts.
+//! The graphics chip (V3D 4.2): runs the jobs of `flyback-gpu` for effects and those of `flyback-scene`, one at a time, without interrupts.
 //!
 //! Its MMU is off, so it sees RAM where the CPU does, unless an app has it (chip.rs). Nothing here waits for a picture: `poll` says when it is there.
 //! Registers: Linux `drivers/gpu/drm/v3d/v3d_regs.h`; power as in its `bcm2835-power.c`.
@@ -9,7 +9,7 @@ use core::ops::Range;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::Poll;
-use luneo_beam_gpu::{Effect, Job, Look, Patch, tiles};
+use flyback_gpu::{Effect, Job, Look, Patch, tiles};
 
 /// The jobs' memory, free RAM on every Pi 4. Whoever has the `Gpu` may use it while it isn't busy.
 pub const GPU_MEMORY: Range<usize> = 0x2000_0000..0x2100_0000;

@@ -209,8 +209,8 @@ def free_port():
 
 
 def main():
-    subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-remote", "--example", "serve"], cwd=ROOT, check=True)
-    subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "-p", "flyback-remote", "--example", "serve"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "-p", "flyback-tool"], cwd=ROOT, check=True)
     port = free_port()
     with tempfile.TemporaryDirectory() as folder:
         me, other = Pc(folder, "me", port), Pc(folder, "other", port)

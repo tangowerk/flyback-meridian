@@ -5,18 +5,18 @@
 use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, rest, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
-use luneo_beam_app::{self as app, choice::Step};
-use luneo_beam_bluetooth::Desk;
-use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
-use luneo_beam_games::{member, members};
-use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, numbers, shape_numbers};
-use luneo_beam_saver::Saver;
-use luneo_beam_net::Lines;
-use luneo_beam_proto::Mode;
-use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
-use luneo_beam_signal::output::{Chosen, Output};
-use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
+use flyback_package::{self as app, choice::Step};
+use flyback_bluetooth::Desk;
+use flyback_emu::{System, answer::Answer as Answered, ask::Look};
+use flyback_games::{member, members};
+use flyback_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use flyback_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, numbers, shape_numbers};
+use flyback_saver::Saver;
+use flyback_net::Lines;
+use flyback_proto::Mode;
+use flyback_saves::{BLOCK, HEAD, Head, Slot, head};
+use flyback_signal::output::{Chosen, Output};
+use flyback_storage::{format, home::{self, Home, Mark, Moved}};
 
 /// Reading in the machine: more takes too long for one turn.
 const MOST: usize = 16 << 10;
@@ -72,7 +72,7 @@ impl Beam {
 
 impl Default for Beam {
     fn default() -> Self {
-        let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
+        let taken = &[flyback_proto::PORT, flyback_remote::PORT, date::PORT];
         Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
@@ -120,7 +120,7 @@ fn plan(how: &Format, serial: u32) -> format::Plan {
     format::Plan { kind, system: how.divide == Divide::System, label: how.label.clone(), serial }
 }
 
-fn volume(i: luneo_beam_storage::Info) -> Volume {
+fn volume(i: flyback_storage::Info) -> Volume {
     Volume { name: i.name, device: i.device, kind: i.kind, bytes: i.bytes, why: i.why }
 }
 
@@ -193,7 +193,7 @@ fn folder(name: &str) -> Entry {
 /// What starts the app in this file, or why nothing does.
 fn app_of_file(path: &str) -> Result<String, String> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    let Some(inside) = luneo_beam_emu::app_of(path).filter(|n| !n.contains('/')) else {
+    let Some(inside) = flyback_emu::app_of(path).filter(|n| !n.contains('/')) else {
         return Err(format!("the file of an app has to be in /{APPS}"));
     };
     let folder = inside.rsplit_once('.').map_or(inside, |(folder, _)| folder);
@@ -207,7 +207,7 @@ fn app_of_file(path: &str) -> Result<String, String> {
 
 /// The app that a path in `/apps` is the file of.
 fn app_file(path: &str) -> Option<&str> {
-    let name = luneo_beam_emu::app_of(path).filter(|n| !n.contains('/'))?;
+    let name = flyback_emu::app_of(path).filter(|n| !n.contains('/'))?;
     Step::of(name).filter(|(_, step)| *step == Step::Now).map(|(app, _)| app)
 }
 
@@ -297,7 +297,7 @@ impl Turn<'_> {
 
     /// All that is in this .zip.
     #[inline(never)]
-    fn in_zip(&mut self, file: &str) -> Answer<Vec<luneo_beam_zip::Entry>> {
+    fn in_zip(&mut self, file: &str) -> Answer<Vec<flyback_zip::Entry>> {
         let user = self.user;
         // One look for each of them: whoever asks for something else has given up the last one.
         self.beam.looks.retain(|l| l.is_wanted() && (l.user != user || l.is_at(user, file)));
@@ -312,7 +312,7 @@ impl Turn<'_> {
 
     /// Whether this user is just looking into the .zip that is meant by this path.
     fn looks_into(&self, path: &str) -> bool {
-        let file = luneo_beam_emu::in_zip(path).map_or(path, |(file, _)| file);
+        let file = flyback_emu::in_zip(path).map_or(path, |(file, _)| file);
         self.beam.looks.iter().any(|l| l.is_wanted() && l.is_at(self.user, file))
     }
 
@@ -434,7 +434,7 @@ impl Turn<'_> {
     }
 
     /// Something that changes the card at `path`.
-    fn change(&mut self, path: &str, ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
+    fn change(&mut self, path: &str, ask: impl FnMut(&mut At, &str) -> flyback_files::Answer<(), sticks::Trouble>) -> Answer<()> {
         // The volume itself.
         if nas::outside(path).is_some_and(|(_, rest)| rest.is_empty()) {
             return Poll::Ready(Err(Fault::ReadOnly));
@@ -495,10 +495,10 @@ impl Turn<'_> {
     }
 }
 
-fn why_not(e: luneo_beam_grow::Error<crate::sd::Error>) -> Fault {
+fn why_not(e: flyback_grow::Error<crate::sd::Error>) -> Fault {
     match e {
-        luneo_beam_grow::Error::Stays(why) => Fault::Other(format!("{why}")),
-        luneo_beam_grow::Error::Disk(e) => {
+        flyback_grow::Error::Stays(why) => Fault::Other(format!("{why}")),
+        flyback_grow::Error::Disk(e) => {
             println!("grow: {e}");
             Fault::NoCard
         }
@@ -507,7 +507,7 @@ fn why_not(e: luneo_beam_grow::Error<crate::sd::Error>) -> Fault {
 
 impl Turn<'_> {
     /// The mode of this name for a CRT, or the one that is on, and whether it is that one. A system's own is the same with two fields.
-    fn mode_of(&self, name: Option<&str>) -> Option<(luneo_beam_proto::Mode, bool)> {
+    fn mode_of(&self, name: Option<&str>) -> Option<(flyback_proto::Mode, bool)> {
         let on = self.beam.mode.filter(|m| m.is_scart());
         if let Some(on) = on.filter(|m| name.is_none() || self.menu.settings.name(*m) == name) {
             return Some((on, true));
@@ -530,7 +530,7 @@ impl World for Turn<'_> {
                 }
                 let list = if self.looks_into(path) { Err(Fault::NotAFolder) } else { ready!(self.shelf.list(self.user, path)) };
                 if matches!(list, Err(Fault::NotFound | Fault::NotAFolder))
-                    && let Some((file, folder)) = luneo_beam_emu::in_zip(path).or_else(|| luneo_beam_emu::is_zip(path).then_some((path, "")))
+                    && let Some((file, folder)) = flyback_emu::in_zip(path).or_else(|| flyback_emu::is_zip(path).then_some((path, "")))
                 {
                     let all = ready!(self.in_zip(file))?;
                     return Poll::Ready(members(&all, file, folder).map(|list| list.into_iter().map(zipped::entry).collect()).ok_or(Fault::NotFound));
@@ -618,13 +618,13 @@ impl World for Turn<'_> {
             }
             Place::Card if self.shelf.home().is_disk() && path.trim_matches('/').eq_ignore_ascii_case(home::CARD) => Ok(folder(home::CARD)),
             Place::Card => {
-                let found = if luneo_beam_emu::in_zip(path).is_some() && self.looks_into(path) { Err(Fault::NotFound) } else {
+                let found = if flyback_emu::in_zip(path).is_some() && self.looks_into(path) { Err(Fault::NotFound) } else {
                     let there = ready!(self.there(path))?;
                     ready!(self.shelf.find(self.user, &there))
                 };
                 // The .zip itself isn't there either, or it would have been found.
                 if matches!(found, Err(Fault::NotFound | Fault::NotAFolder))
-                    && let Some((file, name)) = luneo_beam_emu::in_zip(path)
+                    && let Some((file, name)) = flyback_emu::in_zip(path)
                 {
                     let all = ready!(self.in_zip(file))?;
                     return Poll::Ready(member(&all, file, name).map(zipped::entry).ok_or(Fault::NotFound));
@@ -697,7 +697,7 @@ impl World for Turn<'_> {
                 }
                 let done = ready!(self.change(path, |t, p| t.write(p, from, data)));
                 // It is always in the list, so nobody would think of making it.
-                if matches!(done, Err(Fault::NotFound)) && luneo_beam_emu::app_of(path).is_some_and(|name| !name.contains('/')) {
+                if matches!(done, Err(Fault::NotFound)) && flyback_emu::app_of(path).is_some_and(|name| !name.contains('/')) {
                     self.beam.makes_apps = Some(self.user);
                     return Poll::Pending;
                 }
@@ -706,7 +706,7 @@ impl World for Turn<'_> {
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
-                let what = format!("write {from} {} {:x} {path}", data.len(), luneo_beam_emu::sum(data));
+                let what = format!("write {from} {} {:x} {path}", data.len(), flyback_emu::sum(data));
                 self.alter(whose, &what, Look::Write { path, from, data })
             },
             Place::State(..) | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
@@ -790,7 +790,7 @@ impl World for Turn<'_> {
     fn queue(&mut self, path: &str) -> Option<u32> {
         // Folders in the root and those with apps are put together from several places, and a look into a .zip there is only one for each user.
         let folder = path.trim_start_matches('/').split_once('/')?.0;
-        if !matches!(self.place(path), Place::Card) || folder.eq_ignore_ascii_case(APPS) || luneo_beam_emu::in_zip(path).is_some() {
+        if !matches!(self.place(path), Place::Card) || folder.eq_ignore_ascii_case(APPS) || flyback_emu::in_zip(path).is_some() {
             return None;
         }
         Some(self.shelf.volume(path)).filter(|v| *v != u32::MAX)
@@ -823,7 +823,7 @@ impl World for Turn<'_> {
 
     fn devices(&self) -> (Vec<Device>, u32) {
         let all = self.shelf.sticks.plugged().into_iter().map(|p| Device { name: p.name, speed: p.speed, milliamperes: p.milliamperes });
-        (all.collect(), luneo_beam_storage::MILLIAMPERES)
+        (all.collect(), flyback_storage::MILLIAMPERES)
     }
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
@@ -919,7 +919,7 @@ impl World for Turn<'_> {
     fn copied(&mut self, from: &str, to: &str) -> Answer<Option<String>> {
         // Only a hard disk is known by its place.
         let Some(system) = System::of_path(from).filter(|s| !s.is_for_files()) else { return Poll::Ready(Ok(None)) };
-        if !system.endings().iter().any(|e| !e.whole && luneo_beam_emu::has_ending(from, e.name)) {
+        if !system.endings().iter().any(|e| !e.whole && flyback_emu::has_ending(from, e.name)) {
             return Poll::Ready(Ok(None));
         }
         let old = ready!(self.shelf.find(self.user, from))?;
@@ -996,7 +996,7 @@ impl World for Turn<'_> {
         let to = format!("/{USB}/{disk}/{name}");
         self.change(&format!("{to}.new"), |t, p| match t {
             At::Disk(t) => t.fit(p, &format!("/{name}")),
-            At::Net(..) => Poll::Ready(Err(luneo_beam_files::Error::Fault(Fault::ReadOnly))),
+            At::Net(..) => Poll::Ready(Err(flyback_files::Error::Fault(Fault::ReadOnly))),
         })
     }
 
@@ -1045,8 +1045,8 @@ impl World for Turn<'_> {
     }
 
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
-        let system = System::of_path(path).filter(|s| s.endings().iter().any(|e| e.disk && luneo_beam_emu::has_ending(path, e.name)))?;
-        luneo_beam_emu::blank_disk(system, name)
+        let system = System::of_path(path).filter(|s| s.endings().iter().any(|e| e.disk && flyback_emu::has_ending(path, e.name)))?;
+        flyback_emu::blank_disk(system, name)
     }
 
     fn start(&mut self, path: &str) -> Answer<()> {
@@ -1056,7 +1056,7 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => {
                 let entry = ready!(self.entry(path))?;
-                if entry.kind == Kind::File && luneo_beam_emu::has_ending(&entry.name, app::ENDING) {
+                if entry.kind == Kind::File && flyback_emu::has_ending(&entry.name, app::ENDING) {
                     self.play.start_file(&app_of_file(path).map_err(Fault::Other)?, None);
                     self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
                     return Poll::Pending;
@@ -1096,7 +1096,7 @@ impl World for Turn<'_> {
             return answer;
         }
         match self.place(app) {
-            Place::App(system) if system.takes_words() && luneo_beam_emu::are_words(words) => self.play.start_words(system, words),
+            Place::App(system) if system.takes_words() && flyback_emu::are_words(words) => self.play.start_words(system, words),
             _ => return Poll::Ready(Err(Fault::NoGuest)),
         }
         self.beam.starting = Some(Starting { user: self.user, what, asked: time::micros() });
@@ -1179,10 +1179,10 @@ impl World for Turn<'_> {
     }
 
     fn options(&self) -> Vec<Choice> {
-        let all = luneo_beam_emu::DRIVE_SOUNDS[self.menu.settings.drive_sound];
+        let all = flyback_emu::DRIVE_SOUNDS[self.menu.settings.drive_sound];
         let for_all = self.play.for_all();
-        let means = |c: &luneo_beam_emu::Choice| if *c == luneo_beam_emu::DRIVE_SOUND { Some(all) } else {
-            let which = luneo_beam_emu::FOR_ALL.iter().position(|f| f.name == c.name)?;
+        let means = |c: &flyback_emu::Choice| if *c == flyback_emu::DRIVE_SOUND { Some(all) } else {
+            let which = flyback_emu::FOR_ALL.iter().position(|f| f.name == c.name)?;
             for_all[which].map(|i| c.values[1 + i])
         };
         self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once(), means: means(c) }).collect()
@@ -1361,7 +1361,7 @@ impl World for Turn<'_> {
         self.beam.tools.start(file, begin)
     }
 
-    fn look_at_tool(&mut self, id: u32) -> Option<luneo_beam_home::Look> {
+    fn look_at_tool(&mut self, id: u32) -> Option<flyback_home::Look> {
         self.beam.tools.look(id)
     }
 
@@ -1477,7 +1477,7 @@ pub static COLOURS: [core::sync::atomic::AtomicU32; 3] = [const { core::sync::at
 pub static MODE: AskedMode = AskedMode(core::cell::Cell::new(None));
 
 #[cfg(feature = "test-keys")]
-pub struct AskedMode(pub core::cell::Cell<Option<luneo_beam_proto::Mode>>);
+pub struct AskedMode(pub core::cell::Cell<Option<flyback_proto::Mode>>);
 // SAFETY: only for core 0, which has no interrupts.
 #[cfg(feature = "test-keys")]
 unsafe impl Sync for AskedMode {}
@@ -1501,13 +1501,13 @@ pub struct Test {
 #[cfg(feature = "test-keys")]
 struct Fetch {
     /// The line, whether the question is out, what came with its sum, and how it ended.
-    lines: Vec<(luneo_beam_home::LineId, bool, usize, u32, Option<String>)>,
+    lines: Vec<(flyback_home::LineId, bool, usize, u32, Option<String>)>,
     page: String,
     /// So often each line begins anew, and who opens it.
     again: usize,
     /// Lines that came to their end.
     over: usize,
-    way: luneo_beam_home::Way,
+    way: flyback_home::Way,
     begin: u64,
     open: u64,
 }
@@ -1515,7 +1515,7 @@ struct Fetch {
 #[cfg(feature = "test-keys")]
 impl Fetch {
     fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize, again: usize) -> Result<Self, Fault> {
-        use luneo_beam_home::Way;
+        use flyback_home::Way;
         let to = to.parse().map_err(|_| Fault::BadName)?;
         let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
         let mut new = Self { lines: Vec::new(), page: page.to_string(), again: again * lines, over: 0, way, begin: time::micros(), open: 0 };
@@ -1526,8 +1526,8 @@ impl Fetch {
     }
 
     /// A `#` in the name becomes one of 100 numbers: then the helper has forgotten the server when it comes again, and nothing is taken from the greeting before.
-    fn way(way: &luneo_beam_home::Way, n: usize) -> luneo_beam_home::Way {
-        use luneo_beam_home::Way;
+    fn way(way: &flyback_home::Way, n: usize) -> flyback_home::Way {
+        use flyback_home::Way;
         match way {
             Way::Tls { to, host } => Way::Tls { to: *to, host: host.replace('#', &(n % 100).to_string()) },
             way => way.clone(),
@@ -1539,7 +1539,7 @@ impl Fetch {
     }
 
     fn poll(&mut self, net: &mut dyn Net) -> Poll<String> {
-        use luneo_beam_home::{News, Stage};
+        use flyback_home::{News, Stage};
         for (line, said, bytes, sum, end) in self.lines.iter_mut().filter(|l| l.4.is_none()) {
             // As much as an app gets in a turn.
             if let Some(News::Bytes(data, _)) = net.news(*line) {
@@ -1708,7 +1708,7 @@ impl Test {
                 }
                 Poll::Ready(Ok(w.output.map_or("both".to_string(), |o| o.to_string())))
             }
-            "mode" => Poll::Ready(luneo_beam_proto::Mode::from_name(path).ok_or(Fault::NotFound).map(|mode| {
+            "mode" => Poll::Ready(flyback_proto::Mode::from_name(path).ok_or(Fault::NotFound).map(|mode| {
                 MODE.0.set(Some(mode));
                 "asked".to_string()
             })),
@@ -1836,7 +1836,7 @@ impl Test {
 /// `tcp|ADDRESS:PORT`, `listen|PORT`, `udp|`, `icmp|` give the number of a line, the others want it first.
 #[cfg(feature = "test-keys")]
 fn net(net: &mut dyn Net, verb: &str, first: &str, a: &str, b: &str) -> Answer<String> {
-    use luneo_beam_home::{LineId, News, Reply, Stage, Way};
+    use flyback_home::{LineId, News, Reply, Stage, Way};
     let line = LineId(first.parse().unwrap_or(0));
     let open = |net: &mut dyn Net, way| Poll::Ready(net.open(way).map(|l| l.0.to_string()));
     let bad = Poll::Ready(Err(Fault::BadName));

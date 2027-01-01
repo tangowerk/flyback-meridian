@@ -86,7 +86,7 @@ impl Settings {
     pub fn place(&self, typed: &str, ports: (u16, u16)) -> Res<Self> {
         let (host, port) = typed.trim().split_once([' ', ':']).map_or((typed.trim(), None), |(h, p)| (h, Some(p)));
         let port = port.map(|p| net::port(p.trim())).transpose()?;
-        if !luneo_beam_classic::is_host(host) {
+        if !flyback_classic::is_host(host) {
             return Err(format!("{host}: that is no name of a server"));
         }
         Ok(Self { host: host.into(), port, secure: port == Some(ports.1), ..self.clone() })

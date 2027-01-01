@@ -5,8 +5,8 @@ mod sockets;
 
 use common::{Desk, Fake};
 use sockets::Sockets;
-use luneo_beam_home::{Event, Kind, Part};
-use luneo_beam_shell::Key;
+use flyback_home::{Event, Kind, Part};
+use flyback_shell::Key;
 use std::{io::{BufRead, BufReader, Write}, net::TcpListener};
 
 fn desk(tools: &[(&str, &str)]) -> Desk {

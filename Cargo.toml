@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/damage",
-    "crates/badline-core", "crates/beam-app", "crates/bluetooth", "crates/catalog", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/keep", "crates/m68040", "crates/mcp", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/process", "crates/proto", "crates/quadra", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vectrex", "crates/video",
+    "crates/a500", "crates/app", "crates/home", "crates/control", "crates/damage",
+    "crates/badline-core", "crates/flyback-app", "crates/bluetooth", "crates/catalog", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/keep", "crates/m68040", "crates/mcp", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/process", "crates/proto", "crates/quadra", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vectrex", "crates/video",
     "crates/saver", "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shadow", "crates/shell", "crates/smb", "crates/storage", "crates/story", "crates/synth", "crates/systems", "crates/term", "crates/tls", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web", "crates/ym2610", "crates/zip", "crates/z80",
 ]
@@ -20,41 +20,41 @@ repository = "https://github.com/tangowerk/luneo-beam"
 [profile.dev.package.badline-core]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-a500]
+[profile.dev.package.flyback-a500]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-nes]
+[profile.dev.package.flyback-nes]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-emu]
+[profile.dev.package.flyback-emu]
 opt-level = 2
 
-[profile.dev.package.luneo-beam-emu-check]
+[profile.dev.package.flyback-emu-check]
 opt-level = 2
 
-[profile.dev.package.luneo-beam-jit]
+[profile.dev.package.flyback-jit]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-m68040]
+[profile.dev.package.flyback-m68040]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-pc]
+[profile.dev.package.flyback-pc]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-pc486]
+[profile.dev.package.flyback-pc486]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-pictures]
+[profile.dev.package.flyback-pictures]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-quadra]
+[profile.dev.package.flyback-quadra]
 opt-level = 3
 
-[profile.dev.package.luneo-beam-zip]
+[profile.dev.package.flyback-zip]
 opt-level = 3
 
 # Its tests pack hundreds of pictures.
-[profile.dev.package.luneo-beam-record]
+[profile.dev.package.flyback-record]
 opt-level = 2
 
 # Signatures are very slow without.
@@ -68,15 +68,15 @@ opt-level = 3
 opt-level = 3
 
 # AES without instructions for it.
-[profile.dev.package.luneo-beam-smb]
+[profile.dev.package.flyback-smb]
 opt-level = 2
 
 # Its tests look at whole cards after every block.
-[profile.dev.package.luneo-beam-files]
+[profile.dev.package.flyback-files]
 opt-level = 2
 
 # So do these.
-[profile.dev.package.luneo-beam-grow]
+[profile.dev.package.flyback-grow]
 opt-level = 2
 
 # As in the kernel, which is only built for release: numbers of a damaged card wrap around instead of ending the program.
@@ -87,11 +87,11 @@ overflow-checks = false
 overflow-checks = false
 
 # Its tests play hundreds of games.
-[profile.dev.package.luneo-beam-ringlet]
+[profile.dev.package.flyback-ringlet]
 opt-level = 2
 
 # Its tests look at whole sticks after every command.
-[profile.dev.package.luneo-beam-storage]
+[profile.dev.package.flyback-storage]
 opt-level = 2
 
 # scripts/ssh_test.py copies large files with them.
@@ -117,6 +117,6 @@ overflow-checks = false
 overflow-checks = false
 
 # What the compiler calls to count must not have anything to be counted.
-[profile.damage.package.luneo-beam-damage]
+[profile.damage.package.flyback-damage]
 overflow-checks = false
 debug-assertions = false

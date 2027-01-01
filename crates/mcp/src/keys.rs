@@ -1,8 +1,8 @@
 //! From words and letters to what happens at the keys, and when.
 
-use luneo_beam_control::Step;
-use luneo_beam_shell::{Key, Keyboard, Layout};
-use luneo_beam_usb::Buttons;
+use flyback_control::Step;
+use flyback_shell::{Key, Keyboard, Layout};
+use flyback_usb::Buttons;
 use std::collections::HashMap;
 
 const SHIFT: u8 = 0xE1;
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(parts.concat(), script.steps);
         for part in parts {
             let ms: u32 = part.iter().map(|s| if let Step::Rest(ms) = s { *ms as u32 } else { 0 }).sum();
-            assert!(ms <= 20_000 && luneo_beam_control::Ask::Act(part.to_vec()).write().len() < luneo_beam_control::LONGEST);
+            assert!(ms <= 20_000 && flyback_control::Ask::Act(part.to_vec()).write().len() < flyback_control::LONGEST);
         }
         assert_eq!(Script::default().parts(), [&[][..]]);
     }

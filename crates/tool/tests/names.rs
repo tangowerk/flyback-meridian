@@ -116,14 +116,14 @@ fn a_new_app_takes_the_kit_of_this_release() {
     let (code, said, wrong) = run(Command::new(PROGRAM).args(["app", "new", "ball"]).current_dir(&folder.0));
     assert!(code == 0 && said.contains("  flyback app build ball\n"), "{said}{wrong}");
     let text = fs::read_to_string(folder.0.join("ball/Cargo.toml")).unwrap();
-    let kit = text.lines().find(|l| l.starts_with("beam-app = ")).unwrap();
+    let kit = text.lines().find(|l| l.starts_with("flyback-app = ")).unwrap();
     let tag = format!("tag = \"v{}\"", env!("CARGO_PKG_VERSION"));
     assert!(kit.contains(&tag), "examples/hello-app/Cargo.toml has to name the release that is made next, {tag}: {kit}");
     // Before there is one.
-    let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("../beam-app");
+    let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("../flyback-app");
     let (code, _, wrong) = run(Command::new(PROGRAM).args(["app", "new", "bat", "--local"]).arg(&local).current_dir(&folder.0));
     let text = fs::read_to_string(folder.0.join("bat/Cargo.toml")).unwrap();
-    assert!(code == 0 && text.contains(&format!("beam-app = {{ path = {:?} }}", local.canonicalize().unwrap())) && !text.contains(&tag), "{text}{wrong}");
+    assert!(code == 0 && text.contains(&format!("flyback-app = {{ path = {:?} }}", local.canonicalize().unwrap())) && !text.contains(&tag), "{text}{wrong}");
 }
 
 /// `FLYBACK_CC`, and what it was called before.

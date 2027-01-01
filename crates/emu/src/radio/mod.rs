@@ -7,8 +7,8 @@ mod stream;
 
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 
-use luneo_beam_tune::{BARS, Bar, Spectrum};
-use luneo_beam_web::{Station, Url, plain, read_list, write_list};
+use flyback_tune::{BARS, Bar, Spectrum};
+use flyback_web::{Station, Url, plain, read_list, write_list};
 use search::Search;
 use stream::Stream;
 

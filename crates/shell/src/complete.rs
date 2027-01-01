@@ -7,7 +7,7 @@ use crate::{
     table::{self, PAGES, TABLE},
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::{Entry, Kind};
+use flyback_home::{Entry, Kind};
 
 /// So many lines are offered one after the other.
 const MOST: usize = 1000;
@@ -166,7 +166,7 @@ impl Spot {
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
-        let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)) && !(root && start.is_empty() && luneo_beam_home::places::is_inner(&e.name)));
+        let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)) && !(root && start.is_empty() && flyback_home::places::is_inner(&e.name)));
         all.extend(fitting.take(most).map(|e| {
             let open = e.kind == Kind::Folder && !self.wants_open() && self.wants_storage().is_none();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }

@@ -2,7 +2,7 @@
 
 use alloc::format;
 
-use luneo_beam_quadra::{HEIGHT, Quadra, WIDTH};
+use flyback_quadra::{HEIGHT, Quadra, WIDTH};
 
 use super::Mac;
 use crate::inside::{Value, Values};

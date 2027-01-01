@@ -3,7 +3,7 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use core::ops::Range;
-use luneo_beam_home::{Bar, Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, bar::Kind, grid_columns, item_width, typed_place, typed_rows};
+use flyback_home::{Bar, Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, bar::Kind, grid_columns, item_width, typed_place, typed_rows};
 
 /// Colours of its own: letter, ground; underlined, blinking.
 type Own = (u32, u32, bool, bool);
@@ -182,7 +182,7 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize
                 let (across, width) = (grid_columns(items, grid), item_width(items, grid));
                 for (n, some) in items.chunks(across).enumerate() {
                     let at = chosen.and_then(|c| c.checked_sub(n * across)).filter(|c| *c < some.len());
-                    let name = |i: &luneo_beam_home::Item| cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect();
+                    let name = |i: &flyback_home::Item| cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect();
                     l.things(some.iter().map(|i| fit(name(i), width - 1)), at, 1);
                 }
             }
@@ -386,7 +386,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luneo_beam_home::{Item, Span};
+    use flyback_home::{Item, Span};
 
     fn text(t: &Transcript, size: (usize, usize)) -> Vec<String> {
         let (rows, _) = all(t, size.0, size.1, size.0);
@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_menu_is_over_the_first_lines() {
-        use luneo_beam_home::bar::{Entry, Hanging};
+        use flyback_home::bar::{Entry, Hanging};
         let mut t = sample();
         t.bar.titles = ["Beam", "File"].map(String::from).into();
         let before = text(&t, (40, 12));
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn screens_of_others_keep_their_colours() {
-        use luneo_beam_home::Cell;
+        use flyback_home::Cell;
         let cell = |letter| Cell { letter, ink: 1, paper: 0, underline: false, blink: false };
         let mut cells = Cells { columns: 4, rows: 2, cells: vec![cell('♥'), cell('\u{1b}'), cell('═'), cell('漢')], colours: vec![0x000080, 0xFFFF00], cursor: Some((1, 2)), status: vec![line("keys")], open: true, ..Cells::default() };
         let mut t = Transcript { blocks: vec![Block { parts: vec![Part::Cells(cells.clone().into())], ..Block::default() }], focus: Some(Place { block: 0, part: 0, choice: 0 }), ..Transcript::default() };

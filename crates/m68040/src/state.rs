@@ -1,6 +1,6 @@
 //! The processor as bytes and back, without its memory: that is up to its owner. What was decoded isn't kept, it comes again.
 
-use luneo_beam_keep::{Keep, Keeper, kept};
+use flyback_keep::{Keep, Keeper, kept};
 
 use crate::exceptions::Fault;
 use crate::float::{Exact, Float};

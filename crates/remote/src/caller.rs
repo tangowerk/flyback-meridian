@@ -5,7 +5,7 @@
 
 use crate::keys;
 use alloc::{collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_home::{Ask, News};
+use flyback_home::{Ask, News};
 use sunset::{ChanData, ChanHandle, CliEvent, CliSessionExit, Client, Error, Event, Pty, PubKey, Result, Runner, SignKey, WinChange, ed25519_dalek::SigningKey};
 
 /// Bytes that wait in here in each direction.

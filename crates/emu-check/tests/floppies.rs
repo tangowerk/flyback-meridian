@@ -1,9 +1,9 @@
 //! The same disks as an image, as strings of bits and as what a drive heard.
 
-use luneo_beam_emu::{Emulator, Error, Game, Input, System};
-use luneo_beam_emu_check::amiga::{Kind, disk, extended, first_extended, ipf, scp};
-use luneo_beam_emu_check::ipf::{CAPS, SPS};
-use luneo_beam_emu_check::roms;
+use flyback_emu::{Emulator, Error, Game, Input, System};
+use flyback_emu_check::amiga::{Kind, disk, extended, first_extended, ipf, scp};
+use flyback_emu_check::ipf::{CAPS, SPS};
+use flyback_emu_check::roms;
 
 fn load(name: &str, data: &[u8], options: &[usize], changes: Option<&[u8]>) -> Result<Emulator, Error> {
     Emulator::load_game(System::Amiga, &Game { name, disks: &[data], first: 0, options }, &roms(), 48_000, changes)
@@ -13,7 +13,7 @@ fn play(e: &mut Emulator, pictures: usize) -> Vec<u32> {
     (0..pictures).for_each(|_| e.run_frame(&Input::default(), &mut Vec::new()));
     let v = e.video();
     let mut all = vec![0; v.width * v.height];
-    e.whole(&mut all, &luneo_beam_emu::Alone);
+    e.whole(&mut all, &flyback_emu::Alone);
     all
 }
 
@@ -23,7 +23,7 @@ const FAST: [usize; 4] = [0, 0, 1, 1];
 #[test]
 fn programs_start_from_all_of_them() {
     let plain = disk(Kind::Plain);
-    let nothing = play(&mut load("a.adf", &luneo_beam_emu::blank_disk(System::Amiga, None).unwrap(), &[], None).unwrap(), 100);
+    let nothing = play(&mut load("a.adf", &flyback_emu::blank_disk(System::Amiga, None).unwrap(), &[], None).unwrap(), 100);
     for options in [&[][..], &FAST] {
         for (name, data) in [("a.adf", plain.clone()), ("a.adf", extended(&plain)), ("a.adf", first_extended(&plain)), ("a.scp", scp(&plain)), ("a.adf", scp(&plain)), ("a.ipf", ipf(&plain, CAPS)), ("a.ipf", ipf(&plain, SPS))] {
             if data.starts_with(b"UAE--ADF") && !options.is_empty() {

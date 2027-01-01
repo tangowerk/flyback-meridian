@@ -1,5 +1,5 @@
 //! Compared with what another terminal made of the same bytes.
-use luneo_beam_tty::{Held, Kind, Mouse, MouseAct::{self, *}, MouseButton::*, Terminal};
+use flyback_tty::{Held, Kind, Mouse, MouseAct::{self, *}, MouseButton::*, Terminal};
 
 fn bytes(shown: &str) -> Vec<u8> {
     let mut out = Vec::new();
@@ -22,7 +22,7 @@ fn shown(t: &Terminal) -> (String, usize, usize, String) {
     let (mut text, mut colours) = (Vec::new(), Vec::new());
     for row in s.cells().chunks(s.columns()) {
         text.push(row.iter().map(|c| c.letter).collect::<String>().trim_end().to_string());
-        let one = |c: &luneo_beam_tty::Cell| if c.letter == ' ' { "-".into() } else { format!("{}.{}{}", c.ink, c.paper, if c.underline { "u" } else { "" }) };
+        let one = |c: &flyback_tty::Cell| if c.letter == ' ' { "-".into() } else { format!("{}.{}{}", c.ink, c.paper, if c.underline { "u" } else { "" }) };
         colours.push(row.iter().map(one).collect::<Vec<_>>().join(" "));
     }
     let (row, column) = t.place();
@@ -53,7 +53,7 @@ fn as_another_one_does_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// `TTY_CASES=file cargo test -p luneo-beam-tty --test xterm -- --ignored --nocapture more`
+/// `TTY_CASES=file cargo test -p flyback-tty --test xterm -- --ignored --nocapture more`
 #[test]
 #[ignore]
 fn more_cases() {

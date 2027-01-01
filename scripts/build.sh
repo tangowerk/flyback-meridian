@@ -37,18 +37,18 @@ said=target/said.txt
 mkdir -p target
 if [ -t 2 ]; then export CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}; fi
 cargo build --quiet --release --manifest-path crates/kernel/Cargo.toml --target-dir target --target $target "$@" 2> $said || { cat $said >&2; exit 1; }
-if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} crates/kernel/profile/kernel.profdata $said target/$target/release/luneo-beam-kernel; else cat $said >&2; fi
+if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} crates/kernel/profile/kernel.profdata $said target/$target/release/flyback-kernel; else cat $said >&2; fi
 objcopy=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy
-"$objcopy" -O binary target/$target/release/luneo-beam-kernel target/kernel8.img
+"$objcopy" -O binary target/$target/release/flyback-kernel target/kernel8.img
 ls -l target/kernel8.img
 # Large statics must start as zeros, or the file grows and loading it over the UART takes a minute.
 # What only tests have in it may come on top.
 case " $* " in *bench*) most=8388608 ;; *test-keys*) most=6100000 ;; *) most=5700000 ;; esac
 [ "$(stat -c %s target/kernel8.img)" -lt $((most + song_size)) ] || { echo "kernel8.img is too large" >&2; exit 1; }
 # The counter that all empty `Arc<[T]>` made by `Arc::default()` share: a guest that touches it crashes. `Arc::new([])` has its own.
-! "${objcopy%objcopy}nm" target/$target/release/luneo-beam-kernel | grep -q STATIC_INNER_SLICE || { echo "Arc::default() of a slice or str in the kernel or a guest" >&2; exit 1; }
+! "${objcopy%objcopy}nm" target/$target/release/flyback-kernel | grep -q STATIC_INNER_SLICE || { echo "Arc::default() of a slice or str in the kernel or a guest" >&2; exit 1; }
 # Until the MMU is on all memory is a device's: a word at an odd place is a fault, and so are the vector registers of memcpy. Core 0 is the only one
 # with compiled code there, from main to where the MMU goes on; cores 1 to 3 and the way to another kernel are assembler (boot.s, cores.rs, load.rs).
-early=$("${objcopy%objcopy}objdump" -d --no-show-raw-insn --disassemble-symbols=main target/$target/release/luneo-beam-kernel | sed '/msr[[:space:]]*SCTLR_EL1/q')
+early=$("${objcopy%objcopy}objdump" -d --no-show-raw-insn --disassemble-symbols=main target/$target/release/flyback-kernel | sed '/msr[[:space:]]*SCTLR_EL1/q')
 case "$early" in *SCTLR_EL1*) ;; *) echo "main doesn't switch the MMU on where build.sh looks for it" >&2; exit 1 ;; esac
 ! echo "$early" | grep -E '\s(ld|st)[a-z0-9.]*\s+\{?[qv][0-9]|<(memcpy|memset|memmove|memcmp|bcmp|beam_mem[a-z]*)>' || { echo "vector registers or memcpy before the MMU is on" >&2; exit 1; }

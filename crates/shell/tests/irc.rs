@@ -8,7 +8,7 @@ mod sockets;
 
 use classics::{Servers, click, desk, picture, screen, shows, until};
 use common::Desk;
-use luneo_beam_shell::{Button, Seat};
+use flyback_shell::{Button, Seat};
 
 const ENTER: u8 = 0x28;
 const TAB: u8 = 0x2B;
@@ -162,7 +162,7 @@ fn behind_the_prompt() {
     until(&mut d, "its end", |d| d.shell.standing().is_empty());
 }
 
-/// `PICTURES=folder cargo test -p luneo-beam-shell --test irc pictures` writes how it looks.
+/// `PICTURES=folder cargo test -p flyback-shell --test irc pictures` writes how it looks.
 #[test]
 fn pictures() {
     let servers = Servers::start();

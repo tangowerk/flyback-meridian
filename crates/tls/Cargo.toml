@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-tls"
+name = "flyback-tls"
 description = "The helper of luneo-beam for https: TLS as a machine for bytes, without a network, a clock or random numbers of its own"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 
 # All of these to the last digit: who changes one reads what is new there, and docs/https.md first. For the Pi crates/https takes ring from vendor/ring.
 [dependencies]
-luneo-beam-secure = { path = "../secure" }
+flyback-secure = { path = "../secure" }
 ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "=1.0.12"

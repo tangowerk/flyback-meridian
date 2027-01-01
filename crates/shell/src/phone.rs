@@ -4,8 +4,8 @@
 use crate::{table, work::{Ctx, Port, pause}};
 use alloc::{boxed::Box, format, rc::Rc, string::String};
 use core::cell::RefCell;
-use luneo_beam_home::{NO_ANSWER, REFUSED, Voice};
-use luneo_beam_modem::{Course, Met, Playing};
+use flyback_home::{NO_ANSWER, REFUSED, Voice};
+use flyback_modem::{Course, Met, Playing};
 
 /// For all calls; for those with a telephone in the old days; for none.
 pub const SETTING: &str = "modem-sound";

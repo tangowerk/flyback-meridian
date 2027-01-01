@@ -8,8 +8,8 @@ mod script;
 mod stream;
 mod weave;
 
-use luneo_beam_mcp::link::Beam;
-use luneo_beam_record::{Ask, PORT};
+use flyback_mcp::link::Beam;
+use flyback_record::{Ask, PORT};
 use std::path::PathBuf;
 use std::process::exit;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};

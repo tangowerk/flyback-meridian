@@ -4,10 +4,10 @@ use super::{SETTLED_US, Shelf, User};
 use crate::{heap, println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
-use luneo_beam_emu::{System, others::{self, Why}};
-use luneo_beam_home::{Answer, Entry, Kind, places::{APART, PROGRAMS, SYSTEM}};
-use luneo_beam_storage::home::Home;
+use flyback_package::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
+use flyback_emu::{System, others::{self, Why}};
+use flyback_home::{Answer, Entry, Kind, places::{APART, PROGRAMS, SYSTEM}};
+use flyback_storage::home::Home;
 
 pub const FOLDER: &str = "/apps";
 /// What the last update left out for lack of room.
@@ -327,7 +327,7 @@ impl Shelf {
         match step {
             _ if *step < 2 && (noted.has(name, sum) || trust::knows(BUILT, name, sum)) => return Poll::Ready(Ok(())),
             0 => match ready!(self.tree(User::Update, |t| t.make_folder(SYSTEM))) {
-                Ok(()) | Err(luneo_beam_home::Fault::Exists) => {}
+                Ok(()) | Err(flyback_home::Fault::Exists) => {}
                 Err(why) => return Poll::Ready(Err(why)),
             },
             1 => {
@@ -362,7 +362,7 @@ impl Shelf {
         match &self.apps.left {
             Left::Unknown => {
                 let Poll::Ready(noted) = self.tree(User::Apps, |t| t.read(APART, 0, &mut [0])) else { return };
-                self.apps.left = if matches!(noted, Err(luneo_beam_home::Fault::NotFound)) { self.lost().map_or(Left::There, Left::Lost) } else { Left::Noted };
+                self.apps.left = if matches!(noted, Err(flyback_home::Fault::NotFound)) { self.lost().map_or(Left::There, Left::Lost) } else { Left::Noted };
             }
             Left::There if self.apps.stays => {
                 let text = b"The C64, the Amiga and the NES are files in /apps, no longer in the kernel. This card has had them.\n";

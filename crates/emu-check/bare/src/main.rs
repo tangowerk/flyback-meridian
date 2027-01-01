@@ -97,8 +97,8 @@ extern "C" fn main() -> ! {
         WHICH.read_volatile()
     };
     // The scenarios need them, too, and would only say that something is wrong.
-    luneo_beam_memory::check(&mut [0; 2048]);
-    let (name, run) = luneo_beam_emu_check::SCENARIOS[which as usize];
+    flyback_memory::check(&mut [0; 2048]);
+    let (name, run) = flyback_emu_check::SCENARIOS[which as usize];
     let hash = run();
     let _ = writeln!(Uart, "{name} {hash:016x}");
     off()

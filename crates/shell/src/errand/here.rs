@@ -20,8 +20,8 @@ use crate::{
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
-use luneo_beam_app::App;
-use luneo_beam_home::{Answer, Cells, Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, is_outside, process::{self, Begin, End, News, Want, errno}};
+use flyback_package::App;
+use flyback_home::{Answer, Cells, Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, is_outside, process::{self, Begin, End, News, Want, errno}};
 
 /// So long nothing is said if nothing happens: whatever the other side wants.
 const LONGEST_US: u32 = 100_000;
@@ -121,7 +121,7 @@ async fn take_gift(ctx: &Ctx, path: &str) -> Option<Gift> {
 /// Asks whether Beam keeps what an app hands over. `None`: no. `Some(None)`: no app has done that, but somebody has typed it.
 async fn handed(ctx: &Ctx, path: &str) -> Res<Option<Option<Handed>>> {
     let Some(gift) = take_gift(ctx, path).await else { return Ok(Some(None)) };
-    let name: String = luneo_beam_classic::text::clean(crate::path::name(&gift.path)).chars().take(80).collect();
+    let name: String = flyback_classic::text::clean(crate::path::name(&gift.path)).chars().take(80).collect();
     let from = if gift.from.is_empty() { String::new() } else { format!(", it says from \"{}\"", gift.from) };
     let words = format!("{} has loaded {name}{from}. Shall Beam put it where files like it are?", gift.title);
     let at = if ctx.sure { 2 } else { ctx.ask_later(words, &["Yes, and start it", "Yes", "No"], SUDDEN_US).await };
@@ -612,7 +612,7 @@ impl Errand {
 
     async fn telnet(&mut self, address: &str, port: u16, name: &str, login: &str) -> Res<()> {
         let ip: Ipv4Addr = address.parse().map_err(|_| self.nonsense())?;
-        let short = |text: &str| -> String { luneo_beam_classic::text::clean(text).chars().take(60).collect() };
+        let short = |text: &str| -> String { flyback_classic::text::clean(text).chars().take(60).collect() };
         // As people know it, if that is where it leads.
         let is_it = name == address || self.ways.is_known_as(ip, name);
         let place = if is_it { short(name) } else { format!("{} ({address})", short(name)) };

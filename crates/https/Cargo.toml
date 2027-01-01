@@ -1,6 +1,6 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/apps.sh), with its own profile.
 [package]
-name = "luneo-beam-https"
+name = "flyback-https"
 description = "The helper of the luneo-beam receiver for https: a guest that never sees the network"
 version = "0.3.0"
 edition = "2024"
@@ -12,15 +12,15 @@ publish = false
 # The one that ring asks for random numbers.
 getrandom = { version = "0.2", features = ["custom"] }
 linked_list_allocator = "0.10.6"
-luneo-beam-app = { path = "../app" }
-luneo-beam-secure = { path = "../secure" }
-luneo-beam-tls = { path = "../tls" }
+flyback-package = { path = "../app" }
+flyback-secure = { path = "../secure" }
+flyback-tls = { path = "../tls" }
 # Without an operating system it only takes random numbers from getrandom if it is told so: `noise` in main.rs, or there are none.
 ring = { version = "=0.17.14", default-features = false, features = ["less-safe-getrandom-custom-or-rdrand"] }
 
 [features]
 # Believes only the made-up root of crates/tls/tests/chains, whose keys everybody has: for tests, never for people.
-test-root = ["luneo-beam-tls/test-root"]
+test-root = ["flyback-tls/test-root"]
 # Does wrong things when it hears of certain names, to test what the kernel does then.
 probe = []
 

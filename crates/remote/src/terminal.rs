@@ -1,7 +1,7 @@
 //! What a terminal sends, as keys.
 
 use alloc::{vec, vec::Vec};
-use luneo_beam_shell::Key;
+use flyback_shell::Key;
 
 /// A key, and what is held besides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,10 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab387a0c4143b4fd3804e193946e78c8ab16cf26c5fde2048e4ac3d618c3b64"
 
 [[package]]
-name = "beam-app"
-version = "3.0.0"
-
-[[package]]
 name = "bitbybit"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -78,6 +74,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-app"
+version = "3.0.0"
+
+[[package]]
+name = "flyback-files"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-home",
+]
+
+[[package]]
+name = "flyback-home"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-process",
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-process"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-storage"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-files",
+ "flyback-home",
+]
+
+[[package]]
+name = "flyback-synth"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-usb"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-usb-check"
+version = "0.3.0"
+dependencies = [
+ "flyback-files",
+ "flyback-storage",
+ "flyback-usb",
+ "linked_list_allocator",
+]
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -118,54 +166,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
 dependencies = [
  "scopeguard",
-]
-
-[[package]]
-name = "luneo-beam-files"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-home",
-]
-
-[[package]]
-name = "luneo-beam-home"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-process",
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-process"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-storage"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-files",
- "luneo-beam-home",
-]
-
-[[package]]
-name = "luneo-beam-synth"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-usb"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-usb-check"
-version = "0.3.0"
-dependencies = [
- "linked_list_allocator",
- "luneo-beam-files",
- "luneo-beam-storage",
- "luneo-beam-usb",
 ]
 
 [[package]]

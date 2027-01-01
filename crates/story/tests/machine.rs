@@ -2,7 +2,7 @@
 
 mod common;
 use common::{CODE, FREE, ROUTINE, Table, story, zork};
-use luneo_beam_story::{Fault, Key, Machine, Memory, Player, Want, story_of};
+use flyback_story::{Fault, Key, Machine, Memory, Player, Want, story_of};
 
 #[test]
 fn czech_finds_nothing() {
@@ -114,7 +114,7 @@ fn nothing_goes_beyond_its_bounds() {
 fn a_circle_costs_only_time() {
     let mut machine = Machine::new(story(5, &[0x8C, 0xFF, 0xFF], &[]), 80, 25, 1, true).unwrap();
     for _ in 0..100 {
-        assert_eq!(machine.run(1000), luneo_beam_story::Stop::Fuel);
+        assert_eq!(machine.run(1000), flyback_story::Stop::Fuel);
     }
 }
 

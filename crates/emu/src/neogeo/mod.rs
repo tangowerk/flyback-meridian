@@ -7,10 +7,10 @@ mod values;
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::mem::take;
 
-use luneo_beam_neogeo::board::{Bios, Held};
-use luneo_beam_neogeo::cart::Cart;
-use luneo_beam_neogeo::{CLOCK, HEIGHT, NeoGeo as Core, TICKS, WIDTH};
-use luneo_beam_term::font::{self, DOTS};
+use flyback_neogeo::board::{Bios, Held};
+use flyback_neogeo::cart::Cart;
+use flyback_neogeo::{CLOCK, HEIGHT, NeoGeo as Core, TICKS, WIDTH};
+use flyback_term::font::{self, DOTS};
 
 use crate::state::{self, Reader};
 use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Pad, Progress, System, Told, Video, Wish};

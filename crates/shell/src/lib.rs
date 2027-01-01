@@ -45,7 +45,7 @@ mod history;
 mod info;
 mod irc;
 /// Apps have the same.
-use beam_app::typing as keys;
+use flyback_app::typing as keys;
 mod less;
 mod links;
 mod joshua;
@@ -111,14 +111,14 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Coming, Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
+use flyback_home::{Coming, Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
 use tube::{Pace, Pressed};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
 pub use aside::{MOST as MOST_ASIDE, Seat, Standing, next as next_seat};
 pub use keys::{Button, Key, Keyboard, Layout};
-pub use luneo_beam_tty::{MouseAct, MouseButton};
+pub use flyback_tty::{MouseAct, MouseButton};
 pub use text::size;
 pub use work::Heard;
 
@@ -655,9 +655,9 @@ impl Shell {
         true
     }
 
-    fn held_keys(&self) -> luneo_beam_tty::Held {
+    fn held_keys(&self) -> flyback_tty::Held {
         let k = &self.keyboard;
-        luneo_beam_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() }
+        flyback_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() }
     }
 
     /// Into a text that is edited, at this place of what is in sight.

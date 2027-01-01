@@ -3,8 +3,8 @@
 mod common;
 
 use common::{EXFAT, Image, Random, Rig, fsck, mkfs};
-use luneo_beam_files::{Error as Trouble, Files};
-use luneo_beam_storage::{Error, State, What, share, sim::{Device, Trick, Unit}};
+use flyback_files::{Error as Trouble, Files};
+use flyback_storage::{Error, State, What, share, sim::{Device, Trick, Unit}};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const START: u64 = 2048;
@@ -66,7 +66,7 @@ fn with_gpt(parts: &[&[u8]]) -> Vec<u8> {
 /// What a person would see of it: label, kind, and "" or why not.
 fn seen(disk: Vec<u8>) -> Vec<(String, String, String)> {
     let volumes = Rig::of(&Image::new(disk)).volumes().unwrap();
-    let why = |v: &luneo_beam_storage::Volume| match &v.what {
+    let why = |v: &flyback_storage::Volume| match &v.what {
         What::Files(_) => v.locked.unwrap_or("").to_string(),
         What::No(why) => why.clone(),
     };
@@ -183,7 +183,7 @@ fn nothing_is_written_because_it_was_plugged_in_or_read() {
 
 /// The disk below, by way of the drive.
 /// Of the files, whose folders know everything then.
-fn files_disk(rig: &mut Rig, files: &mut Files<luneo_beam_storage::Part>) -> std::rc::Rc<luneo_beam_storage::Disk> {
+fn files_disk(rig: &mut Rig, files: &mut Files<flyback_storage::Part>) -> std::rc::Rc<flyback_storage::Disk> {
     rig.wait(|| files.settle()).unwrap();
     rig.line.drive.disks()[0].clone().unwrap()
 }
@@ -217,7 +217,7 @@ fn large_files_take_few_commands() {
     }
 }
 
-type Step = Box<dyn Fn(&mut Rig, &mut Files<luneo_beam_storage::Part>) -> Result<(), Trouble<Error>>>;
+type Step = Box<dyn Fn(&mut Rig, &mut Files<flyback_storage::Part>) -> Result<(), Trouble<Error>>>;
 type Tree = BTreeMap<String, Option<Vec<u8>>>;
 
 /// Some of everything that changes a volume; after each step the tree as it has to be.
@@ -644,14 +644,14 @@ fn harmful_fat32() {
 /// Answers without any sense to everything.
 #[test]
 fn a_device_that_talks_nonsense() {
-    use luneo_beam_storage::{Answer, Broken, Drive, Job, Outcome, STATUS, Stage, Why};
+    use flyback_storage::{Answer, Broken, Drive, Job, Outcome, STATUS, Stage, Why};
     let mut random = Random(99);
     for _ in 0..400 {
         let (mut drive, mut now, mut looks) = (Drive::new(), 0, Vec::new());
         for _ in 0..3000 {
             now += 1000;
             if let Some(disk) = drive.take_found() {
-                looks.push(luneo_beam_storage::Look::new(disk));
+                looks.push(flyback_storage::Look::new(disk));
             }
             looks.retain_mut(|l| l.poll().is_pending());
             let Some(job) = drive.poll(now) else { continue };
@@ -661,9 +661,9 @@ fn a_device_that_talks_nonsense() {
                 Job::Units => Answer::Units(Some(random.below(256) as u8)),
                 Job::Clear(_) | Job::Reset => Answer::Done(random.below(8) > 0),
                 Job::Status { .. } | Job::Exchange { .. } if random.below(40) == 0 => Answer::Done(true),
-                Job::Status { .. } => Answer::Outcome(Outcome { data: luneo_beam_storage::Data::None, got: 0, status: Ok(([0; STATUS], random.below(20))) }),
+                Job::Status { .. } => Answer::Outcome(Outcome { data: flyback_storage::Data::None, got: 0, status: Ok(([0; STATUS], random.below(20))) }),
                 Job::Exchange { command, mut data, .. } => {
-                    if let luneo_beam_storage::Data::In(pages, len) = &mut data {
+                    if let flyback_storage::Data::In(pages, len) = &mut data {
                         let n = (*len).min(600);
                         pages[0].0[..n].copy_from_slice(&random.bytes(n));
                         // Now and then something that lets it go on.

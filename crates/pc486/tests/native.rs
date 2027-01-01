@@ -2,8 +2,8 @@
 //! `scripts/arm-test.sh` does that on other computers.
 #![cfg(all(target_arch = "aarch64", target_os = "linux"))]
 
-use luneo_beam_pc486::keep::Keeper;
-use luneo_beam_pc486::{Bus, Cpu, Map, Planes, Zone};
+use flyback_pc486::keep::Keeper;
+use flyback_pc486::{Bus, Cpu, Map, Planes, Zone};
 
 const PAGES: u32 = 0x20;
 
@@ -348,7 +348,7 @@ fn instruction(r: &mut Random, big: bool) -> Vec<u8> {
 
 /// Switched to 32 bits if `big`, about to run at CODE. Whatever goes wrong begins again there.
 fn machine(code: &[u8], big: bool) -> Cpu<Board> {
-    let mut cpu = Cpu::new(Board::default(), luneo_beam_pc486::memory((PAGES as usize) << 12));
+    let mut cpu = Cpu::new(Board::default(), flyback_pc486::memory((PAGES as usize) << 12));
     // Blocks are to go on to others here, not to be watched one by one.
     cpu.stay_awake();
     (0..6).for_each(|i| cpu.set_real(i, 0));

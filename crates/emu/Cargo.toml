@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-emu"
+name = "flyback-emu"
 description = "Emulators of the luneo-beam receiver behind one interface"
 version.workspace = true
 edition.workspace = true
@@ -8,31 +8,31 @@ repository.workspace = true
 
 [features]
 # A made-up system for tests, see src/probe.rs.
-probe = ["luneo-beam-systems/probe"]
+probe = ["flyback-systems/probe"]
 
 [dependencies]
 badline-core = { path = "../badline-core" }
-beam-app = { path = "../beam-app", default-features = false }
-luneo-beam-a500 = { path = "../a500" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-modem = { path = "../modem" }
-luneo-beam-neogeo = { path = "../neogeo" }
-luneo-beam-nes = { path = "../nes" }
-luneo-beam-pc = { path = "../pc" }
-luneo-beam-pc486 = { path = "../pc486" }
-luneo-beam-pictures = { path = "../pictures" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-quadra = { path = "../quadra" }
-luneo-beam-ringlet = { path = "../ringlet" }
-luneo-beam-scene = { path = "../scene" }
-luneo-beam-systems = { path = "../systems" }
-luneo-beam-term = { path = "../term" }
-luneo-beam-tty = { path = "../tty" }
-luneo-beam-tune = { path = "../tune" }
-luneo-beam-vectrex = { path = "../vectrex" }
-luneo-beam-web = { path = "../web" }
-luneo-beam-ym2610 = { path = "../ym2610" }
-luneo-beam-zip = { path = "../zip" }
+flyback-app = { path = "../flyback-app", default-features = false }
+flyback-a500 = { path = "../a500" }
+flyback-home = { path = "../home" }
+flyback-modem = { path = "../modem" }
+flyback-neogeo = { path = "../neogeo" }
+flyback-nes = { path = "../nes" }
+flyback-pc = { path = "../pc" }
+flyback-pc486 = { path = "../pc486" }
+flyback-pictures = { path = "../pictures" }
+flyback-proto = { path = "../proto" }
+flyback-quadra = { path = "../quadra" }
+flyback-ringlet = { path = "../ringlet" }
+flyback-scene = { path = "../scene" }
+flyback-systems = { path = "../systems" }
+flyback-term = { path = "../term" }
+flyback-tty = { path = "../tty" }
+flyback-tune = { path = "../tune" }
+flyback-vectrex = { path = "../vectrex" }
+flyback-web = { path = "../web" }
+flyback-ym2610 = { path = "../ym2610" }
+flyback-zip = { path = "../zip" }
 libm = "0.2"
 nanomp3-core = { version = "0.2.0", default-features = false }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }

@@ -4,7 +4,7 @@ use crate::card::{BLOCK, Core, Data, Next, Shape, damaged, long, short};
 use crate::name::{self, LETTERS, New, Short};
 use crate::{Device, Result};
 use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 pub(crate) const ENTRY: usize = 32;
 pub(crate) const PER_BLOCK: usize = BLOCK / ENTRY;

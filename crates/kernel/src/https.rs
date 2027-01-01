@@ -4,10 +4,10 @@
 use crate::{card::{Shelf, User}, cores, date, println, rng, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::App;
-use luneo_beam_home::NO_HTTPS;
-use luneo_beam_net::Lines;
-use luneo_beam_secure::{FILE, FRESH, MOST_ASK, NAME};
+use flyback_package::App;
+use flyback_home::NO_HTTPS;
+use flyback_net::Lines;
+use flyback_secure::{FILE, FRESH, MOST_ASK, NAME};
 use sha2::{Digest, Sha256};
 
 const PIECE: usize = 16 << 10;
@@ -144,7 +144,7 @@ impl Https {
                     self.state = State::Ready;
                     if let Err(why) = lines.answered(answer) {
                         println!("https: the helper answers nonsense: {why:?}");
-                        let why = if why == luneo_beam_secure::Wrong::Version { "the helper for https is of another Beam: update again" } else { "the helper for https is confused" };
+                        let why = if why == flyback_secure::Wrong::Version { "the helper for https is of another Beam: update again" } else { "the helper for https is confused" };
                         self.lose(lines, why, false);
                     }
                     if !lines.wants_helper() {

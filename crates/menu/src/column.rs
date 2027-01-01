@@ -6,10 +6,10 @@ use crate::icons;
 use crate::states::{Age, States};
 use crate::view::*;
 use alloc::{borrow::Cow, borrow::ToOwned, sync::Arc};
-use luneo_beam_games::Name;
-use luneo_beam_home::bar::{Bar, BarSpot, Entry, Kind};
-use luneo_beam_home::{Section, Zone};
-use luneo_beam_saves::{THUMB, Thumb};
+use flyback_games::Name;
+use flyback_home::bar::{Bar, BarSpot, Entry, Kind};
+use flyback_home::{Section, Zone};
+use flyback_saves::{THUMB, Thumb};
 
 /// As many rows as fit on every screen; a longer list moves.
 pub(crate) const ROWS: usize = 10;

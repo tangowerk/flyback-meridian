@@ -1,16 +1,16 @@
 //! Plays a game for the Neo Geo as the app does: its .zip is read in pieces from its folder.
 //! `make FOLDER` writes a board and cartridges of our own instead.
-//! `cargo run --release -p luneo-beam-emu-check --example neogeo BOARD.zip GAME.zip SECONDS OUT.ppm`: BOARD.zip has the board's own chips.
+//! `cargo run --release -p flyback-emu-check --example neogeo BOARD.zip GAME.zip SECONDS OUT.ppm`: BOARD.zip has the board's own chips.
 
 use std::io::{Read, Seek, SeekFrom};
 
-use luneo_beam_emu::rewind::Ring;
-use luneo_beam_emu::{Core, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
+use flyback_emu::rewind::Ring;
+use flyback_emu::{Core, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [make, folder] = &args[..] && make == "make" {
-        use luneo_beam_emu_check::neogeo::{board, busy, cartridge, plain};
+        use flyback_emu_check::neogeo::{board, busy, cartridge, plain};
         let folder = std::path::Path::new(folder);
         std::fs::write(folder.join("board.zip"), board()).unwrap();
         std::fs::write(folder.join("game.zip"), cartridge(plain)).unwrap();
@@ -70,7 +70,7 @@ fn main() {
     let video = e.video();
     let picture = |e: &Emulator| {
         let mut all = vec![0; video.width * video.height];
-        e.whole(&mut all, &luneo_beam_emu::Alone);
+        e.whole(&mut all, &flyback_emu::Alone);
         all
     };
     let mut file = format!("P6 {} {} 255\n", video.width, video.height).into_bytes();

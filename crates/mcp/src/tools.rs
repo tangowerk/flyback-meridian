@@ -3,8 +3,8 @@
 use crate::keys::{Board, How, Script, button};
 use crate::link::Beam;
 use crate::picture::{base64, png, scale};
-use luneo_beam_control::{Answer, Ask, MOST_MS, Scene, State, Step, unpack};
-use luneo_beam_usb::Buttons;
+use flyback_control::{Answer, Ask, MOST_MS, Scene, State, Step, unpack};
+use flyback_usb::Buttons;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;

@@ -6,8 +6,8 @@
 
 use crate::{card::{Shelf, User}, println, restart::Origin, time, usb};
 use core::task::Poll;
-use luneo_beam_home::{Fault, places};
-use luneo_beam_shell::Shell;
+use flyback_home::{Fault, places};
+use flyback_shell::Shell;
 
 /// Keyboards are known 2 to 3 s after the start. Nobody waits longer than this for one.
 const KEYBOARD_US: u64 = 6_000_000;

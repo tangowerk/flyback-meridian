@@ -11,5 +11,5 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-cpu=cortex-a
 . scripts/c-compiler.sh
 # Without the instructions that the Pi 4 lacks.
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2" \
-    cargo test --target "$target" -p luneo-beam-tls --features as-on-the-pi "$@"
-exec cargo test --target "$target" -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-m68040 -p luneo-beam-emu-check -p luneo-beam-memory --test asm --test native --test own --test pc --test mac --test all "$@"
+    cargo test --target "$target" -p flyback-tls --features as-on-the-pi "$@"
+exec cargo test --target "$target" -p flyback-jit -p flyback-pc486 -p flyback-m68040 -p flyback-emu-check -p flyback-memory --test asm --test native --test own --test pc --test mac --test all "$@"

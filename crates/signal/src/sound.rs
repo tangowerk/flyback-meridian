@@ -1,7 +1,7 @@
 //! Sound over HDMI, as far as a PC can test it: the words that the samples become (IEC 60958), what the display is told about them (CEA-861), and
 //! what it says of itself (EDID).
 
-use luneo_beam_proto::{SAMPLE_RATE, Sample};
+use flyback_proto::{SAMPLE_RATE, Sample};
 
 /// For whoever listens to the clock: the sampling rate is that of the pixels * N / (128 * CTS). This is what HDMI recommends for 48 kHz.
 pub const N: u32 = 128 * SAMPLE_RATE / 1000;

@@ -6,7 +6,7 @@
 use crate::{keys::Key, phone::Sound, work::{Ctx, Res, pause}};
 use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
 use core::{future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll};
-use luneo_beam_home::{Ink, Line, Page as Sight, Row, Span, Tick};
+use flyback_home::{Ink, Line, Page as Sight, Row, Span, Tick};
 
 /// Between two letters, if `baud` doesn't say how many come.
 const LETTER_US: u64 = 28_000;
@@ -286,7 +286,7 @@ async fn night(ctx: &Ctx, known: bool, seed: u64) -> Goes<()> {
 async fn dial(ctx: &Ctx) -> Goes<()> {
     say(ctx, "DIALLING 40 1983 6 ...").await?;
     let mut sound = Sound::dial(ctx, "4019836", SPEED, true).await;
-    sound.tell(luneo_beam_modem::Met::Up);
+    sound.tell(flyback_modem::Met::Up);
     while !sound.is_over() {
         if with(ctx, |s| s.hurry)? {
             ctx.port.borrow_mut().phone = None;

@@ -5,8 +5,8 @@ mod common;
 mod stories;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Kind, Part, Stands, World};
-use luneo_beam_shell::{MOST_ASIDE, Seat, next_seat};
+use flyback_home::{Kind, Part, Stands, World};
+use flyback_shell::{MOST_ASIDE, Seat, next_seat};
 
 const CTRL: u8 = 0xE0;
 const S: u8 = 0x16;
@@ -265,9 +265,9 @@ fn whoever_works_elsewhere_isnt_disturbed() {
     let mut d = desk(80);
     d.shell.set_terminal(Some((80, 24)));
     for c in "less long.txt".chars() {
-        d.shell.press_key(luneo_beam_shell::Key::Char(c), false, false, false);
+        d.shell.press_key(flyback_shell::Key::Char(c), false, false, false);
     }
-    d.shell.press_key(luneo_beam_shell::Key::Enter, false, false, false);
+    d.shell.press_key(flyback_shell::Key::Enter, false, false, false);
     d.settle();
     assert!(d.shell.is_writing());
     assert_eq!(d.shell.seat(), Seat::Prompt);

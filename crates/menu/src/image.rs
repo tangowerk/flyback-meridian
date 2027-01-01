@@ -1,7 +1,7 @@
 //! Test images.
 
 use crate::view::{FONT, scale};
-use luneo_beam_proto::Shape;
+use flyback_proto::Shape;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Image {

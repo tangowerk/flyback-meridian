@@ -1,6 +1,6 @@
 //! How large everything is in a mode.
 
-use luneo_beam_proto::Mode;
+use flyback_proto::Mode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geometry {

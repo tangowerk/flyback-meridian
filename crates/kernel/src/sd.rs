@@ -12,7 +12,7 @@ use alloc::rc::Rc;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::Device;
+use flyback_files::Device;
 
 // QEMU has the card at the older controller, with the same registers. On a Pi 4 that one serves the wireless chip.
 const BASE: usize = PERIPHERALS + if cfg!(feature = "qemu-card") { 0x30_0000 } else { 0x34_0000 };
@@ -80,7 +80,7 @@ pub enum Error {
     /// Somebody else started the card anew.
     Interrupted,
     /// It isn't a card (seat.rs).
-    Disk(luneo_beam_storage::Error),
+    Disk(flyback_storage::Error),
 }
 
 impl core::fmt::Display for Error {
@@ -368,7 +368,7 @@ pub fn is_another() {
     STARTS.fetch_add(1, Relaxed);
 }
 
-/// Its CID register, all zero as long as there was none: see `luneo_beam_post::card_name`.
+/// Its CID register, all zero as long as there was none: see `flyback_post::card_name`.
 pub fn cid() -> [u32; 4] {
     NAME.each_ref().map(|n| n.load(Relaxed))
 }
@@ -1169,7 +1169,7 @@ impl Stream {
     }
 
     /// The same for a disk: a piece in every turn.
-    fn send(&mut self, part: &luneo_beam_storage::Part, data: &[u8]) -> Result<bool, Error> {
+    fn send(&mut self, part: &flyback_storage::Part, data: &[u8]) -> Result<bool, Error> {
         const PIECE: u32 = 256;
         let count = PIECE.min(self.count - self.sent);
         if count == 0 {

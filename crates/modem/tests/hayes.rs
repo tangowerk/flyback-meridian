@@ -1,6 +1,6 @@
 //! A computer at the serial port and a network that the test plays.
 
-use luneo_beam_modem::{Course, Event, Fail, Lines, Modem, SPEEDS};
+use flyback_modem::{Course, Event, Fail, Lines, Modem, SPEEDS};
 
 const HZ: u32 = 1_000_000;
 

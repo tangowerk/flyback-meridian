@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-opl3"
+name = "flyback-opl3"
 description = "The sound chip YMF262 (OPL3) of AdLib Gold and Sound Blaster 16: 36 operators, no standard library"
 version.workspace = true
 edition.workspace = true
@@ -8,4 +8,4 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-pc486 = { path = "../pc486" }
+flyback-pc486 = { path = "../pc486" }

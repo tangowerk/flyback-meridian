@@ -18,10 +18,10 @@ use crate::{
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 use core::{future::Future, pin::Pin};
-use luneo_beam_classic::ftp::Address;
-use luneo_beam_files::is_name;
-use luneo_beam_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
-use luneo_beam_web::{Head, Reader, Url};
+use flyback_classic::ftp::Address;
+use flyback_files::is_name;
+use flyback_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
+use flyback_web::{Head, Reader, Url};
 
 const NAME: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"));
 /// So long until somebody is there, and without a word from there.

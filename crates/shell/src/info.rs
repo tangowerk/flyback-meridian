@@ -12,7 +12,7 @@ use crate::{
     work::{Ctx, Found, Res, Thing},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Entry, Ink, Kind, Line, Zone};
+use flyback_home::{Entry, Ink, Kind, Line, Zone};
 
 pub struct Tree {
     /// Hidden ones, too.
@@ -340,7 +340,7 @@ fn month(year: u64, month: u64, title: &str, today: Option<u64>, sunday: bool) -
 /// `cal`, `cal 2027`, `cal 2 2027`.
 pub async fn cal(ctx: &Ctx, words: &[&str], sunday: bool, whole: bool) -> Res<Input> {
     let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
-    let today = if now == 0 { None } else { Some(luneo_beam_home::day(zone.local(now))) };
+    let today = if now == 0 { None } else { Some(flyback_home::day(zone.local(now))) };
     let year = |w: &str| w.parse().ok().filter(|y| (1753..=9999).contains(y)).ok_or_else(|| format!("cal: {w} isn't a year from 1753 to 9999"));
     let unset = || String::from("cal: the clock isn't set. Which year? cal 2027");
     let (y, m) = match words {

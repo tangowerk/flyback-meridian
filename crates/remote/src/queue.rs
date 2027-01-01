@@ -3,7 +3,7 @@
 
 use crate::{LINES, files::Files, line::Line};
 use alloc::{string::String, vec::Vec};
-use luneo_beam_home::World;
+use flyback_home::World;
 
 /// Requests in a row from one connection: going from one file to another costs the card a few writes, and they are slow.
 const ROW: usize = 16;
@@ -142,7 +142,7 @@ impl Queue {
 mod tests {
     use super::*;
     use crate::{common::Fake, files::Reply};
-    use luneo_beam_home::{Kind, Known};
+    use flyback_home::{Kind, Known};
 
     /// PCs that each upload one file, always with some requests ahead, as `scp` does.
     struct Uploads {

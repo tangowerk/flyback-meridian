@@ -4,10 +4,10 @@
 use super::{Favour, STORY, talk::{Job, State, Tell}};
 use crate::{get::{FOLDERS, SCRATCH}, gopher::PICTURE, parse, path, program::{is_state, seen_from}, safe, work::Port};
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
-use beam_app::reach;
-use luneo_beam_classic::ftp::{Address, known};
-use luneo_beam_home::{Entry, Fault, Kind as Sort, Way, places};
-use luneo_beam_systems::System;
+use flyback_app::reach;
+use flyback_classic::ftp::{Address, known};
+use flyback_home::{Entry, Fault, Kind as Sort, Way, places};
+use flyback_systems::System;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {

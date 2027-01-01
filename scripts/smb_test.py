@@ -331,7 +331,7 @@ def main():
     if not there_is_samba():
         print("SKIPPED: there is no smbd here")
         return
-    subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "luneo-beam-smb", "--example", "nas"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "flyback-smb", "--example", "nas"], cwd=ROOT, check=True)
     (ROOT / "target/t").mkdir(parents=True, exist_ok=True)
     for i, (lines, log) in enumerate(KINDS):
         with tempfile.TemporaryDirectory(dir=ROOT / "target/t") as folder, Samba(folder, *lines) as nas:

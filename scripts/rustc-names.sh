@@ -10,7 +10,7 @@ while [ "$n" -gt 0 ]; do
     shift
     case "$arg" in
         # The kernel's program is only a frame, but its level is that of the link step for all crates (crates/kernel/src/program.rs).
-        opt-level=*) [ "${CARGO_BIN_NAME-}" != luneo-beam-kernel ] || arg=opt-level=3 ;;
+        opt-level=*) [ "${CARGO_BIN_NAME-}" != flyback-kernel ] || arg=opt-level=3 ;;
         metadata=*)
             case "${CARGO_MANIFEST_DIR-}" in
                 "") ;;
@@ -21,7 +21,7 @@ while [ "$n" -gt 0 ]; do
         # and Ringlet, which is built for size, takes 18 % longer on the Pi with it.
         -Cprofile-use=*)
             case "${CARGO_PKG_NAME-}" in
-                badline-core | luneo-beam-a500 | luneo-beam-emu | luneo-beam-jit | luneo-beam-neogeo | luneo-beam-nes | luneo-beam-opl3 | luneo-beam-pc | luneo-beam-pc486 | luneo-beam-proto | luneo-beam-tune | luneo-beam-ym2610 | luneo-beam-z80) ;;
+                badline-core | flyback-a500 | flyback-emu | flyback-jit | flyback-neogeo | flyback-nes | flyback-opl3 | flyback-pc | flyback-pc486 | flyback-proto | flyback-tune | flyback-ym2610 | flyback-z80) ;;
                 *) arg= ;;
             esac ;;
     esac

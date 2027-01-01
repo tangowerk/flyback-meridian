@@ -28,9 +28,9 @@ pub use board::Board;
 pub use sound::RATE;
 pub use drive::{Asked, Drive};
 pub use video::{HEIGHT, WIDTH};
-use luneo_beam_keep::{Keep, Keeper};
-use luneo_beam_m68040::Cpu;
-pub use luneo_beam_m68040::Zone;
+use flyback_keep::{Keep, Keeper};
+use flyback_m68040::Cpu;
+pub use flyback_m68040::Zone;
 
 /// Ticks of the VIAs in a second.
 pub const TICKS: u64 = 783_360;

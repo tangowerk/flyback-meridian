@@ -1,10 +1,10 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Alone, Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
-use luneo_beam_emu::rewind::{Marked, Ring};
-use luneo_beam_emu_check::{roms, samples};
-use luneo_beam_home::{Answer, Fault, Kind};
-use luneo_beam_proto::Mode;
+use flyback_emu::{Alone, Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
+use flyback_emu::rewind::{Marked, Ring};
+use flyback_emu_check::{roms, samples};
+use flyback_home::{Answer, Fault, Kind};
+use flyback_proto::Mode;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -56,7 +56,7 @@ fn held(i: u32) -> Input {
 fn picture(e: &Emulator) -> Vec<u32> {
     let video = e.video();
     let mut all = vec![0xFFFF_FFFF; video.width * video.height];
-    e.whole(&mut all, &luneo_beam_emu::Alone);
+    e.whole(&mut all, &flyback_emu::Alone);
     all
 }
 
@@ -613,7 +613,7 @@ fn disks_can_be_changed() {
             let mut last = all.last().expect("a game with this ending").1.clone();
             let n = last.len();
             // An original has sums over everything, but may have more records.
-            if ending.name == "IPF" { last.extend(luneo_beam_emu_check::ipf::record(b"NOTE", &[1])) } else { last[n - 1] ^= 1 }
+            if ending.name == "IPF" { last.extend(flyback_emu_check::ipf::record(b"NOTE", &[1])) } else { last[n - 1] ^= 1 }
             let disks = [&all[0].1[..], &last];
             let start = |disks: &[&[u8]], first, changes| Emulator::load_game(system, &Game { name: &name, disks, first, options: &[] }, &roms(), RATE, changes).unwrap();
             let mut e = start(&disks, 0, None);
@@ -701,7 +701,7 @@ fn drives_are_heard() {
             };
             let last = system.options()[option].values.len() - 1;
             let (mut off, mut soft, mut loud, mut again, mut alone) = (start(1), start(2), start(last), start(last), start(1));
-            let (mut unsaid, mut standard, mut same) = (start(0), start(luneo_beam_emu::DRIVE_SOUND_STANDARD + 1), [Vec::new(), Vec::new()]);
+            let (mut unsaid, mut standard, mut same) = (start(0), start(flyback_emu::DRIVE_SOUND_STANDARD + 1), [Vec::new(), Vec::new()]);
             let mut sounds: [Vec<[i16; 2]>; 5] = Default::default();
             // From the start on, where disks are read.
             for i in 0..400 {
@@ -739,7 +739,7 @@ fn drives_are_heard() {
     }
 }
 
-/// How long a picture takes: `cargo test --release -p luneo-beam-emu-check --test every -- --nocapture time`. The Pi needs some six
+/// How long a picture takes: `cargo test --release -p flyback-emu-check --test every -- --nocapture time`. The Pi needs some six
 /// times as long, and has 16 ms.
 #[test]
 fn time_per_picture() {

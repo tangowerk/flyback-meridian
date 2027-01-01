@@ -1,9 +1,9 @@
 //! A `World` in memory that lets one wait now and then, and complains if it isn't asked as the contract says.
 #![allow(dead_code)]
 
-use luneo_beam_home::*;
-use luneo_beam_shell::{Button, Layout, Shell};
-use luneo_beam_shell::errand::there;
+use flyback_home::*;
+use flyback_shell::{Button, Layout, Shell};
+use flyback_shell::errand::there;
 use std::{collections::BTreeMap, sync::{Arc, mpsc::{Receiver, Sender, channel}}, task::Poll, thread::JoinHandle};
 
 pub const NOW: u64 = 1_798_416_000;
@@ -220,7 +220,7 @@ impl Drop for Own {
 
 /// The file as an update brings it.
 pub fn commands_app() -> Vec<u8> {
-    use luneo_beam_app::{HELPER, Parts, write};
+    use flyback_package::{HELPER, Parts, write};
     write(&Parts { name: "COMMANDS", title: "Commands", version: "1", code: &[0; 4], constants: OWN, needs: HELPER, ..Parts::default() }).unwrap()
 }
 

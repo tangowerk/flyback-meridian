@@ -3,8 +3,8 @@
 use super::{Input, MB};
 use crate::Target;
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::{Answer as Ask, Device, Error as Trouble, Files, Found, exfat};
-use luneo_beam_storage::{Answer, Broken, Data, Disk, Drive, Error, Job, Look, Outcome, Part, STATUS, Stage, What, Why};
+use flyback_files::{Answer as Ask, Device, Error as Trouble, Files, Found, exfat};
+use flyback_storage::{Answer, Broken, Data, Disk, Drive, Error, Job, Look, Outcome, Part, STATUS, Stage, What, Why};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -420,7 +420,7 @@ fn serve(memory: &Memory, job: Job) -> Answer {
 
 /// The games on a damaged card, and what is loaded of them.
 fn library(data: &[u8]) {
-    use luneo_beam_games::{Files, Library, Load, State};
+    use flyback_games::{Files, Library, Load, State};
     let (memory, _) = image(&FAT32, data);
     let mut list = Library::new();
     let Ok(mut files) = Files::new(memory) else { return };
@@ -458,7 +458,7 @@ fn library(data: &[u8]) {
 static CARD: LazyLock<Base> = LazyLock::new(|| {
     let volume = volume(&["mkfs.fat", "-F32", "-s1", "-n", "FLYBACK", "-i", "1234ABCD"], 67_000);
     let mut d = vec![0; 2048 * 512];
-    d[256..288].copy_from_slice(luneo_beam_grow::FRESH);
+    d[256..288].copy_from_slice(flyback_grow::FRESH);
     d[450] = 0x0C;
     d[454..458].copy_from_slice(&2048u32.to_le_bytes());
     d[458..462].copy_from_slice(&(volume.len() as u32 / 512).to_le_bytes());
@@ -475,7 +475,7 @@ struct Card {
 
 impl Card {
     fn blocks(&mut self, at: u32, len: usize) -> Range<u64> {
-        assert!(len > 0 && len.is_multiple_of(512) && len <= luneo_beam_grow::MOST * 512 && at as u64 + len as u64 / 512 <= CARD_BLOCKS, "{len} bytes at {at}");
+        assert!(len > 0 && len.is_multiple_of(512) && len <= flyback_grow::MOST * 512 && at as u64 + len as u64 / 512 <= CARD_BLOCKS, "{len} bytes at {at}");
         self.moved += len / 512;
         // Everything a few times.
         assert!(self.moved < 1 << 20, "it doesn't end");
@@ -483,7 +483,7 @@ impl Card {
     }
 }
 
-impl luneo_beam_grow::Disk for Card {
+impl flyback_grow::Disk for Card {
     type Error = ();
 
     fn read(&mut self, at: u32, data: &mut [u8]) -> Result<(), ()> {
@@ -506,7 +506,7 @@ impl luneo_beam_grow::Disk for Card {
 }
 
 fn grow(data: &[u8]) {
-    use luneo_beam_grow::{Start, ask, plan, start};
+    use flyback_grow::{Start, ask, plan, start};
     let (memory, how) = image(&CARD, data);
     let mut card = Card { memory, moved: 0 };
     _ = plan(&mut card, CARD_BLOCKS);
@@ -594,6 +594,6 @@ mod tests {
     #[test]
     fn the_example_grows() {
         let mut card = Card { memory: image(&CARD, &seeds(&CARD)[0]).0, moved: 0 };
-        assert_eq!(luneo_beam_grow::start(&mut card, CARD_BLOCKS, Some(1), &mut |_| ()), Ok(luneo_beam_grow::Start::Restart));
+        assert_eq!(flyback_grow::start(&mut card, CARD_BLOCKS, Some(1), &mut |_| ()), Ok(flyback_grow::Start::Restart));
     }
 }

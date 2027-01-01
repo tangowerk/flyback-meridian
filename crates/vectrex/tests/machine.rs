@@ -2,9 +2,9 @@
 
 mod programs;
 
-use luneo_beam_vectrex::beam::Stroke;
-use luneo_beam_vectrex::view::{ROWS, Tones, Turn, View};
-use luneo_beam_vectrex::{Hold, Vectrex};
+use flyback_vectrex::beam::Stroke;
+use flyback_vectrex::view::{ROWS, Tones, Turn, View};
+use flyback_vectrex::{Hold, Vectrex};
 
 const VIEW: View = View { width: 720, height: 576, aspect: 0.9375, turn: Turn::Upright, lines: 548.0, beam: 2.2, glow: 0.02, after: (0.18, 30_000.0) };
 

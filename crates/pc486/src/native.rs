@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 use core::mem::transmute;
 
-use luneo_beam_jit::Zone;
+use flyback_jit::Zone;
 
 use crate::blocks::{Op, Run, Step};
 use crate::translate::{self, DONE, FAULT, FOLLOW, JUMPS, PLAIN, Pair, Places, RUN, Translator, WAY};

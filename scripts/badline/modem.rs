@@ -14,8 +14,8 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 
-pub use luneo_beam_modem::{Event as ModemEvent, Fail as DialFail};
-use luneo_beam_modem::Modem as Hayes;
+pub use flyback_modem::{Event as ModemEvent, Fail as DialFail};
+use flyback_modem::Modem as Hayes;
 
 /// Where the modem is attached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

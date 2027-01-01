@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-net"
+name = "flyback-net"
 description = "Lines into the network for the shell of the luneo-beam receiver: TCP, UDP and ICMP echo over smoltcp"
 version.workspace = true
 edition.workspace = true
@@ -8,13 +8,13 @@ repository.workspace = true
 
 [dependencies]
 getrandom = "0.4"
-luneo-beam-home = { path = "../beam" }
-luneo-beam-remote = { path = "../remote" }
-luneo-beam-secure = { path = "../secure" }
+flyback-home = { path = "../home" }
+flyback-remote = { path = "../remote" }
+flyback-secure = { path = "../secure" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-dhcpv4", "socket-raw", "socket-tcp", "socket-udp"] }
 
 [dev-dependencies]
-luneo-beam-tls = { path = "../tls" }
+flyback-tls = { path = "../tls" }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 smoltcp = { version = "0.14", default-features = false, features = ["auto-icmp-echo-reply"] }
 sunset = { path = "../../vendor/sunset", features = ["std"] }

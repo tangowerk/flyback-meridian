@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::*;
+use flyback_home::*;
 use std::cell::RefCell;
 
 thread_local!(static LINK: RefCell<Option<Link>> = const { RefCell::new(None) });

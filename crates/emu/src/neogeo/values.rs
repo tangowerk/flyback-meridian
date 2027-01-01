@@ -1,6 +1,6 @@
 //! What is in the board's processor and chips.
 
-use luneo_beam_neogeo::NeoGeo as Core;
+use flyback_neogeo::NeoGeo as Core;
 
 use super::NeoGeo;
 use crate::inside::{Value, Values};

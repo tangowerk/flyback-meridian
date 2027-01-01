@@ -1,7 +1,7 @@
 //! Plays a story on the PC: `story FILE [COLUMNS ROWS] < LINES` types the lines and prints the screen after each of them.
 //! `story --all FILE` prints everything that is said, for the test programs.
 
-use luneo_beam_story::{Key, Player, Screen, Want};
+use flyback_story::{Key, Player, Screen, Want};
 use std::io::BufRead;
 
 fn main() {

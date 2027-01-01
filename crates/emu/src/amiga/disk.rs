@@ -2,8 +2,8 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_a500::floppy::{SECTORS, TRACK, TRACKS, Track, Written};
-use luneo_beam_a500::medium::LONGEST;
+use flyback_a500::floppy::{SECTORS, TRACK, TRACKS, Track, Written};
+use flyback_a500::medium::LONGEST;
 
 use super::Disk;
 use crate::sum;

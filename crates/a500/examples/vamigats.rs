@@ -12,7 +12,7 @@ use std::{
     thread,
 };
 
-use luneo_beam_a500::{
+use flyback_a500::{
     Amiga, Config, DISK_SIZE, Disk,
     denise::{HEIGHT, PARTS, WIDTH},
 };

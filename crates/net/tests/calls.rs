@@ -1,6 +1,6 @@
 //! What an app gets of the network, against a made-up one.
-use luneo_beam_home::{Calling, Caller, Door, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Use, Way};
-use luneo_beam_net::{Calls, MOST_CALLS, PIECE, is_outside};
+use flyback_home::{Calling, Caller, Door, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Use, Way};
+use flyback_net::{Calls, MOST_CALLS, PIECE, is_outside};
 use std::collections::BTreeMap;
 
 const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 7, 1);

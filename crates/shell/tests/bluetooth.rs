@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Near, Paired, Seek, Setting};
-use luneo_beam_shell::Button;
+use flyback_home::{Near, Paired, Seek, Setting};
+use flyback_shell::Button;
 
 fn desk() -> Desk {
     let mut w = Fake::new();

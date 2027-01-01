@@ -5,7 +5,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use luneo_beam_ym2610::kept;
+use flyback_ym2610::kept;
 
 pub const WIDTH: usize = 320;
 pub const HEIGHT: usize = 224;

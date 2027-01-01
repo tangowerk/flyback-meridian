@@ -3,7 +3,7 @@
 use crate::{Answer, Device, Error, Files};
 use alloc::vec;
 use core::task::Poll;
-use luneo_beam_home::{Fault, Zone};
+use flyback_home::{Fault, Zone};
 
 /// A few of the longest commands of a card, and as many blocks of the table as belong to them.
 const PIECE: usize = 64 << 10;

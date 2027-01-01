@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use luneo_beam_pictures::{Axis, Canvas, Decoder, Goal, Levels, Picture, look};
+use flyback_pictures::{Axis, Canvas, Decoder, Goal, Levels, Picture, look};
 
 const SIZE: (usize, usize) = (91, 61);
 

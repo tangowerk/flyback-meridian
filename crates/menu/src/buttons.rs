@@ -4,8 +4,8 @@
 use crate::Button;
 use crate::menu::Panel;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, View, WHITE};
-use luneo_beam_games::System;
-use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Function, Layout, RATES, SELECT, Title};
+use flyback_games::System;
+use flyback_games::buttons::{BUTTONS, Bind, Does, Function, Layout, RATES, SELECT, Title};
 
 /// Lines of a column of the list, and columns.
 const LINES: usize = BUTTONS.len() / 2;
@@ -17,7 +17,7 @@ const MOVES: u32 = 0x3F;
 /// What it can do, below the line for autofire: columns, and lines in each.
 const COLUMNS: usize = 3;
 const DEEP: usize = 8;
-const _: () = assert!(luneo_beam_games::FUNCTIONS + 2 <= COLUMNS * DEEP);
+const _: () = assert!(flyback_games::FUNCTIONS + 2 <= COLUMNS * DEEP);
 
 /// Where the mark is at first: on A, which can't be chosen by pressing it but for this.
 pub(crate) const FIRST: usize = 4;
@@ -100,7 +100,7 @@ fn label(button: usize) -> &'static str {
 pub(crate) fn view(v: &mut View, system: System, layout: &Layout, all: bool, row: usize) {
     // Two letters more for the rate, where there is room.
     let is_wide = v.size().0 >= 312;
-    let mut p = Panel::wide(v, luneo_beam_home::Sheet::Buttons.title(), LINES + 2, "A choose  B back", if is_wide { 34 } else { 27 });
+    let mut p = Panel::wide(v, flyback_home::Sheet::Buttons.title(), LINES + 2, "A choose  B back", if is_wide { 34 } else { 27 });
     for button in 0..BUTTONS.len() {
         let Bind { does, auto } = layout.get(system, all, button);
         let is_marked = row == button;

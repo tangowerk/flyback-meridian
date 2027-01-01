@@ -1,11 +1,11 @@
 //! Pictures of two fields: a program of our own (`amiga::laced`) says on the picture which lines belong to which field, and here is looked at what
 //! becomes of them on their way to the screen.
 
-use luneo_beam_emu::answer::{Answer, Bytes, Report};
-use luneo_beam_emu::ask::{Ask, Ran, Run, Start};
-use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew, Emulator, Field, Input, Pad, System, all};
-use luneo_beam_emu_check::{amiga, roms};
+use flyback_emu::answer::{Answer, Bytes, Report};
+use flyback_emu::ask::{Ask, Ran, Run, Start};
+use flyback_emu::desk::{Desk, Host};
+use flyback_emu::{Alone, Crew, Emulator, Field, Input, Pad, System, all};
+use flyback_emu_check::{amiga, roms};
 use std::cell::{Cell, RefCell};
 
 const RATE: u32 = 48_000;

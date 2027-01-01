@@ -1,13 +1,13 @@
 //! The picture in front is pulled down, and what is behind it stands there as a still: whose it is, how it gets there, and when what is behind
-//! comes to the front. How far down is a matter of `luneo_beam_menu::Pull`; the planes are display.rs's.
+//! comes to the front. How far down is a matter of `flyback_menu::Pull`; the planes are display.rs's.
 
 use crate::{display::{Display, Pulled}, println, time};
 use alloc::{boxed::Box, sync::Arc};
-use luneo_beam_home::Picture;
-use luneo_beam_menu::{Pull as Way, Room};
-use luneo_beam_gpu::Fit;
-use luneo_beam_proto::dither;
-use luneo_beam_term::{Geometry, Image, Screen, pointer};
+use flyback_home::Picture;
+use flyback_menu::{Pull as Way, Room};
+use flyback_gpu::Fit;
+use flyback_proto::dither;
+use flyback_term::{Geometry, Image, Screen, pointer};
 
 /// Drawn per turn of the main loop: about this long, asked for every few lines.
 const TURN_US: u64 = 400;

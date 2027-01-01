@@ -1,7 +1,7 @@
 //! Damage for everything that reads bytes from outside: disks, the network, files. Each `Target` is one such reader with a few whole examples; what
 //! comes out of any input is an error or something odd, never a panic, an endless loop, or memory without a limit.
 //!
-//! `cargo test -p luneo-beam-damage` tries a few thousand cases of each, always the same ones. `scripts/damage.sh` looks for as long as you like,
+//! `cargo test -p flyback-damage` tries a few thousand cases of each, always the same ones. `scripts/damage.sh` looks for as long as you like,
 //! and learns from the branches that a case takes.
 
 #[path = "../../net/tests/common/mod.rs"]

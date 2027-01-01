@@ -1,6 +1,6 @@
 //! What a recording consists of, and which picture of the video shows which of its pictures.
 
-use luneo_beam_record::{End, Event, RATE, Shape, Shown, Sum};
+use flyback_record::{End, Event, RATE, Shape, Shown, Sum};
 
 /// So long a mode had the screen, in samples.
 pub struct Stretch {
@@ -147,7 +147,7 @@ impl Places {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luneo_beam_record::Field;
+    use flyback_record::Field;
 
     /// Places of pictures with this rate whose times waver a little.
     fn places(rate: f64, fps: u32, count: u32) -> Vec<u64> {

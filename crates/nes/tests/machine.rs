@@ -1,6 +1,6 @@
 //! What can be tried without anybody else's program: small ones, written here in bytes. For the public ones see scripts/fetch-nes-tests.sh.
 
-use luneo_beam_nes::{Config, Gun, HEIGHT, Nes, Region, WIDTH, buttons};
+use flyback_nes::{Config, Gun, HEIGHT, Nes, Region, WIDTH, buttons};
 
 const HEADER: [u8; 16] = *b"NES\x1a\x01\x01\0\0\0\0\0\0\0\0\0\0";
 const PAL: Config = Config { region: Region::Pal, famicom: false, all_sprites: false };

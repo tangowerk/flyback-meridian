@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-zip"
+name = "flyback-zip"
 description = "Reads and writes .zip, .gz and .tar in small steps, and the deflate that PNG has, too"
 version.workspace = true
 edition.workspace = true

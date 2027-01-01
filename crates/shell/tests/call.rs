@@ -2,9 +2,9 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Ask, Author, Caller, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, Setting, SocketAddrV4, Stage, Use, Wants, Way};
-use luneo_beam_shell::{Button, Key, MouseAct, MouseButton};
-use luneo_beam_tty::transfer::{File, News as Told, Protocol, Transfer};
+use flyback_home::{Ask, Author, Caller, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, Setting, SocketAddrV4, Stage, Use, Wants, Way};
+use flyback_shell::{Button, Key, MouseAct, MouseButton};
+use flyback_tty::transfer::{File, News as Told, Protocol, Transfer};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 /// The other side.

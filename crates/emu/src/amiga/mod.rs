@@ -16,10 +16,10 @@ use core::mem::take;
 
 use alloc::{boxed::Box, format, sync::Arc, string::String, vec, vec::Vec};
 
-use luneo_beam_a500::floppy::{Track, Written};
-use luneo_beam_a500::harddisk::{Asked, Controller};
-use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
-use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state as a500_state};
+use flyback_a500::floppy::{Track, Written};
+use flyback_a500::harddisk::{Asked, Controller};
+use flyback_a500::denise::{HEIGHT, PARTS, WIDTH};
+use flyback_a500::{Amiga as Core, Config, Disk as Medium, state as a500_state};
 
 use crate::hard;
 use crate::input::Keys;
@@ -553,7 +553,7 @@ impl Machine for Amiga {
 
     fn memory(&mut self) -> Option<Memory<'_>> {
         let (words, touched) = self.core.memory();
-        Some(Memory { words, touched, page: luneo_beam_a500::board::PAGE })
+        Some(Memory { words, touched, page: flyback_a500::board::PAGE })
     }
 
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {

@@ -12,8 +12,8 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Waker}};
-use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way, share};
-use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Swap, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
+use flyback_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way, share};
+use flyback_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Swap, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -965,7 +965,7 @@ impl Tree<'_> {
             if about[16] > 0 && !self.usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8 | about[16] as u16, ENGLISH, 255), &mut serial).await? {
                 serial = [0; 255];
             }
-            let passport = Passport { id: (id.0, id.1, word(12)), serial: luneo_beam_usb::text(&serial), socket: (root, path.route) };
+            let passport = Passport { id: (id.0, id.1, word(12)), serial: flyback_usb::text(&serial), socket: (root, path.route) };
             let line = self.usb.listener.sticks.meet(&passport).map_or_else(Line::default, Line::again);
             if slot.speed >= SUPER {
                 line.drive.set_most(MOST_FAST);
@@ -1020,11 +1020,11 @@ impl Tree<'_> {
         for (name, number) in names.iter_mut().zip([maker, product]).filter(|(_, number)| *number > 0) {
             let mut text = [0; 255];
             if self.usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8 | number as u16, ENGLISH, 255), &mut text).await? {
-                *name = luneo_beam_usb::text(&text);
+                *name = flyback_usb::text(&text);
             }
         }
         let [maker, product] = names;
-        Ok(luneo_beam_usb::full_name(&maker, &product))
+        Ok(flyback_usb::full_name(&maker, &product))
     }
 
     /// Reads the report descriptor of an interface into `buffer`, as far as it is of use, and returns its length, and whether its reports are the simple ones. A keyboard
@@ -1113,7 +1113,7 @@ impl fmt::Display for Hex<'_> {
     }
 }
 
-struct Output(Option<luneo_beam_usb::Endpoint>);
+struct Output(Option<flyback_usb::Endpoint>);
 
 impl fmt::Display for Output {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

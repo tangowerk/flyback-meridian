@@ -3,7 +3,7 @@
 mod common;
 
 use common::{BOTH, NOW, Pair, engine, server};
-use luneo_beam_secure::{Stage, Why};
+use flyback_secure::{Stage, Why};
 
 fn greets(chain: &str, key: &str, host: &str, now: u64) -> Stage {
     let mut stages = BOTH.iter().map(|version| Pair::new(&mut engine(), &server(chain, key, &[version]), 1, host, now).stage);
@@ -65,6 +65,6 @@ fn another_clock() {
 /// Nobody of Mozilla's list vouches for them.
 #[test]
 fn the_real_list() {
-    let mut engine = luneo_beam_tls::Engine::default();
+    let mut engine = flyback_tls::Engine::default();
     assert_eq!(Pair::new(&mut engine, &server("good", "leaf", BOTH), 1, "a.example", NOW).stage, Stage::Failed(Why::Unknown));
 }

@@ -3,8 +3,8 @@
 
 use alloc::{sync::Arc, vec::Vec};
 
-use luneo_beam_opl3::{Opl3, RATE};
-use luneo_beam_pc486::kept;
+use flyback_opl3::{Opl3, RATE};
+use flyback_pc486::kept;
 
 use crate::sound::{CHIP, Event, Events, LEVEL, MUSIC, SPEAKER, VOICE};
 

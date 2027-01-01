@@ -1,8 +1,8 @@
-//! A share from this PC, for tests with a real server: `cargo run -p luneo-beam-smb --example nas -- 127.0.0.1:4445 //SERVER/SHARE [USER PASSWORD]`.
+//! A share from this PC, for tests with a real server: `cargo run -p flyback-smb --example nas -- 127.0.0.1:4445 //SERVER/SHARE [USER PASSWORD]`.
 //! Takes lines from its input: `ls /`, `get /a.bin FILE`, `put FILE /a.bin`, `rm /a`, `mv /a /b`, `over /a /b`, `mkdir /a`, `df`, `patch FILE /a AT`,
 //! `append FILE /a`, `settle /`, `find /a`, `hold N` (seconds in which nobody asks anything), `leave`. An answer is a line that begins with `ok` or `no`.
-use luneo_beam_home::Answer;
-use luneo_beam_smb::{Goal, Link, Share, Wire, Who, hash};
+use flyback_home::Answer;
+use flyback_smb::{Goal, Link, Share, Wire, Who, hash};
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::task::Poll;

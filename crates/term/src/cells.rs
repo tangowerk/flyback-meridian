@@ -7,7 +7,7 @@
 use crate::font::{self, DOTS};
 use crate::frame::{fill, mix};
 use alloc::vec::Vec;
-use luneo_beam_home::{Cells, Letters};
+use flyback_home::{Cells, Letters};
 
 /// From font8x8 (public domain, as the wide font), and what it lacks, drawn for luneo-beam.
 static ANSI: &str = include_str!("ansi.txt");

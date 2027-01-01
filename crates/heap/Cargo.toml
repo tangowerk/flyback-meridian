@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-heap"
+name = "flyback-heap"
 description = "Memory of the luneo-beam receiver's kernel: small blocks are found at once, however many there are"
 version.workspace = true
 edition.workspace = true

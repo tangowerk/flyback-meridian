@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake, flat, whole};
-use luneo_beam_home::{Kind, Page, Part};
-use luneo_beam_shell::{Button, Key};
+use flyback_home::{Kind, Page, Part};
+use flyback_shell::{Button, Key};
 
 fn page(d: &Desk) -> Option<&Page> {
     d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).find_map(|p| if let Part::Page(p) = p { Some(p) } else { None })

@@ -1,6 +1,6 @@
 //! What an app says about itself: nobody has looked at it before.
 
-use luneo_beam_app::{COLOURS, GIVE, SMALL, WORDS, about::{self, About, Error, Uses, is_free}};
+use flyback_package::{COLOURS, GIVE, SMALL, WORDS, about::{self, About, Error, Uses, is_free}};
 
 const LEAST: &str = "name: notes\ntitle: Notes\nversion: 1\nauthor: Somebody\nlicence: MIT\n";
 

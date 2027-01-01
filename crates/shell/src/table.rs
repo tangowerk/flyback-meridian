@@ -822,7 +822,7 @@ mod tests {
     /// Tab knows every page of the menu.
     #[test]
     fn pages_of_the_menu() {
-        assert!(find("menu").unwrap().words.split(' ').eq(luneo_beam_home::Sheet::ALL.iter().map(|s| s.1)));
+        assert!(find("menu").unwrap().words.split(' ').eq(flyback_home::Sheet::ALL.iter().map(|s| s.1)));
     }
 
     /// Everything that `help` needs, and that it is short enough for a TV set.

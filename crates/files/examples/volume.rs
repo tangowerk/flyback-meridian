@@ -2,8 +2,8 @@
 //! removes some. For scripts/exfat-linux.py, which has Linux do the same.
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::{Answer, Device, Files};
-use luneo_beam_home::{Kind, Zone};
+use flyback_files::{Answer, Device, Files};
+use flyback_home::{Kind, Zone};
 use std::{fs::File, io::Error, os::unix::fs::FileExt, task::Poll};
 
 struct Image(File);

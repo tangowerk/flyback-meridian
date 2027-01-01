@@ -42,7 +42,7 @@ def make_stick():
         tmp, image = pathlib.Path(tmp), pathlib.Path(tmp) / "stick.img"
         files = tmp / "files"
         files.mkdir()
-        subprocess.run(["cargo", "run", "--quiet", "--release", "-p", "luneo-beam-emu-check", "--example", "bench", files], cwd=ROOT, check=True)
+        subprocess.run(["cargo", "run", "--quiet", "--release", "-p", "flyback-emu-check", "--example", "bench", files], cwd=ROOT, check=True)
         (files / "saves").mkdir()
         subprocess.run([ROOT / "scripts/apps.sh", *LEFT], check=True, stdout=subprocess.DEVNULL)
         # The helper that believes scripts/fake_tls.py, and the PC, if somebody has built them (scripts/apps.sh).
@@ -66,7 +66,7 @@ def build(*features):
     subprocess.run([ROOT / "scripts/build.sh", "--features", ",".join(["bench", *features])], check=True,
                    env=os.environ | {"LUNEO_BEAM_BENCH": str(STICK)})
     (ROOT / "target/kernel8.img").replace(IMAGE)
-    shutil.copy(ROOT / "target/aarch64-unknown-none/release/luneo-beam-kernel", IMAGE.with_suffix(".elf"))
+    shutil.copy(ROOT / "target/aarch64-unknown-none/release/flyback-kernel", IMAGE.with_suffix(".elf"))
 
 
 class Pi:
@@ -260,7 +260,7 @@ def main():
     if args.build:
         build(*args.features)
     if not TOOL.exists():
-        subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
+        subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "flyback-tool"], cwd=ROOT, check=True)
     modes = ["own", "288p50", "576i50"]
     parts = args.parts or [f"{game}:own" for game in LAGS] if args.lag else args.parts or ["alone", *(f"{game}:{mode}" for game in GAMES for mode in modes), *(f"{game}:720p60:tube" for game in GAMES if args.hdmi)]
     pi = Pi(args.address)

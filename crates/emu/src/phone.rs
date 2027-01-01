@@ -2,9 +2,9 @@
 //! one finds the line dead.
 
 use alloc::{collections::VecDeque, string::String, vec::Vec};
-use luneo_beam_home::{NO_ANSWER, REFUSED};
-use luneo_beam_modem::{Event, Fail, Modem, Sounding, Speaker};
-use luneo_beam_tty::telnet::Telnet;
+use flyback_home::{NO_ANSWER, REFUSED};
+use flyback_modem::{Event, Fail, Modem, Sounding, Speaker};
+use flyback_tty::telnet::Telnet;
 
 use crate::{Calling, PIECE, Told, Wish};
 

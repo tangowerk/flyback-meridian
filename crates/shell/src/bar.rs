@@ -10,8 +10,8 @@ use crate::{
     path, text,
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::bar::{BarSpot, Entry, Hanging, Kind, Section as Menu, Sheet, Sign, Wish};
-use luneo_beam_home::{Guest, Part, Place, World, Zone};
+use flyback_home::bar::{BarSpot, Entry, Hanging, Kind, Section as Menu, Sheet, Sign, Wish};
+use flyback_home::{Guest, Part, Place, World, Zone};
 
 /// Without a key for so long the menu goes, in microseconds.
 const IDLE: u64 = 60_000_000;

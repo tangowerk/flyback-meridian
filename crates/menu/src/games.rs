@@ -7,7 +7,7 @@ use crate::menu::lines;
 use crate::column::{ASIDE, Form, ROWS, Rail};
 use crate::view::{ACCENT, DARK, DIM, LETTER, LIGHT, Spot, Text, View, WHITE};
 use alloc::borrow::Cow;
-use luneo_beam_games::{GameId, Library, State, System};
+use flyback_games::{GameId, Library, State, System};
 
 /// Of the lines that say why a list is empty.
 const TEXT: i32 = 10;
@@ -112,7 +112,7 @@ impl<Id: Copy> List<Id> {
         let f = Form::new(v, (games.len() == 0).then_some(300));
         let (place, top) = self.places(games, ROWS);
         let (name, of) = games.head(place);
-        f.draw(v, v.rail.unwrap_or(Rail { section: luneo_beam_home::Section::Apps, program: false, has_keys: false, is_live: false }), name, DARK);
+        f.draw(v, v.rail.unwrap_or(Rail { section: flyback_home::Section::Apps, program: false, has_keys: false, is_live: false }), name, DARK);
         let (is_news, keys) = games.hint();
         if is_news {
             v.text(f.text(), f.hint + 2, ACCENT, format_args!("{keys}"));
@@ -189,7 +189,7 @@ impl Rows for Library {
     }
 
     fn head(&self, i: usize) -> (&'static str, &'static str) {
-        (luneo_beam_home::Sheet::Games.title(), self.get(i).map_or("", |g| g.system.name()))
+        (flyback_home::Sheet::Games.title(), self.get(i).map_or("", |g| g.system.name()))
     }
 
     fn nothing(&self, v: &mut View, x: i32, mut y: i32) {

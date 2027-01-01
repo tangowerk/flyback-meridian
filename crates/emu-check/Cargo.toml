@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-emu-check"
+name = "flyback-emu-check"
 description = "Scenarios that must give the same on every machine as with the original emulators"
 version.workspace = true
 edition.workspace = true
@@ -10,17 +10,17 @@ publish = false
 [dependencies]
 badline-core = { path = "../badline-core" }
 chacha20 = "0.10"
-luneo-beam-emu = { path = "../emu", features = ["probe"] }
-luneo-beam-a500 = { path = "../a500" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-systems = { path = "../systems" }
+flyback-emu = { path = "../emu", features = ["probe"] }
+flyback-a500 = { path = "../a500" }
+flyback-home = { path = "../home" }
+flyback-systems = { path = "../systems" }
 sunset-chacha = { path = "../../vendor/sunset/chacha" }
-luneo-beam-tune = { path = "../tune", features = ["make"] }
+flyback-tune = { path = "../tune", features = ["make"] }
 
 [dev-dependencies]
-luneo-beam-app = { path = "../app" }
-luneo-beam-heap = { path = "../heap" }
-luneo-beam-process = { path = "../process" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-zip = { path = "../zip" }
+flyback-package = { path = "../app" }
+flyback-heap = { path = "../heap" }
+flyback-process = { path = "../process" }
+flyback-proto = { path = "../proto" }
+flyback-zip = { path = "../zip" }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }

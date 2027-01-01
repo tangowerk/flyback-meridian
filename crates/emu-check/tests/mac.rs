@@ -5,9 +5,9 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::task::Poll;
 
-use luneo_beam_emu::answer::MOST_STATE;
-use luneo_beam_emu::{Core, Emulator, Error, Game, Input, JOURNAL, Mouse, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::mac::{COUNTER, FROM_CDS, FROM_DISK, cd, disk, rom};
+use flyback_emu::answer::MOST_STATE;
+use flyback_emu::{Core, Emulator, Error, Game, Input, JOURNAL, Mouse, Progress, Roms, System, Told, Wish};
+use flyback_emu_check::mac::{COUNTER, FROM_CDS, FROM_DISK, cd, disk, rom};
 
 const SECTOR: usize = 512;
 const NAME: &str = "System.img";
@@ -128,7 +128,7 @@ fn reads_and_writes_its_disks() {
         assert_eq!([39, 40, 43, 44, 679, 680].map(|x| lines[0][x]), [0, 0xFF_FFFF, 0xFF_FFFF, 0xFF, 0xFF, 0]);
         assert_eq!(lines[1][40], 0xFF);
         let mut whole = vec![1; 720 * 480];
-        e.whole(&mut whole, &luneo_beam_emu::Alone);
+        e.whole(&mut whole, &flyback_emu::Alone);
         assert!(whole[2 * 720..3 * 720] == lines[0] && whole[3 * 720..4 * 720] == lines[1]);
     }
 }
@@ -330,7 +330,7 @@ fn starts_a_real_system() {
 #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
 #[test]
 fn translated_code_does_the_same() {
-    use luneo_beam_emu::Zone;
+    use flyback_emu::Zone;
     let [mut one, mut other] = [(); 2].map(|()| load(NAME, &FROM_ITS_DISK, &rom()).unwrap());
     let [mut card, mut its] = [(); 2].map(|()| Card::new(1, true));
     // As much as the kernel gives, 4 MB.

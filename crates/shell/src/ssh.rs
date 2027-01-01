@@ -6,7 +6,7 @@ use crate::{
     work::{Ctx, Out, Res, Thing, pause},
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::{Door, Ink, Line};
+use flyback_home::{Door, Ink, Line};
 
 /// So long anybody may ask.
 const PAIRING_US: u64 = 120_000_000;

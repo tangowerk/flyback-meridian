@@ -13,9 +13,9 @@ use crate::{
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use luneo_beam_files::{dos_time, is_name};
-use luneo_beam_home::{Fault, Ink, Zone};
-use luneo_beam_zip::{gzip::{self, Gunzip, Gzip, is_gzip}, tar::{self, Kind, Untar}, write::Zip};
+use flyback_files::{dos_time, is_name};
+use flyback_home::{Fault, Ink, Zone};
+use flyback_zip::{gzip::{self, Gunzip, Gzip, is_gzip}, tar::{self, Kind, Untar}, write::Zip};
 
 /// Of a file, at once.
 const PIECE: usize = 64 << 10;
@@ -306,10 +306,10 @@ impl Shape for Format {
     }
 }
 
-fn too_large(name: &str, why: luneo_beam_zip::Fault) -> String {
+fn too_large(name: &str, why: flyback_zip::Fault) -> String {
     match why {
-        luneo_beam_zip::Fault::TooMany => format!("more than {} files are too many for a .zip here, but not for tar", luneo_beam_zip::MOST),
-        luneo_beam_zip::Fault::Zip64 => format!("{name}: a .zip has room for 4 GB, tar for more"),
+        flyback_zip::Fault::TooMany => format!("more than {} files are too many for a .zip here, but not for tar", flyback_zip::MOST),
+        flyback_zip::Fault::Zip64 => format!("{name}: a .zip has room for 4 GB, tar for more"),
         why => format!("{name}: {why}"),
     }
 }

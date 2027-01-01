@@ -1,6 +1,6 @@
 //! How long a turn takes: `speed FILE...`, with the first commands of an adventure.
 
-use luneo_beam_story::{Key, Player};
+use flyback_story::{Key, Player};
 use std::time::Instant;
 
 fn main() {

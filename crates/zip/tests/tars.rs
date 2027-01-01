@@ -1,6 +1,6 @@
 //! .tar of other programs, made here by them, and ours read by them; cut off, damaged and made to do harm.
 
-use luneo_beam_zip::tar::{END, Fault, Kind, Member, Next, Untar, head, pad};
+use flyback_zip::tar::{END, Fault, Kind, Member, Next, Untar, head, pad};
 use std::{fs, path::PathBuf, process::Command};
 
 type All = Vec<(Member, Vec<u8>)>;

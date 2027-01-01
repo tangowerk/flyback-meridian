@@ -2,7 +2,7 @@
 
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
 
-use luneo_beam_web::Icy;
+use flyback_web::Icy;
 use nanomp3_core::{Decoder, MAX_SAMPLES_PER_FRAME};
 
 use crate::drives::{BETWEEN, PLACE_BITS, TAPS};

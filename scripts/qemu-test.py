@@ -2818,8 +2818,8 @@ def one_disk(two):
     `two`: Beam formats the empty disk, with a small partition for the system and the rest with exFAT for the home."""
     card = ROOT / f"target/test-{'two' if two else 'one'}-card.img"
     fill_states(card, 128)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-files", "--example", "volume"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-files", "--example", "volume"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
@@ -4288,7 +4288,7 @@ STICK_DISK_CARD = ROOT / "target/test-stick-disk-card.img"
 
 def test_stick_disk():
     fill_states(STICK_DISK_CARD, 128)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
@@ -4486,7 +4486,7 @@ def housed(folder, all, step, qmp_path, wait, port):
 
 
 def test_housed():
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     # Large clusters as on a large disk: more than 8 KB don't go with one of this size.
     for kind in ("exfat", "fat", "large"):
         card = ROOT / f"target/test-housed-{kind}.img"
@@ -4536,7 +4536,7 @@ HARD_CARD = ROOT / "target/test-hard-card.img"
 
 def test_harddisk():
     fill_states(HARD_CARD, 128)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
@@ -5479,7 +5479,7 @@ def test_pads():
 
 def test_joysticks():
     fill_states(JOYSTICKS_CARD, 128)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     card = f"{JOYSTICKS_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
@@ -6700,7 +6700,7 @@ def interlace(qmp_path, wait, port):
 
 def test_interlace():
     fill_states(FIELDS_CARD)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "laced", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "laced", "--example", "harddisk"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("laced", "harddisk"):
             subprocess.run([ROOT / f"target/release/examples/{name}", tmp], check=True, stdout=subprocess.DEVNULL)
@@ -7397,15 +7397,15 @@ CALLER = """
             (Wish::Call { .. }, Told::Failed(why)) => self.says = why,
             // Not before it is open, and that takes as long as a person thinks.
             (Wish::Say { call, data }, Told::Said(0)) if self.pictures < 100_000 => beam.ask(Wish::Say { call, data }),
-            (Wish::Say { call, .. }, _) => beam.ask(Wish::Take { call, len: beam_app::PIECE }),
+            (Wish::Say { call, .. }, _) => beam.ask(Wish::Take { call, len: flyback_app::PIECE }),
             (Wish::Take { call, .. }, Told::Taken(data, how)) => {
                 if data.starts_with(b"HTTP/1.1 200") {
                     self.says = "heard".into();
-                } else if let beam_app::Calling::Failed(why) = how {
+                } else if let flyback_app::Calling::Failed(why) = how {
                     self.says = why;
                 } else {
                     self.says = format!("{how:?}");
-                    beam.ask(Wish::Take { call, len: beam_app::PIECE });
+                    beam.ask(Wish::Take { call, len: flyback_app::PIECE });
                 }
             }
             (Wish::List(_), told) => self.says = format!("{told:?}"),
@@ -7421,7 +7421,7 @@ def app_of_others(name, *changes, text=()):
     shutil.rmtree(folder, ignore_errors=True)
     tool = (ROOT / "target/release/flyback", "app")
     env = os.environ | {"CARGO_TARGET_DIR": str(OTHERS / "target"), "CARGO_NET_OFFLINE": "true"}
-    subprocess.run([*tool, "new", name, "--local", ROOT / "crates/beam-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([*tool, "new", name, "--local", ROOT / "crates/flyback-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
     for file, all_changes in (("src/main.rs", changes), ("app.txt", text)):
         words = (folder / file).read_text()
         for old, new in all_changes:
@@ -7457,7 +7457,7 @@ KEEPER_DO = """fn set_value(&mut self, _: &str, text: &str) -> bool {
             "names" => Wish::Names,
             "layout" => Wish::Layout,
             "list" => Wish::List(file),
-            "read" => Wish::Read { file, from: 0, len: beam_app::MOST },
+            "read" => Wish::Read { file, from: 0, len: flyback_app::MOST },
             "save" => Wish::Save { file, data },
             "append" => Wish::Append { file, data },
             "remove" => Wish::Remove(file),
@@ -7701,7 +7701,7 @@ def test_others():
         shutil.copy(hello, apps / "ghost.app")
         (apps / "caller.app").write_bytes(caller)
         shutil.copy(keeper(), apps)
-        shutil.copy(ROOT / "crates/beam-app/tests/files/first.app", apps)
+        shutil.copy(ROOT / "crates/flyback-app/tests/files/first.app", apps)
         (texts := pathlib.Path(tmp, "texts")).mkdir()
         for name, text in {"a.txt": "the first text", "b.txt": "the second text", "c.key": "key"}.items():
             (texts / name).write_text(text)
@@ -8750,7 +8750,7 @@ def modems(server, qmp_path, wait, port):
 
 def test_modems():
     fill_states(MODEMS_CARD, 128)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     card = f"{MODEMS_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp, socket.create_server(("127.0.0.1", 0)) as server:
         subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
@@ -9092,7 +9092,7 @@ def test_tools():
     folder = ROOT / "target/test-tools"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "flyback-tool"], cwd=ROOT, check=True)
     tool = (ROOT / "target/release/flyback", "app")
     subprocess.run([*tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
     for name, source in (("life", "life"), ("hello", "hello-rust")):
@@ -10252,10 +10252,10 @@ if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
 if forgotten := [name for name, value in list(globals().items()) if name.startswith("test_") and callable(value) and value not in TESTS]:
     sys.exit(f"not in TESTS: {', '.join(forgotten)}")
 
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-tool", "--package", "flyback-proto", "--package", "flyback-update",
                 "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 make_key("other")
 make_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")

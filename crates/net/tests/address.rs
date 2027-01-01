@@ -2,8 +2,8 @@
 mod common;
 
 use common::{HERE, Side, THERE, Card, Queue};
-use luneo_beam_home::{Door, Fixed, Ipv4Addr, Kept, Link, Move};
-use luneo_beam_net::{Addresses, Moved};
+use flyback_home::{Door, Fixed, Ipv4Addr, Kept, Link, Move};
+use flyback_net::{Addresses, Moved};
 use smoltcp::iface::{PollIngressSingleResult, PollResult, SocketHandle};
 use smoltcp::socket::{tcp, udp};
 use smoltcp::time::Instant;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plays the steps of an Amiga's drives as WinUAE would, with its own recordings, and compares crates/emu/src/drives/click.rs with it:
 
-    cargo run --release -p luneo-beam-emu-check --example drives DIR ROMS_AND_DISKS
+    cargo run --release -p flyback-emu-check --example drives DIR ROMS_AND_DISKS
     tools/drives/reference.py FOLDER_WITH_WAV DIR/NAME.steps OUT.wav DIR/NAME-loud.wav
 
 With RATE=44100 for the example nothing lies between two samples, and what is left is only what packing the recordings has cost.

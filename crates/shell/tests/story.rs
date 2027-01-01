@@ -5,8 +5,8 @@ mod common;
 mod stories;
 
 use common::{Desk, Fake};
-use luneo_beam_home::*;
-use luneo_beam_shell::Button;
+use flyback_home::*;
+use flyback_shell::Button;
 use std::sync::Arc;
 
 const ESCAPE: u8 = 0x29;

@@ -1,12 +1,12 @@
 //! Runs lines in a made-up world and prints the transcript as text:
-//! `cargo run -p luneo-beam-shell --example play -- "ls /games/c64" "run gal" "volume = 30"`.
+//! `cargo run -p flyback-shell --example play -- "ls /games/c64" "run gal" "volume = 30"`.
 //! Words that are a button stand for it: `+up`, `+down`, `+left`, `+right`, `+ok`, `+back`. `+freeze`: the game is frozen.
 //! `"cd /ga+tab"`: types it and presses Tab, and tells what the line is then.
 #[path = "../tests/common/mod.rs"]
 mod common;
 
 use common::{Desk, Fake, whole};
-use luneo_beam_shell::Button;
+use flyback_shell::Button;
 
 fn main() {
     let mut desk = Desk::new(Fake::new(), "/", 40);

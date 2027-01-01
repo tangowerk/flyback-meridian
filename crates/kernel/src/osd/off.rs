@@ -5,9 +5,9 @@ use super::{Osd, SAID_US, STICKS_US};
 use crate::{audio::{self, Audio}, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart, usb};
 use alloc::{format, string::String};
 use core::task::Poll;
-use luneo_beam_menu::View;
-use luneo_beam_storage::home::Home;
-use luneo_beam_synth::Event;
+use flyback_menu::View;
+use flyback_storage::home::Home;
+use flyback_synth::Event;
 
 /// The shell has to fetch a refusal by then.
 const REFUSED_US: u64 = 3_000_000;

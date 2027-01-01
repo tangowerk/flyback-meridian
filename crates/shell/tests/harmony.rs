@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Disks, Ink, Part, Sheet, Wish, bar::Kind};
+use flyback_home::{Disks, Ink, Part, Sheet, Wish, bar::Kind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the menus have what a command does.
@@ -167,7 +167,7 @@ fn entries() -> BTreeMap<String, String> {
                 let mut d = desk(over);
                 d.shell.menu_key(true);
                 d.settle();
-                d.shell.bar_move(Some(luneo_beam_home::BarSpot::Title(menu)));
+                d.shell.bar_move(Some(flyback_home::BarSpot::Title(menu)));
                 d.settle();
                 let entries = &d.shell.transcript().bar.open.as_ref().unwrap().entries;
                 let Some(entry) = entries.get(i) else { break };
@@ -177,7 +177,7 @@ fn entries() -> BTreeMap<String, String> {
                 let name = entry.name.clone();
                 let before = d.shell.transcript().blocks.len();
                 d.world.wishes.clear();
-                let spot = Some(luneo_beam_home::BarSpot::Entry(i));
+                let spot = Some(flyback_home::BarSpot::Entry(i));
                 d.shell.bar_down(spot);
                 d.shell.bar_up(spot);
                 d.settle();
@@ -301,13 +301,13 @@ fn shape_is_there_with_the_picture_of_a_pc() {
         d.world.shows_pc = shows;
         d.shell.menu_key(true);
         d.settle();
-        d.shell.bar_move(Some(luneo_beam_home::BarSpot::Title(3)));
+        d.shell.bar_move(Some(flyback_home::BarSpot::Title(3)));
         d.settle();
         let entries = &d.shell.transcript().bar.open.as_ref().unwrap().entries;
         assert_eq!((entries.iter().any(|e| e.name == "PC picture..."), entries.iter().any(|e| e.name == "Geometry...")), (shows, true));
     }
     let mut d = Desk::new(Fake::new(), "/home", 80);
-    assert_eq!(d.run("menu shape"), format!("menu: shape: {}", luneo_beam_home::FOR_PC));
+    assert_eq!(d.run("menu shape"), format!("menu: shape: {}", flyback_home::FOR_PC));
     d.world.shows_pc = true;
     assert_eq!((d.run("menu shape").as_str(), d.world.wishes.last()), ("", Some(&Wish::Page(Sheet::Shape))));
 }
@@ -324,13 +324,13 @@ fn the_overlay() {
     for is_on in [false, true] {
         d.shell.menu_key(true);
         d.settle();
-        d.shell.bar_move(Some(luneo_beam_home::BarSpot::Title(3)));
+        d.shell.bar_move(Some(flyback_home::BarSpot::Title(3)));
         d.settle();
         let entries = &d.shell.transcript().bar.open.as_ref().unwrap().entries;
         let at = entries.iter().position(|e| e.name == "Overlay").unwrap();
         assert_eq!((entries[at].is_on, entries[at].note.as_str()), (is_on, "Super+F1"));
         d.world.wishes.clear();
-        let spot = Some(luneo_beam_home::BarSpot::Entry(at));
+        let spot = Some(flyback_home::BarSpot::Entry(at));
         d.shell.bar_down(spot);
         d.shell.bar_up(spot);
         d.settle();

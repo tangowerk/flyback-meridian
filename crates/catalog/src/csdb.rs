@@ -3,8 +3,8 @@
 
 use crate::{Detail, File, Found, List, MOST, MOST_FILES, Place, line, name_of, stripped, text, year};
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_classic::text::decode;
-use luneo_beam_web::{Url, encode};
+use flyback_classic::text::decode;
+use flyback_web::{Url, encode};
 
 pub const HOST: &str = "csdb.dk";
 pub const MOST_LIST: usize = 1 << 20;
@@ -125,7 +125,7 @@ fn plain(text: &str) -> String {
     let text = text.trim();
     match text.strip_prefix("<![CDATA[").and_then(|t| t.strip_suffix("]]>")) {
         Some(text) => text.into(),
-        None => luneo_beam_classic::mime::strip(text),
+        None => flyback_classic::mime::strip(text),
     }
 }
 

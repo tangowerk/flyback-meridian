@@ -7,7 +7,7 @@ use crate::{
     name::{self, New, Short},
 };
 use alloc::{string::String, vec, vec::Vec};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 pub const SECTOR: usize = 512;
 /// Heads and sectors of a track, as the BIOS counts them up to 1024 cylinders.

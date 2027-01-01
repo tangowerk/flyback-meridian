@@ -14,8 +14,8 @@ use crate::{
     work::{Ctx, Res, says},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_classic::{is_host, text::{decode, line as shown}, tftp::{self, Packet}, whois};
-use luneo_beam_home::{Fault, News, SocketAddrV4, Way, is_outside};
+use flyback_classic::{is_host, text::{decode, line as shown}, tftp::{self, Packet}, whois};
+use flyback_home::{Fault, News, SocketAddrV4, Way, is_outside};
 
 const FINGER: u16 = 79;
 /// Nobody has more to tell, and nobody may take longer.

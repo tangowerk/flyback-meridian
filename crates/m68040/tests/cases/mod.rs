@@ -5,8 +5,8 @@
 
 #![allow(dead_code)]
 
-use luneo_beam_m68040::float::Float;
-use luneo_beam_m68040::{After, Bus, Cpu, Map};
+use flyback_m68040::float::Float;
+use flyback_m68040::{After, Bus, Cpu, Map};
 
 /// Where the image has what.
 pub const SLOTS: u32 = 0x10_0000;
@@ -956,7 +956,7 @@ pub fn run(mem: Vec<u8>) -> Vec<u8> {
     // Each case runs once: so all of them are translated at once.
     #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
     {
-        cpu.translate_into(luneo_beam_m68040::Zone::of_linux(1 << 21));
+        cpu.translate_into(flyback_m68040::Zone::of_linux(1 << 21));
         cpu.translate_after(1);
     }
     cpu.reset();

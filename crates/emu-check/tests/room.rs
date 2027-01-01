@@ -2,7 +2,7 @@
 
 /// The kernel's own heap, for the thread that is in the room: whether there is enough depends on where things are, not only on how much it is.
 mod inside {
-    use luneo_beam_heap::Heap;
+    use flyback_heap::Heap;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
     use std::ptr::{NonNull, null_mut};
@@ -57,12 +57,12 @@ mod inside {
     }
 }
 
-use luneo_beam_app::{BLOCK, MADE, SMALL_ROOM};
-use luneo_beam_emu::answer::{Answer, Bytes, MOST_STATE, Report};
-use luneo_beam_emu::ask::{Ask, Look, Start};
-use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew, Input, JOURNAL, System, Told, Wish, all};
-use luneo_beam_emu_check::{roms, samples};
+use flyback_package::{BLOCK, MADE, SMALL_ROOM};
+use flyback_emu::answer::{Answer, Bytes, MOST_STATE, Report};
+use flyback_emu::ask::{Ask, Look, Start};
+use flyback_emu::desk::{Desk, Host};
+use flyback_emu::{Alone, Crew, Input, JOURNAL, System, Told, Wish, all};
+use flyback_emu_check::{roms, samples};
 use std::cell::Cell;
 
 /// What a small room leaves to an app from a file: without its program, one block (crates/apps/small.ld), its data and the memory for code. One that is

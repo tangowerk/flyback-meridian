@@ -179,9 +179,9 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// One of [`luneo_beam_systems::DRIVE_SOUNDS`].
+    /// One of [`flyback_systems::DRIVE_SOUNDS`].
     pub fn set_level(&mut self, level: usize) {
-        self.level = level.min(luneo_beam_systems::DRIVE_SOUNDS.len() - 1);
+        self.level = level.min(flyback_systems::DRIVE_SOUNDS.len() - 1);
     }
 
     pub fn set_rate(&mut self, rate: u32) {

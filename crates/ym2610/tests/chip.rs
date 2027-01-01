@@ -1,7 +1,7 @@
 //! Notes, times and levels as the manual gives them.
 
-use luneo_beam_ym2610::Ym2610;
-use luneo_beam_ym2610::state::{Keep, Keeper};
+use flyback_ym2610::Ym2610;
+use flyback_ym2610::state::{Keep, Keeper};
 
 const RATE: f64 = 8e6 / 144.0;
 

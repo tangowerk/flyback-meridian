@@ -22,7 +22,7 @@ scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and
 scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
 scripts/pc-tools.sh DIR     # flyback, the program for the PC, as a static one for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
-cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
+cargo run --release -p flyback-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
 
 QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sockets: `scripts/usb-qemu-test.py` tries the USB driver by itself, and all else of these needs a real Pi. A new kernel starts there with `scripts/ota.sh run ADDRESS`, signed with [a key of yours](updates.md#your-own-kernels).
@@ -34,8 +34,8 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
 | `crates/proto` | the [protocol](protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
-| `crates/saver` | the screen savers, any line of any picture by itself; `cargo run --release -p luneo-beam-saver --example render DIR` writes pictures |
-| `crates/beam`, `crates/term` | the own system: what its parts know of each other, and its screen, plain computation |
+| `crates/saver` | the screen savers, any line of any picture by itself; `cargo run --release -p flyback-saver --example render DIR` writes pictures |
+| `crates/home`, `crates/term` | the own system: what its parts know of each other, and its screen, plain computation |
 | `crates/post` | the words and columns of what the device tells about itself after the start |
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
@@ -59,7 +59,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
 | `crates/memory` | copying and comparing memory, fast on the Pi's processor |
 | `crates/tool` | `flyback`, the program for the PC: `flyback update`, and `flyback app` for those who [write an app](apps.md) or a [program for the shell](tools.md) |
-| `crates/beam-app`, `examples/hello-app` | what an app links, how several processors share its work, and one to begin with: not under Beam's GPL |
+| `crates/flyback-app`, `examples/hello-app` | what an app links, how several processors share its work, and one to begin with: not under Beam's GPL |
 | `crates/shadow` | shadow plays in real time, for apps: solids of which only the outline is seen, joints, cloth and hair, smooth edges, and a synthesiser; nothing of Beam itself needs it |
 | `fan` | fan works, which aren't Beam's: an app each with a notice of its own; neither the image nor `programs.zip` has them, and no build or test needs the folder |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |

@@ -2,7 +2,7 @@
 
 mod common;
 use common::{FREE, Table, moves, story, zork};
-use luneo_beam_story::{Key, Player, Want};
+use flyback_story::{Key, Player, Want};
 
 #[test]
 fn saves_under_a_name_and_loads() {

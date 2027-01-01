@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-smb"
+name = "flyback-smb"
 description = "Storage of other computers for the shell of the luneo-beam receiver: a client for SMB 2.1 to 3.1.1, without sockets"
 version.workspace = true
 edition.workspace = true
@@ -12,5 +12,5 @@ ctr = "0.10"
 getrandom = "0.4"
 ghash = "0.6"
 hmac = "0.13"
-luneo-beam-home = { path = "../beam" }
+flyback-home = { path = "../home" }
 sha2 = { version = "0.11", default-features = false }

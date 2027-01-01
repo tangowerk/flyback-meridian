@@ -9,8 +9,8 @@ use crate::{
     work::{Ctx, Found, Out, Res, pause, says},
 };
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
-use luneo_beam_home::{Fault, Ink};
-use luneo_beam_zip::{self as zip, Entry, Look, Stream};
+use flyback_home::{Fault, Ink};
+use flyback_zip::{self as zip, Entry, Look, Stream};
 
 /// Of the .zip, at once.
 const PIECE: usize = 64 << 10;

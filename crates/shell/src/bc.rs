@@ -8,7 +8,7 @@ use crate::{
 };
 use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 use core::{cmp::Ordering, future::{Future, poll_fn}, mem::{replace, take}, pin::pin};
-use luneo_beam_home::Ink;
+use flyback_home::Ink;
 
 /// Nine digits each, the last ones first, without zeros at the end.
 type Digits = Vec<u32>;

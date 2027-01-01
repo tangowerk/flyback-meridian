@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-pc"
+name = "flyback-pc"
 description = "IBM PC with a 486, VGA and a hard disk, without the standard library"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-modem = { path = "../modem" }
-luneo-beam-pc486 = { path = "../pc486" }
-luneo-beam-opl3 = { path = "../opl3" }
+flyback-modem = { path = "../modem" }
+flyback-pc486 = { path = "../pc486" }
+flyback-opl3 = { path = "../opl3" }
 libm = "0.2"
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
 

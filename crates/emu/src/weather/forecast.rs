@@ -2,7 +2,7 @@
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
 
-use luneo_beam_web::{Json, Url, encode, plain};
+use flyback_web::{Json, Url, encode, plain};
 
 pub const HOUR: u64 = 3600;
 pub const DAY: u64 = 24 * HOUR;

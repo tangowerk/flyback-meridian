@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-tune"
+name = "flyback-tune"
 description = "Plays tracker modules, XM and MOD, for the start screen and the music player of luneo-beam"
 version.workspace = true
 edition.workspace = true

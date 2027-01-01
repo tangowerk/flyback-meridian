@@ -6,10 +6,10 @@
 use super::{Asking, Play, Stage, files};
 use crate::{card::{Shelf, User}, println, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use beam_app::reach::{self, Reach};
+use flyback_app::reach::{self, Reach};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{self as emu, System, Told, Wish};
-use luneo_beam_home::{Gift, Given, Kind, Waiting};
+use flyback_emu::{self as emu, System, Told, Wish};
+use flyback_home::{Gift, Given, Kind, Waiting};
 
 /// After a no.
 const CALM_US: u64 = 10_000_000;

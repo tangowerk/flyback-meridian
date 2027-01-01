@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_shadow::curve::{closed, disc};
-use luneo_beam_shadow::math::{Dice, P2, TAU, V3, cos, drift, floor, p2, sin, v3};
-use luneo_beam_shadow::sheet::{Ink, Sheet};
-use luneo_beam_shadow::solid::{Camera, Frame};
+use flyback_shadow::curve::{closed, disc};
+use flyback_shadow::math::{Dice, P2, TAU, V3, cos, drift, floor, p2, sin, v3};
+use flyback_shadow::sheet::{Ink, Sheet};
+use flyback_shadow::solid::{Camera, Frame};
 
 /// The picture with a bit around it.
 pub const EDGE: P2 = p2(2.3, 1.8);

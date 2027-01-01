@@ -5,7 +5,7 @@ mod house;
 
 use chip::{pad::Pad, typist::{self, Quirk, Typist}};
 use house::House;
-use luneo_beam_bluetooth::{Bond, Error, Kind, News, Proof, Wish};
+use flyback_bluetooth::{Bond, Error, Kind, News, Proof, Wish};
 
 const ADDRESS: [u8; 6] = [0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6];
 const KEYBOARD: [u8; 3] = [0x40, 0x25, 0];

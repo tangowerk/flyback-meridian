@@ -3,7 +3,7 @@
 mod common;
 
 use common::{BOTH, NOW, Pair, ask, engine, server};
-use luneo_beam_secure::{MOST_CALLS, PIECE, Stage, What, Why};
+use flyback_secure::{MOST_CALLS, PIECE, Stage, What, Why};
 use ring::digest::{SHA256, digest};
 
 #[test]

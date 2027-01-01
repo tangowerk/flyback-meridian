@@ -15,8 +15,8 @@ use core::cell::UnsafeCell;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use core::task::Poll;
-use luneo_beam_home::{Answer, Fault, Look, Task};
-use luneo_beam_process::{BASE, Begin, End, Error, Host, Next, PLACES, Process, Reply, Rights, Trap, UNIT};
+use flyback_home::{Answer, Fault, Look, Task};
+use flyback_process::{BASE, Begin, End, Error, Host, Next, PLACES, Process, Reply, Rights, Trap, UNIT};
 
 /// So many at once, for a long pipe.
 const MOST: usize = 8;
@@ -447,4 +447,4 @@ fn free(tool: Tool) {
     USED.fetch_sub(n, Relaxed);
 }
 
-const _: () = assert!(BASE == luneo_beam_app::BASE && UNITS <= u16::MAX as usize && PLACES * UNIT <= 1 << 30);
+const _: () = assert!(BASE == flyback_package::BASE && UNITS <= u16::MAX as usize && PLACES * UNIT <= 1 << 30);

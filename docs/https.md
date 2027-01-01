@@ -73,9 +73,9 @@ rustls, ring and the roots are pinned to the last digit in `crates/tls/Cargo.tom
 
 1. Read its release notes. For ring: `vendor/ring/README.md`, the same version in `vendor/ring`, `crates/tls` and `crates/https`.
 2. `cargo update` in the root and in `crates/https`, both lock files belong into the commit.
-3. `cargo test -p luneo-beam-tls`: made-up chains with one fault each, damaged and cut-off records, a server that is OpenSSL, and what ring calculates against what OpenSSL does. `scripts/arm-test.sh`
+3. `cargo test -p flyback-tls`: made-up chains with one fault each, damaged and cut-off records, a server that is OpenSSL, and what ring calculates against what OpenSSL does. `scripts/arm-test.sh`
    runs the same with the code that the Pi takes.
-4. `cargo run -p luneo-beam-tls --example look -- badssl.com expired.badssl.com wrong.host.badssl.com ...`: real servers, from the PC.
+4. `cargo run -p flyback-tls --example look -- badssl.com expired.badssl.com wrong.host.badssl.com ...`: real servers, from the PC.
 5. `scripts/qemu-test.py https`: the helper in its cage, also one that crashes.
 
 What is offered, and in which order, is said in `provider.rs`. Raise the roots before every release.

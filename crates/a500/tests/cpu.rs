@@ -1,6 +1,6 @@
 //! What the vectors don't have: interrupts, tracing, STOP, errors in errors.
 
-use luneo_beam_a500::cpu::{Bus, Cpu};
+use flyback_a500::cpu::{Bus, Cpu};
 
 struct Board {
     memory: Vec<u8>,

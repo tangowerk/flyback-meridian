@@ -2,8 +2,8 @@
 //! `scripts/arm-test.sh` does that on other computers.
 #![cfg(all(target_arch = "aarch64", target_os = "linux"))]
 
-use luneo_beam_keep::Keeper;
-use luneo_beam_m68040::{After, Bus, Cpu, Map, Zone};
+use flyback_keep::Keeper;
+use flyback_m68040::{After, Bus, Cpu, Map, Zone};
 
 const BYTES: u32 = 0x40000;
 /// A little before the end of a page.

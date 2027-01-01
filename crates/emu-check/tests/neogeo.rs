@@ -1,8 +1,8 @@
 //! The Neo Geo with a board and a cartridge of our own, which reach it in pieces as on the Pi: loading, picture, states, batteries, and what it
 //! says if something is wrong.
 
-use luneo_beam_emu::{Core, Crew, Emulator, Error, Game, Input, Job, Pad, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::neogeo::{board, busy, cartridge, plain, zip};
+use flyback_emu::{Core, Crew, Emulator, Error, Game, Input, Job, Pad, Progress, Roms, System, Told, Wish};
+use flyback_emu_check::neogeo::{board, busy, cartridge, plain, zip};
 
 fn start(changes: Option<&[u8]>) -> Emulator {
     start_as(changes, &[])
@@ -174,7 +174,7 @@ fn looks_ahead_and_comes_back() {
         }
         let mut mark = Vec::new();
         assert!(other.mark(&mut mark));
-        (0..1 + i % 2).for_each(|_| other.run_ahead(&input, &luneo_beam_emu::Alone));
+        (0..1 + i % 2).for_each(|_| other.run_ahead(&input, &flyback_emu::Alone));
         other.back_to(&mark).unwrap();
         let mut again = Vec::new();
         assert!(other.mark(&mut again) && again == mark, "{i}: another mark");
@@ -242,5 +242,5 @@ fn says_what_is_wrong() {
 #[test]
 fn the_kernel_has_what_nobody_brings() {
     // The shell has those that are texts.
-    System::ALL.iter().for_each(|s| assert_eq!(luneo_beam_emu::built_in(*s).is_some() || s.is_text(), s.is_built_in(), "{s:?}"));
+    System::ALL.iter().for_each(|s| assert_eq!(flyback_emu::built_in(*s).is_some() || s.is_text(), s.is_built_in(), "{s:?}"));
 }

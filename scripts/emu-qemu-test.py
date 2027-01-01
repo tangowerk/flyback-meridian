@@ -20,7 +20,7 @@ def build():
     subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "--manifest-path", ROOT / "crates/emu-check/bare/Cargo.toml",
                     "--target-dir", ROOT / "target", "--target", TARGET], check=True,
                    env=os.environ | {"CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS": flags})
-    return ROOT / f"target/{TARGET}/release/luneo-beam-emu-check-bare"
+    return ROOT / f"target/{TARGET}/release/flyback-emu-check-bare"
 
 
 def run(kernel, number):

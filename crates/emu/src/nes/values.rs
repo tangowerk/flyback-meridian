@@ -1,6 +1,6 @@
 //! What is in a NES's processor and chips.
 
-use luneo_beam_nes::Nes as Core;
+use flyback_nes::Nes as Core;
 
 use super::Nes;
 use crate::inside::{Value, Values};

@@ -10,8 +10,8 @@ use core::mem::take;
 
 use alloc::{format, string::{String, ToString}, vec::Vec, boxed::Box};
 
-use luneo_beam_proto::Mode;
-use luneo_beam_quadra::{Asked, DRIVES, HEIGHT, Quadra, RATE, TICKS, WIDTH};
+use flyback_proto::Mode;
+use flyback_quadra::{Asked, DRIVES, HEIGHT, Quadra, RATE, TICKS, WIDTH};
 
 use crate::answer::MOST_STATE;
 use crate::hard::{self, Image, SECTOR};

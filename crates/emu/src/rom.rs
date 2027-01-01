@@ -3,7 +3,7 @@
 use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 
 use crate::{Rom, System, sum};
-use luneo_beam_systems::has_ending;
+use flyback_systems::has_ending;
 
 /// The ROMs there are, of all systems.
 #[derive(Clone, Default)]

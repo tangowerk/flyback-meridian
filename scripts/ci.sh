@@ -29,7 +29,7 @@ test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
     # Code that only ARM compiles, which clippy on a PC never sees.
-    cargo clippy --locked --target aarch64-unknown-linux-musl --tests -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-m68040 -p luneo-beam-emu-check -p luneo-beam-memory -- -D warnings
+    cargo clippy --locked --target aarch64-unknown-linux-musl --tests -p flyback-jit -p flyback-pc486 -p flyback-m68040 -p flyback-emu-check -p flyback-memory -- -D warnings
     cargo test --manifest-path vendor/sunset/chacha/Cargo.toml --target-dir target/vendor
     scripts/licenses.py target/licenses.txt
     scripts/licenses.py --pc target/licenses-pc.txt
@@ -53,7 +53,7 @@ image)
     scripts/sdcard.sh
     cp target/kernel8.img target/licenses.txt target/showcase.zip "$out/"
     # Built for the image just now. In one file: GitHub takes none whose name ends with .app.
-    apps=$(cargo run --quiet --release --package luneo-beam-tool -- update apps)
+    apps=$(cargo run --quiet --release --package flyback-tool -- update apps)
     (cd target/apps && zip -q -9 "$out/apps.zip" $(printf '%s.app ' $apps))
     # Rogue, the C compiler and the games for the Vectrex of the image, for cards that are there already, and the sources that their licences want beside them.
     scripts/programs-check.py target/programs.zip

@@ -1,7 +1,7 @@
 //! SSH for the one shell: a terminal shows its transcript and gives it keys, and a single line gets its words back as text. Who may
 //! come in is decided at the device (`Door`). Nothing here waits, and nothing knows of sockets: whoever has them is a `Wire`.
 //!
-//! By hand on a PC: `cargo run -p luneo-beam-remote --example serve`.
+//! By hand on a PC: `cargo run -p flyback-remote --example serve`.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
@@ -24,9 +24,9 @@ mod view;
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use line::{Line, Wants};
-use luneo_beam_home::{Door, Known, World};
-use luneo_beam_record::{Answer, Ask};
-use luneo_beam_shell::{Key, Shell};
+use flyback_home::{Door, Known, World};
+use flyback_record::{Answer, Ask};
+use flyback_shell::{Key, Shell};
 use store::Store;
 use terminal::Decoder;
 use queue::Queue;
@@ -34,7 +34,7 @@ use view::View;
 
 pub use caller::{Caller, State};
 pub use control::{Control, Stage};
-pub use luneo_beam_control::{Hands, Scene, Step};
+pub use flyback_control::{Hands, Scene, Step};
 pub use keys::print;
 
 /// The usual one for SSH.

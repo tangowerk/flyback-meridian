@@ -3,7 +3,7 @@ mod chip;
 use chip::{Line, PATCH, run};
 use std::rc::Rc;
 
-use luneo_beam_bluetooth::{About, Around, Error, Kind, Packets, Radio, own_address, scan, start};
+use flyback_bluetooth::{About, Around, Error, Kind, Packets, Radio, own_address, scan, start};
 
 const ADDRESS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
 fn try_start(line: &Line, patch: &[u8]) -> Result<About, Error> {

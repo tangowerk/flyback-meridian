@@ -3,8 +3,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Page, Tick};
-use luneo_beam_shell::Key;
+use flyback_home::{Page, Tick};
+use flyback_shell::Key;
 
 fn desk(columns: usize) -> Desk {
     let mut d = Desk::new(Fake::new(), "/home", columns);

@@ -1,10 +1,10 @@
 //! The maid, her knives, and a clock that stands still when she wants it to.
 
-use luneo_beam_shadow::body::Pose;
-use luneo_beam_shadow::cloth::Air;
-use luneo_beam_shadow::math::{Dice, Place, TAU, V3, cos, floor, hit, leave, mix, part, sin, smooth, swing, v3};
-use luneo_beam_shadow::sheet::{Ink, Sheet};
-use luneo_beam_shadow::solid::{Camera, limb};
+use flyback_shadow::body::Pose;
+use flyback_shadow::cloth::Air;
+use flyback_shadow::math::{Dice, Place, TAU, V3, cos, floor, hit, leave, mix, part, sin, smooth, swing, v3};
+use flyback_shadow::sheet::{Ink, Sheet};
+use flyback_shadow::solid::{Camera, limb};
 
 use crate::dance;
 use crate::figure::{Figure, Who};

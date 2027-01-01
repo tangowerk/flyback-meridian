@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-home"
+name = "flyback-home"
 description = "What the shell, the files and the screen of luneo-beam's own system know of each other"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-beam-app = { path = "../beam-app", default-features = false }
-luneo-beam-process = { path = "../process" }
-luneo-beam-synth = { path = "../synth" }
+flyback-app = { path = "../flyback-app", default-features = false }
+flyback-process = { path = "../process" }
+flyback-synth = { path = "../synth" }

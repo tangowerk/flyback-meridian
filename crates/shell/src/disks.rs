@@ -10,7 +10,7 @@ use crate::{
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Format, Divide, Ink, Media};
+use flyback_home::{Format, Divide, Ink, Media};
 
 const ERASE: &[&str] = &["Not now", "Go on"];
 /// What the small partition is called that `format N system` makes, see crates/storage.
@@ -29,7 +29,7 @@ fn contents(m: &Media) -> String {
     if m.volumes.is_empty() {
         return "nothing that is known here".into();
     }
-    let one = |v: &luneo_beam_home::Volume| match (v.name.as_str(), v.kind.as_str()) {
+    let one = |v: &flyback_home::Volume| match (v.name.as_str(), v.kind.as_str()) {
         ("", "") => "nothing that is known here".to_string(),
         ("", kind) => format!("{kind}, {}", text::size(v.bytes)),
         (name, kind) => format!("{name} ({kind}, {})", text::size(v.bytes)),

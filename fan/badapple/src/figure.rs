@@ -3,11 +3,11 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_shadow::body::{Joints, Pose};
-use luneo_beam_shadow::cloth::{Air, Skirt, Strand};
-use luneo_beam_shadow::math::{Dice, Place, TAU, V3, cos, mix, part, sin, smooth, sqrt, v3};
-use luneo_beam_shadow::sheet::{Ink, Sheet};
-use luneo_beam_shadow::solid::{Blob, Camera, cloth, hull, limb};
+use flyback_shadow::body::{Joints, Pose};
+use flyback_shadow::cloth::{Air, Skirt, Strand};
+use flyback_shadow::math::{Dice, Place, TAU, V3, cos, mix, part, sin, smooth, sqrt, v3};
+use flyback_shadow::sheet::{Ink, Sheet};
+use flyback_shadow::solid::{Blob, Camera, cloth, hull, limb};
 
 use crate::props;
 

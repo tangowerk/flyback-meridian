@@ -7,7 +7,7 @@ use crate::{
     work::{Found, Res, Tag, Thing, pause},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Entry, Ink, Kind, Zone};
+use flyback_home::{Entry, Ink, Kind, Zone};
 
 /// So many at once: a whole folder, however large it is, and what is left of those around it.
 const MOST_NAMES: usize = 70_000;

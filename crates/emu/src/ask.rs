@@ -1,10 +1,10 @@
-//! What a guest is asked, as bytes. What an app of somebody else is asked as well is in crates/beam-app, `ask.rs`, and this has to be the same byte by
+//! What a guest is asked, as bytes. What an app of somebody else is asked as well is in crates/flyback-app, `ask.rs`, and this has to be the same byte by
 //! byte (its tests/same.rs): here systems and ROMs are those of our own lists, there names and numbers.
 
 use alloc::vec::Vec;
 
-pub use beam_app::ask::{CanGoBack, Look, MOST_READ, Ran, Run};
-use beam_app::ask::{many, maybe, put_maybe, slice, text};
+pub use flyback_app::ask::{CanGoBack, Look, MOST_READ, Ran, Run};
+use flyback_app::ask::{many, maybe, put_maybe, slice, text};
 
 use crate::answer::{Answer, Bytes, all_roms, put_slice};
 use crate::{Input, Rom, Roms, System, Told};

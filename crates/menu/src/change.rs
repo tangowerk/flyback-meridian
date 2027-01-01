@@ -2,7 +2,7 @@
 
 use crate::view::Text;
 use core::fmt::Write;
-use luneo_beam_proto::Mode;
+use flyback_proto::Mode;
 
 /// A tube needs a moment for a new signal, and swallows what is there meanwhile.
 const SETTLE_US: u64 = 1_000_000;

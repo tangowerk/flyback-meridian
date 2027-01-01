@@ -7,8 +7,8 @@
 //! With a picture come cores 2 and 3, as many as x2 says, in the same way but without a question: x0 is 0, and x1 their number. They help until
 //! the answer is there, and leave with `svc #0`, too.
 //!
-//! x3 says where the heap has to end if the room is a small one (`luneo_beam_app::SMALL_ROOM`), else it is 0. Only an app whose head says that it
-//! can live there gets one: `luneo_beam_app::SMALL`.
+//! x3 says where the heap has to end if the room is a small one (`flyback_package::SMALL_ROOM`), else it is 0. Only an app whose head says that it
+//! can live there gets one: `flyback_package::SMALL`.
 //!
 //! `svc #2` lets the graphics chip draw and comes back: only for an app that says so (`About::draws`), and only while it makes a picture. The kernel's
 //! `chip.rs` says how.
@@ -25,11 +25,11 @@ use core::ops::Range;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use linked_list_allocator::LockedHeap;
-use luneo_beam_app::{BASE, MADE, PICTURE, PICTURES};
-use luneo_beam_emu::desk::{Desk, Host};
-use beam_app::Calls;
-use luneo_beam_emu::{Chip, Crew, Draw, Job, Zone};
-pub use luneo_beam_emu::{Core, Known, System};
+use flyback_package::{BASE, MADE, PICTURE, PICTURES};
+use flyback_emu::desk::{Desk, Host};
+use flyback_app::Calls;
+use flyback_emu::{Chip, Crew, Draw, Job, Zone};
+pub use flyback_emu::{Core, Known, System};
 
 /// The program of a machine: `app!(System::Ringlet, Core::RINGLET);`
 #[macro_export]
@@ -188,7 +188,7 @@ impl Host for Here {
 
     /// A large room is four times one in the kernel.
     fn for_marks(&self) -> usize {
-        if is_small() { luneo_beam_emu::desk::RING } else { MARKS }
+        if is_small() { flyback_emu::desk::RING } else { MARKS }
     }
 
     fn crew(&self) -> &dyn Crew {

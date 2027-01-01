@@ -1,10 +1,10 @@
 //! What a script lets the device do while it is recorded: one thing in a line, one after the other.
 
 use crate::{Result, is_stopped};
-use luneo_beam_control::Scene;
-use luneo_beam_mcp::{link::Beam, tools};
-use luneo_beam_term::font::{COUNT, DOTS, Font, SPACE, index};
-use luneo_beam_term::GROUND;
+use flyback_control::Scene;
+use flyback_mcp::{link::Beam, tools};
+use flyback_term::font::{COUNT, DOTS, Font, SPACE, index};
+use flyback_term::GROUND;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 

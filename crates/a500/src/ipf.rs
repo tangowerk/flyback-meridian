@@ -786,7 +786,7 @@ mod tests {
         (found, good)
     }
 
-    /// `IPF=FOLDER cargo test --release -p luneo-beam-a500 collection -- --ignored --nocapture` reads all files there and counts their sectors.
+    /// `IPF=FOLDER cargo test --release -p flyback-a500 collection -- --ignored --nocapture` reads all files there and counts their sectors.
     #[test]
     #[ignore = "needs files that aren't here"]
     fn collection() {

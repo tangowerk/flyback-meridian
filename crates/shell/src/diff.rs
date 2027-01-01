@@ -8,7 +8,7 @@ use crate::{
     work::{Ctx, Found, Res},
 };
 use alloc::{collections::{BTreeMap, btree_map}, format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Entry, Kind};
+use flyback_home::{Entry, Kind};
 
 /// Lines, and bytes, of a text.
 const MOST_LINES: usize = 10_000;

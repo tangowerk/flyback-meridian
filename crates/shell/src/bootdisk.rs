@@ -10,7 +10,7 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Where, places};
+use flyback_home::{Where, places};
 
 /// What stays with the system wherever the home is, except of the keys and all that lets somebody in.
 const FOLDERS: [&str; 3] = ["/apps", places::FIRMWARE, places::LICENSES];

@@ -1,6 +1,6 @@
 //! Controllers of several makers, by the reports that are publicly described: nobody had these devices in hand here.
 
-use luneo_beam_usb::{Buttons as B, Kind, Pad, Protocol, Reader, Stick};
+use flyback_usb::{Buttons as B, Kind, Pad, Protocol, Reader, Stick};
 
 const HID: Kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0, country: 0 };
 

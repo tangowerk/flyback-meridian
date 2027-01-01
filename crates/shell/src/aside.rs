@@ -12,7 +12,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::{cell::RefCell, task::{Context, Poll}};
-use luneo_beam_home::{Ink, World};
+use flyback_home::{Ink, World};
 
 /// So many may stand still: each has its memory, and nobody keeps more of them in mind.
 pub const MOST: usize = 4;

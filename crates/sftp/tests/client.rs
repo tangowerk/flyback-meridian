@@ -1,4 +1,4 @@
-use luneo_beam_sftp::*;
+use flyback_sftp::*;
 use std::{
     io::{Read, Write},
     process::{Child, Command, Stdio},

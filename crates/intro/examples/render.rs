@@ -1,5 +1,5 @@
 //! Renders the start screen to `DIR/WIDTHxHEIGHT-FRAME.ppm` and the music to `DIR/tune.wav`: render DIR
-use luneo_beam_intro::{Music, Scene, Sound, Spectrum};
+use flyback_intro::{Music, Scene, Sound, Spectrum};
 
 fn main() -> std::io::Result<()> {
     let dir = std::env::args().nth(1).expect("render DIR");

@@ -4,9 +4,9 @@
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 
-use luneo_beam_neogeo::board::Bios;
-use luneo_beam_neogeo::cart::{Cart, Part, Target};
-use luneo_beam_zip::{Entry, Fault, Look, Stream};
+use flyback_neogeo::board::Bios;
+use flyback_neogeo::cart::{Cart, Part, Target};
+use flyback_zip::{Entry, Fault, Look, Stream};
 
 use crate::wish::{MOST, Told, Wish};
 

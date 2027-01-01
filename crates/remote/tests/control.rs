@@ -3,9 +3,9 @@
 mod common;
 
 use common::Fake;
-use luneo_beam_control::{Answer, Ask, Nonsense, take, unpack};
-use luneo_beam_home::{Known, World};
-use luneo_beam_remote::{Control, Scene, Stage, Step};
+use flyback_control::{Answer, Ask, Nonsense, take, unpack};
+use flyback_home::{Known, World};
+use flyback_remote::{Control, Scene, Stage, Step};
 use std::cell::Cell;
 
 struct Desk {

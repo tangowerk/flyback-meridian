@@ -2,9 +2,9 @@
 
 use super::{Input, KB, MB};
 use crate::Target;
-use luneo_beam_pictures::{Decoder, Goal, look};
-use luneo_beam_tune::make::{Sheet, Voice, cell};
-use luneo_beam_tune::{Loop, Player, Song};
+use flyback_pictures::{Decoder, Goal, look};
+use flyback_tune::make::{Sheet, Voice, cell};
+use flyback_tune::{Loop, Player, Song};
 use std::sync::Arc;
 
 pub const ALL: &[Target] = &[

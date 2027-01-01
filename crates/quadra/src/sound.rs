@@ -1,7 +1,7 @@
 //! The sound chip: two queues for 1024 samples, left and right, played 22257 times a second. They are fed with bytes around 80, or with
 //! 16 bits and a sign at places of their own, as the Sound Manager 3 does.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 

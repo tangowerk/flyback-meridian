@@ -3,12 +3,12 @@
 
 use crate::{audio::{self, Audio}, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::{POINTER_US, is_column}, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
 use alloc::boxed::Box;
-use luneo_beam_home::{BarSpot, Event, Tick};
-use luneo_beam_menu::{Along, Button, Pace, Push};
-use luneo_beam_remote::{Remote, Scene, Stage};
-use luneo_beam_usb::{Key, Way};
-use luneo_beam_saver::Saver;
-use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Seat, Shell, next_seat};
+use flyback_home::{BarSpot, Event, Tick};
+use flyback_menu::{Along, Button, Pace, Push};
+use flyback_remote::{Remote, Scene, Stage};
+use flyback_usb::{Key, Way};
+use flyback_saver::Saver;
+use flyback_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Seat, Shell, next_seat};
 
 /// Once on each card, as text that comes in slowly isn't for everybody.
 const SLOW: &str = "Text comes in at 300 baud, as on a terminal of the 70s. Any key shows the rest at once, baud off ends it for good.";
@@ -50,9 +50,9 @@ pub struct Front {
     large: bool,
     moved: u64,
     /// Whether the mouse holds a slider.
-    drag: Option<luneo_beam_home::Place>,
+    drag: Option<flyback_home::Place>,
     /// The text that is being marked with the button held.
-    marks: Option<luneo_beam_home::Place>,
+    marks: Option<flyback_home::Place>,
     /// Where the left button went down on the shell's text, as long as the pointer has hardly moved since.
     pressed: Option<(i32, i32)>,
     /// Where the pointer was last, also while it is hidden.

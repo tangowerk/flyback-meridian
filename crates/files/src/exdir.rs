@@ -8,7 +8,7 @@ use crate::exfat::{Cases, Chain, Shape};
 use crate::folder::{ENTRY, PER_BLOCK, dos_time, seconds};
 use crate::{Device, Result};
 use alloc::{boxed::Box, rc::Rc, string::String, vec, vec::Vec};
-use luneo_beam_home::{Fault, Zone};
+use flyback_home::{Fault, Zone};
 
 pub(crate) type Raw = [u8; ENTRY];
 

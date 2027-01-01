@@ -16,7 +16,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     chosen, controls = sys.argv[2:3] or make.EFFECTS, sys.argv[3:]
     root = make.GPU.parent.parent
-    subprocess.run(["cargo", "build", "-q", "--release", "-p", "luneo-beam-gpu", "--example", "texture"], check=True, cwd=root)
+    subprocess.run(["cargo", "build", "-q", "--release", "-p", "flyback-gpu", "--example", "texture"], check=True, cwd=root)
     texture = root / "target/release/examples/texture"
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)

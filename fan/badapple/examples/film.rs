@@ -2,7 +2,7 @@
 //!   film sheet FILE.ppm FROM TO COUNT [COLUMNS]   pictures in a row, times in bars
 //!   film raw FROM TO RATE                         pictures as they are, to a pipe: rgb24, 720 x 576
 use badapple::{play::Play, score::BAR};
-use luneo_beam_shadow::Hands;
+use flyback_shadow::Hands;
 use std::io::Write;
 use std::sync::Mutex;
 

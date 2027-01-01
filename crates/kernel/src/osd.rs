@@ -1,4 +1,4 @@
-//! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
+//! The menu on the screen: keys in, settings to the card, the pages of `flyback-menu` over the picture.
 
 mod off;
 
@@ -18,16 +18,16 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
 use core::fmt::Write;
-use luneo_beam_games::{System, buttons::{BUTTONS, Does}};
-use luneo_beam_gpu::{demo, plain};
-use luneo_beam_home::{Bar, Ipv4Addr, Net, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
-use luneo_beam_shell::Standing;
-use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
-use luneo_beam_saver::Saver;
-use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
-use luneo_beam_signal::output::{Chosen, Output};
-use luneo_beam_synth::Level;
-use luneo_beam_usb::{Events, Hotkeys, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who, Whose};
+use flyback_games::{System, buttons::{BUTTONS, Does}};
+use flyback_gpu::{demo, plain};
+use flyback_home::{Bar, Ipv4Addr, Net, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
+use flyback_shell::Standing;
+use flyback_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
+use flyback_saver::Saver;
+use flyback_proto::{Desk, KeptNames, Mode, Remote, dither};
+use flyback_signal::output::{Chosen, Output};
+use flyback_synth::Level;
+use flyback_usb::{Events, Hotkeys, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who, Whose};
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
 const SAID_US: u64 = 700_000;
@@ -296,7 +296,7 @@ impl Keys {
     pub fn plug_pad(&self, who: Who) -> Option<usize> {
         let player = change(&self.players, |players| players.plug(who, time::micros()))?;
         self.seats.borrow_mut().plug(player, who.id, time::micros());
-        audio::tell(luneo_beam_synth::Event::ControllerIn);
+        audio::tell(flyback_synth::Event::ControllerIn);
         Some(player)
     }
 
@@ -328,7 +328,7 @@ impl Keys {
 
     pub fn unplug_pad(&self, player: usize) {
         self.person_plays(player, &Pad::default());
-        audio::tell(luneo_beam_synth::Event::ControllerOut);
+        audio::tell(flyback_synth::Event::ControllerOut);
         self.seats.borrow_mut().unplug(player, time::micros());
         change(&self.players, |players| players.unplug(player, time::micros(), |key, down| self.push(key, down)));
     }
@@ -577,7 +577,7 @@ impl Osd {
     }
 
     /// What an app hands over.
-    pub fn take_gift(&mut self) -> Option<luneo_beam_home::Gift> {
+    pub fn take_gift(&mut self) -> Option<flyback_home::Gift> {
         self.play.take_gift()
     }
 
@@ -612,7 +612,7 @@ impl Osd {
         self.play.seen.look(vsync, display);
     }
 
-    pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
+    pub fn picture_of(&self, id: u32) -> Option<Arc<flyback_home::Picture>> {
         self.play.picture_of(id)
     }
 
@@ -713,8 +713,8 @@ impl Osd {
         }
         let (who, mut count) = match self.play.counted(self.is_used()) {
             Some((who, count)) => (who, Count { gaps: audio.all_gaps, ..count }),
-            None if sender => (luneo_beam_menu::Who::Sender, picture.count),
-            None => (luneo_beam_menu::Who::Beam, Count::default()),
+            None if sender => (flyback_menu::Who::Sender, picture.count),
+            None => (flyback_menu::Who::Beam, Count::default()),
         };
         if self.menu.meter.is_due(who, display.signals(), now) {
             count.vsyncs = Tally { count: display.count(), last: now - display.since_vsync() };
@@ -755,7 +755,7 @@ impl Osd {
     }
 
     /// What the letters on its screen sound like.
-    pub fn manner(&self) -> luneo_beam_synth::Manner {
+    pub fn manner(&self) -> flyback_synth::Manner {
         self.menu.settings.manner
     }
 
@@ -832,7 +832,7 @@ impl Osd {
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
         self.count(sender, display, picture, audio, now);
-        self.play.keyboard = if self.typing().1 { beam_app::Layout::Us } else { beam_app::Layout::German };
+        self.play.keyboard = if self.typing().1 { flyback_app::Layout::Us } else { flyback_app::Layout::German };
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
         if core::mem::replace(&mut self.beam.apps_read, shelf.apps.times) != shelf.apps.times {
             self.beam.door.passes.apps = wants(shelf);
@@ -993,7 +993,7 @@ impl Osd {
         if self.menu.follow_mode(display.mode(), self.play.front(), !display.is_changing(), self.is_used(), now) {
             self.refresh = 0;
             if let Some(mode) = self.menu.told_mode() {
-                let [size, signal] = luneo_beam_menu::mode_words(mode).map(|t| String::from_utf8_lossy(t.bytes()).into_owned());
+                let [size, signal] = flyback_menu::mode_words(mode).map(|t| String::from_utf8_lossy(t.bytes()).into_owned());
                 println!("told: {size}, {signal}");
             }
         }
@@ -1171,7 +1171,7 @@ impl Osd {
         self.play.freeze();
         self.beam.receive(false);
         self.menu.hush();
-        self.type_in = Some(luneo_beam_shell::line_to_run(path));
+        self.type_in = Some(flyback_shell::line_to_run(path));
     }
 
     fn open_file(&mut self, path: &str) {
@@ -1313,8 +1313,8 @@ impl Osd {
         const MOST: i32 = 8;
         let turned = keys.wheel.take();
         let (up, down) = match self.play.system_shown() {
-            luneo_beam_games::System::Viewer => (0x4B, 0x4E),
-            luneo_beam_games::System::Player => (0x52, 0x51),
+            flyback_games::System::Viewer => (0x4B, 0x4E),
+            flyback_games::System::Player => (0x52, 0x51),
             _ => return self.notches = (0, 0),
         };
         if !keys.game.get() || self.menu.is_open() {
@@ -1352,7 +1352,7 @@ impl Osd {
         match event {
             Some(Event::Failed(why)) => self.menu.tell(format_args!("{why}"), time::micros()),
             Some(Event::Crashed(why)) => {
-                audio::tell(luneo_beam_synth::Event::Crash);
+                audio::tell(flyback_synth::Event::Crash);
                 self.menu.tell(format_args!("Crashed: {why}"), time::micros());
             }
             Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
@@ -1533,9 +1533,9 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
                 _ = keys.plug_pad(Who { socket: socket as u32, ..Who::default() });
             }
         }
-        let mut pad = Pad { buttons: luneo_beam_usb::Buttons(u32::from_le_bytes(*held)), ..Pad::default() };
+        let mut pad = Pad { buttons: flyback_usb::Buttons(u32::from_le_bytes(*held)), ..Pad::default() };
         if let Some(&[a, b, c, d, e, f, g, h, left, right]) = number.get(1..) {
-            let stick = |x, y| luneo_beam_usb::Stick { x: i16::from_le_bytes(x), y: i16::from_le_bytes(y) };
+            let stick = |x, y| flyback_usb::Stick { x: i16::from_le_bytes(x), y: i16::from_le_bytes(y) };
             pad = Pad::new(pad.buttons, stick([a, b], [c, d]), stick([e, f], [g, h]), [left, right]);
         }
         keys.update_pad(player, pad);
@@ -1588,11 +1588,11 @@ fn wants(shelf: &Shelf) -> Vec<Wants> {
 
 /// For the menu. What a person knows it by goes first: the name of its first volume.
 fn plugged(shelf: &Shelf) -> Vec<Usb> {
-    let of = |m: luneo_beam_storage::Media| {
+    let of = |m: flyback_storage::Media| {
         let first = m.volumes.iter().find(|v| !v.name.is_empty());
         let kind = first.or(m.volumes.first()).map_or("", |v| &v.kind);
         let name = first.map_or(&m.name, |v| &v.name);
-        Usb { number: m.number, name: if name.is_empty() { "USB disk".into() } else { name.clone() }, about: format!("{} {kind}", luneo_beam_shell::size(m.bytes)).trim_end().into(), ejects: first.is_some() }
+        Usb { number: m.number, name: if name.is_empty() { "USB disk".into() } else { name.clone() }, about: format!("{} {kind}", flyback_shell::size(m.bytes)).trim_end().into(), ejects: first.is_some() }
     };
     shelf.sticks.media().into_iter().map(of).collect()
 }

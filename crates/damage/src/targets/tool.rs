@@ -2,7 +2,7 @@
 
 use super::{Input, KB, MB};
 use crate::Target;
-use luneo_beam_process::{BASE, Begin, Entry, Host, Kind, Next, PLACES, Process, Reply, Rights, Trap, UNIT, Want};
+use flyback_process::{BASE, Begin, Entry, Host, Kind, Next, PLACES, Process, Reply, Rights, Trap, UNIT, Want};
 use std::collections::BTreeMap;
 
 pub const ALL: &[Target] = &[

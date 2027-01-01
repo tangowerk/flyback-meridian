@@ -1,5 +1,5 @@
 //! How good the pilot is and how hard the game: `curve [GAMES]`.
-use luneo_beam_ringlet::{Game, Held, world::OVER};
+use flyback_ringlet::{Game, Held, world::OVER};
 
 fn main() {
     let games = std::env::args().nth(1).map_or(200, |a| a.parse().unwrap());

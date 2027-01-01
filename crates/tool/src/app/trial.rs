@@ -7,9 +7,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use beam_app::answer::{Bytes, Report};
-use beam_app::ask::{Ask, Start};
-use luneo_beam_app::{BASE, BLOCK, PICTURE, PICTURES, Parts, Plan, ROOM, about::About};
+use flyback_app::answer::{Bytes, Report};
+use flyback_app::ask::{Ask, Start};
+use flyback_package::{BASE, BLOCK, PICTURE, PICTURES, Parts, Plan, ROOM, about::About};
 
 use super::Result;
 

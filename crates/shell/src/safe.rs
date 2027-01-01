@@ -10,7 +10,7 @@ use core::{
     future::poll_fn,
     task::Poll::{Pending, Ready},
 };
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 /// A file that somebody writes, as long as it is held. Two who begin it anew would each write into what the other has, so the second one hears of it;
 /// those who write behind its end share that.

@@ -1,15 +1,15 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
-use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Around, Button, Chip, Count, Device, Meter, Tally, Who, Opened, Near, Share, Clock, Facts, Folder, Item, Menu, Running, Saved, Settings, States, Usb};
-use luneo_beam_proto::{Mode, SceneNames};
-use luneo_beam_signal::adapter::Found;
-use luneo_beam_signal::output::{Chosen, Output, Why};
-use luneo_beam_home::bar::{Bar, Entry, Hanging, Kind, Sign};
-use luneo_beam_home::{Author, Caller, Passes, Question, Section, Sheet, Use, Wants};
-use luneo_beam_games::buttons::{Bind, Does, Layout};
-use luneo_beam_games::{Drives, Library, System};
-use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
+use flyback_gpu::{demo, plain};
+use flyback_menu::{Around, Button, Chip, Count, Device, Meter, Tally, Who, Opened, Near, Share, Clock, Facts, Folder, Item, Menu, Running, Saved, Settings, States, Usb};
+use flyback_proto::{Mode, SceneNames};
+use flyback_signal::adapter::Found;
+use flyback_signal::output::{Chosen, Output, Why};
+use flyback_home::bar::{Bar, Entry, Hanging, Kind, Sign};
+use flyback_home::{Author, Caller, Passes, Question, Section, Sheet, Use, Wants};
+use flyback_games::buttons::{Bind, Does, Layout};
+use flyback_games::{Drives, Library, System};
+use flyback_usb::{Buttons, Link, Pad, Seats, Stick};
 use std::{io::Write, sync::Mutex};
 
 /// Two controllers in use for 1.9 s, by radio with a hole in it; one that is let alone.
@@ -165,8 +165,8 @@ fn main() {
         let facts = Facts { pads: seats.all(), clock, around: &around, bar: name.contains("column").then_some(&bar), passes: match *name { "game-may" => &asks, "game-may-other" => &strange, "game-may-new" => &new, _ => &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
         let mut settings = Settings::default();
         if *name == "overlay-full" {
-            settings.set_place(mode, luneo_beam_proto::Place { x: 4, y: -2, wide: 15, high: -3 });
-            settings.set_shape(mode, luneo_beam_proto::Shape { left: 4, right: 6, pincushion: 3, trapezoid: -2, slant: 1, bow: -1, ..Default::default() });
+            settings.set_place(mode, flyback_proto::Place { x: 4, y: -2, wide: 15, high: -3 });
+            settings.set_shape(mode, flyback_proto::Shape { left: 4, right: 6, pincushion: 3, trapezoid: -2, slant: 1, bow: -1, ..Default::default() });
         }
         let mut menu = Menu::new(settings);
         menu.meter = meter;
@@ -187,7 +187,7 @@ fn main() {
         if *name == "told" {
             // As after a change, with a message and somebody from afar.
             menu.tell(format_args!("Goes on where you stopped"), 1_000_000);
-            menu.sign = Some(luneo_beam_menu::Sign { name: "pc".into(), waits: false, beside: None });
+            menu.sign = Some(flyback_menu::Sign { name: "pc".into(), waits: false, beside: None });
             menu.follow_mode(if mode == Mode::Hdmi720p50 { Mode::Hdmi480p60 } else { Mode::Hdmi720p50 }, None, true, false, 0);
             menu.follow_mode(mode, None, true, false, 0);
             menu.follow_mode(mode, None, true, false, 1_500_000);

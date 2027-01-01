@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Choice, Kind, Part, Place, World};
-use luneo_beam_shell::{Button, Key, Layout, Shell};
+use flyback_home::{Choice, Kind, Part, Place, World};
+use flyback_shell::{Button, Key, Layout, Shell};
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;

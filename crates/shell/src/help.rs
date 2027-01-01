@@ -9,7 +9,7 @@ use crate::{
     work::{Ctx, Res, Thing},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Line, Setting};
+use flyback_home::{Ink, Line, Setting};
 
 /// Letters of a name with some space behind it. What is longer has a line of its own.
 const WIDEST: usize = 14;

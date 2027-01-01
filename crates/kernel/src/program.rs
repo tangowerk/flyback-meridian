@@ -3,4 +3,4 @@
 #![no_std]
 #![no_main]
 
-use luneo_beam_kernel as _;
+use flyback_kernel as _;

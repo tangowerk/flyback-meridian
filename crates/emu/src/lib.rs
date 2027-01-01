@@ -2,7 +2,7 @@
 //! computation: no clock, no files, the same input always gives the same picture and sound, on the PC and on the Pi.
 //!
 //! ```
-//! use luneo_beam_emu::{Emulator, Error, Input, Roms, System};
+//! use flyback_emu::{Emulator, Error, Input, Roms, System};
 //!
 //! let (name, data) = ("game.prg", [0x01, 0x08, 0x60]);
 //! let mut roms = Roms::default();
@@ -21,7 +21,7 @@
 //! 2. A module here with a struct that is a [`Machine`]. For its folder it only says what it has (`Values` in inside.rs: memory,
 //!    folders of values, files of a disk) and gives itself in [`Machine::inside`]. The frame of its states is in state.rs.
 //! 3. Its `Core`, below, and a program with it: a file in `crates/apps/src/bin` and a line in `scripts/apps.sh`. The kernel itself has only a few (`built_in`).
-//! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p luneo-beam-emu-check --test every` then looks at
+//! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p flyback-emu-check --test every` then looks at
 //!    all that is promised here, and says how long a picture takes.
 //!
 //! If it has disk drives, two things more, and they are heard: `DRIVE_SOUND` in the list of its options, and [`Machine::drives_did`], a line for each
@@ -76,15 +76,15 @@ mod vectrex;
 mod viewer;
 mod weather;
 
-// What apps of others link as well: crates/beam-app, which has a licence of its own.
+// What apps of others link as well: crates/flyback-app, which has a licence of its own.
 mod crew {
-    pub use beam_app::{Alone, Chip, Crew, DRAWS, Draw, Job};
+    pub use flyback_app::{Alone, Chip, Crew, DRAWS, Draw, Job};
 }
 mod input {
-    pub use beam_app::{Input, Keys, Mouse, Pad};
+    pub use flyback_app::{Input, Keys, Mouse, Pad};
 }
 mod wish {
-    pub use beam_app::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
+    pub use flyback_app::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
 }
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -92,23 +92,23 @@ use core::fmt;
 use core::ops::{Deref, DerefMut};
 
 pub use hard::journal::note as journal_note;
-pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
+pub use flyback_systems::{has_ending, in_zip, is_zip};
 
-pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, OPTIONS, RUN_AHEAD, WITHIN, app_of, drive_sound, modem_speed};
+pub use flyback_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, OPTIONS, RUN_AHEAD, WITHIN, app_of, drive_sound, modem_speed};
 
 pub use input::{Input, Keys, Mouse, Pad};
 pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use inside::Inside;
 pub use wish::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
 pub use lace::Field;
-pub use luneo_beam_modem::{Book, Dialled, Modem, Target};
-pub use luneo_beam_pc486::Zone;
-pub use luneo_beam_systems::{Choice, Rom, System, buttons, others};
+pub use flyback_modem::{Book, Dialled, Modem, Target};
+pub use flyback_pc486::Zone;
+pub use flyback_systems::{Choice, Rom, System, buttons, others};
 pub use phone::WRONG_NUMBER;
 pub use rom::{Roms, Search};
 
 /// What a picture is like: `Machine::video`.
-pub use beam_app::Video;
+pub use flyback_app::Video;
 
 /// See [`Machine::memory`].
 pub struct Memory<'a> {
@@ -498,7 +498,7 @@ impl Emulator {
         self.system
     }
 
-    /// How loud the drives are, one of [`luneo_beam_systems::DRIVE_SOUNDS`]. At once.
+    /// How loud the drives are, one of [`flyback_systems::DRIVE_SOUNDS`]. At once.
     pub fn set_drive_sound(&mut self, value: usize) {
         self.noise.set_level(value);
     }

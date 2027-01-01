@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-tty"
+name = "flyback-tty"
 description = "Terminals for telnet, ssh and BBS systems: ANSI, xterm, PETSCII, Amiga"
 version.workspace = true
 edition.workspace = true

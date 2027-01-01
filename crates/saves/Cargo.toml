@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-saves"
+name = "flyback-saves"
 description = "Saved states of games on the SD card of the luneo-beam receiver"
 version.workspace = true
 edition.workspace = true

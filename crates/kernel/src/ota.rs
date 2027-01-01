@@ -5,8 +5,8 @@ use crate::restart::{self, Origin, Start};
 use crate::{audio::Audio, card::{self, Shelf, User, bring::Bring}, heat::Heat, load, log, mailbox, println, sd, time};
 use alloc::{format, string::String};
 use core::{fmt::Write, task::Poll};
-use luneo_beam_menu::Clock;
-use luneo_beam_update::{APPS_REQUEST, Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey, config};
+use flyback_menu::Clock;
+use flyback_update::{APPS_REQUEST, Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey, config};
 use smoltcp::socket::tcp;
 
 /// For a card without a key of its own.
@@ -253,7 +253,7 @@ impl Ota {
             },
             State::Apps(Some(free)) => match shelf.card_apps() {
                 Poll::Pending => return true,
-                Poll::Ready(Ok(apps)) => Ok(apps.into_iter().filter(|a| luneo_beam_update::is_app(a.as_bytes())).fold(format!("OK apps free {free}"), |all, a| all + " " + &a)),
+                Poll::Ready(Ok(apps)) => Ok(apps.into_iter().filter(|a| flyback_update::is_app(a.as_bytes())).fold(format!("OK apps free {free}"), |all, a| all + " " + &a)),
                 Poll::Ready(Err(why)) => Err(format!("{why}")),
             },
             State::Bringing { app, len } => match app.poll(shelf, &load::staging(HEADER + *len)[HEADER..]) {
@@ -275,15 +275,15 @@ impl Ota {
         let key = key.unwrap_or(*KEY);
         let key = VerifyingKey::from_bytes(&key).map_err(|_| "this receiver has no valid key")?;
         let update = Update::open(load::staging(len), &key).map_err(|e| match e {
-            luneo_beam_update::Error::Signature if is_blind => {
+            flyback_update::Error::Signature if is_blind => {
                 "wrong signature: the card can't be read, nor the key on it, so only the key in this kernel counts. Switch the Pi off and on"
             }
-            luneo_beam_update::Error::Signature => "wrong signature",
+            flyback_update::Error::Signature => "wrong signature",
             _ => "not a package this receiver knows",
         })?;
         println!("update: build {}, {} bytes, {:?}", update.build, update.kernel.len(), update.action);
         // It would run without its card, and take no update from anybody.
-        if luneo_beam_update::is_for_qemu(update.kernel) && !cfg!(feature = "qemu-card") && self.boot.bootloader.is_some() {
+        if flyback_update::is_for_qemu(update.kernel) && !cfg!(feature = "qemu-card") && self.boot.bootloader.is_some() {
             return Err("this kernel is built for QEMU: on a Pi it finds no card".into());
         }
         match update.action {

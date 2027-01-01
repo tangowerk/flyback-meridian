@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-sftp"
+name = "flyback-sftp"
 description = "The files of another computer over SSH: the asking side of SFTP"
 version.workspace = true
 edition.workspace = true

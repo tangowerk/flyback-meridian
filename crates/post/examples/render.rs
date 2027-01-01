@@ -1,9 +1,9 @@
 //! The self test with made-up devices as pictures, as they look on the display, and as text: render DIR
 
-use luneo_beam_post::{Link, Marks, Memory, Row, card_name, fit, functions, graphics, processor, section};
-use luneo_beam_proto::Mode;
-use luneo_beam_shell::{Layout, Shell};
-use luneo_beam_term::Screen;
+use flyback_post::{Link, Marks, Memory, Row, card_name, fit, functions, graphics, processor, section};
+use flyback_proto::Mode;
+use flyback_shell::{Layout, Shell};
+use flyback_term::Screen;
 use std::{io::Write, path::Path, sync::Arc};
 
 const GB: u64 = 1_000_000_000;
@@ -55,7 +55,7 @@ fn main() {
             let (mut disks, mut hands) = devices(name);
             let below = hands.len() + 3;
             for (name, all, after) in [("Storage", &mut disks, below), ("HID", &mut hands, 3)] {
-                let used = shell.transcript().blocks[0].parts.iter().map(|p| if let luneo_beam_home::Part::Text(lines) = p { lines.len() } else { 0 }).sum::<usize>();
+                let used = shell.transcript().blocks[0].parts.iter().map(|p| if let flyback_home::Part::Text(lines) = p { lines.len() } else { 0 }).sum::<usize>();
                 for (i, (text, good)) in section(all, width, rows.saturating_sub(used + after)).iter().enumerate() {
                     shell.report(if i == 0 { name } else { "" }, text, *good);
                 }
@@ -65,7 +65,7 @@ fn main() {
             if mode == "576i50" {
                 println!("--- {name}, {columns} columns, {rows} rows");
                 for part in &shell.transcript().blocks[0].parts {
-                    let luneo_beam_home::Part::Text(lines) = part else { continue };
+                    let flyback_home::Part::Text(lines) = part else { continue };
                     lines.iter().for_each(|l| println!("{}", l.iter().map(|s| s.text.as_str()).collect::<String>()));
                 }
             }

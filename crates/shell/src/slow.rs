@@ -1,7 +1,7 @@
 //! The answers as a terminal of the 70s writes them: letter by letter, as many a second as the line has room for. Nothing here holds up a command: the
 //! transcript has all of it at once, and only the device's own screen gets to know how far it is.
 
-use luneo_beam_home::{Block, Item, Limit, Line, Part, Tick, grid_columns};
+use flyback_home::{Block, Item, Limit, Line, Part, Tick, grid_columns};
 
 /// Letters that tick one after the other, in microseconds: more would be one tone.
 pub const TICK_US: u64 = 25_000;

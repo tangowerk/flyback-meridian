@@ -26,9 +26,9 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
-use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Zone};
-use luneo_beam_systems::{System, is_zip};
+use flyback_games::OneOf;
+use flyback_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Zone};
+use flyback_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
 const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. The card has free games for the Vectrex, with their authors in /games/vectrex/Homebrew/CREDITS.txt. All of them with their licenses are in /system/licenses. A card without these files: they are beside every release there.";
@@ -1531,7 +1531,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         };
         let name = String::from(app);
         let n = name.clone();
-        let is_tool = move |w: &mut dyn luneo_beam_home::World| !w.door().passes.apps.iter().any(|a| path::same(&a.app, &n));
+        let is_tool = move |w: &mut dyn flyback_home::World| !w.door().passes.apps.iter().any(|a| path::same(&a.app, &n));
         let done = if ctx.now(is_tool).await && program::allow(ctx, app, what, may).await? { Ok(()) } else { ctx.now(move |w| {
             let passes = &mut w.door().passes;
             if passes.say_of_old_tool(&name, what, may) {
@@ -2441,14 +2441,14 @@ fn astray<'a>(ctx: &'a Ctx, found: &'a Found) -> Pin<Box<dyn Future<Output = Opt
     Box::pin(async move {
         let all = crate::unzip::look(ctx, found).await.ok()?;
         let path = path::shown(&found.path);
-        luneo_beam_games::is_cartridge(all.iter().map(|e| e.name.as_str()))
+        flyback_games::is_cartridge(all.iter().map(|e| e.name.as_str()))
             .then(|| format!("{path} is a game for the Neo Geo and belongs into its folder: mv {} /games/neogeo", crate::parse::quote(&path, false)))
     })
 }
 
 /// A game or a state, in front of everything, or an app with words behind its name.
 pub(crate) async fn launch(ctx: &Ctx, found: Found, words: Option<String>) -> Res<Input> {
-    let is_astray = luneo_beam_systems::is_zip(&found.path) && !found.path.to_ascii_lowercase().contains("/games/neogeo/");
+    let is_astray = flyback_systems::is_zip(&found.path) && !found.path.to_ascii_lowercase().contains("/games/neogeo/");
     if is_astray && let Some(why) = astray(ctx, &found).await {
         return Err(why);
     }

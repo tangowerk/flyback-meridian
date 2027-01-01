@@ -1,7 +1,7 @@
 //! Names: long ones as people write them, and the short ones that every FAT card has for old systems.
 
 use alloc::{string::String, vec::Vec};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 pub type Short = [u8; 11];
 /// UTF-16 units of a long name.
@@ -126,7 +126,7 @@ pub(crate) fn text(short: &Short, small: u8) -> String {
     out
 }
 
-pub(crate) use luneo_beam_home::places::is_vital;
+pub(crate) use flyback_home::places::is_vital;
 
 #[cfg(test)]
 mod tests {

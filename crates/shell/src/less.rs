@@ -12,7 +12,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, mem::take, ops::Range, pin::Pin, task::Poll};
-use luneo_beam_home::{Ink, Line, Page as Sight, Row};
+use flyback_home::{Ink, Line, Page as Sight, Row};
 
 /// Bytes that are kept, so that one can go back.
 const MOST: usize = 16 << 20;

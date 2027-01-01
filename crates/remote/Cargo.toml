@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-remote"
+name = "flyback-remote"
 description = "The shell of luneo-beam's own system over SSH: who may come in, and a terminal's view of the one shell"
 version.workspace = true
 edition.workspace = true
@@ -7,15 +7,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-luneo-beam-control = { path = "../control" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-record = { path = "../record" }
-luneo-beam-shell = { path = "../shell" }
+flyback-control = { path = "../control" }
+flyback-home = { path = "../home" }
+flyback-record = { path = "../record" }
+flyback-shell = { path = "../shell" }
 sha2 = { version = "0.11", default-features = false }
 # 0.6.0 can neither close a channel nor say how a command went.
 sunset = { path = "../../vendor/sunset", features = ["alloc"] }
 
 [dev-dependencies]
 # The world of the shell's tests.
-luneo-beam-app = { path = "../app" }
+flyback-package = { path = "../app" }
 sunset = { path = "../../vendor/sunset", features = ["std"] }

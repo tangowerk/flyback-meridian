@@ -7,7 +7,7 @@
 //!
 //! When the signal changes is decided here, too ([`Lace`]).
 
-pub use beam_app::Field;
+pub use flyback_app::Field;
 
 /// Spreads the lines of a field, which are the first half of `picture`, over all of it. Those between them come from `before`, a whole picture whose
 /// lines there are the newest; without one each line is there twice.

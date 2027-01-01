@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-damage"
+name = "flyback-damage"
 description = "Damaged, cut off and made-up input for everything that reads bytes from outside; only for tests on a PC"
 version.workspace = true
 edition.workspace = true
@@ -13,38 +13,38 @@ badline-core = { path = "../badline-core" }
 digest = "0.11"
 ed25519-dalek = { version = "3", default-features = false }
 embedded-sdmmc = { version = "0.10.0", default-features = false }
-luneo-beam-app = { path = "../app" }
-luneo-beam-bluetooth = { path = "../bluetooth" }
-luneo-beam-catalog = { path = "../catalog" }
-luneo-beam-classic = { path = "../classic" }
-luneo-beam-control = { path = "../control" }
-luneo-beam-emu = { path = "../emu" }
-luneo-beam-emu-check = { path = "../emu-check" }
-luneo-beam-files = { path = "../files" }
-luneo-beam-games = { path = "../games" }
-luneo-beam-grow = { path = "../grow" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-menu = { path = "../menu" }
-luneo-beam-net = { path = "../net" }
-luneo-beam-pictures = { path = "../pictures" }
-luneo-beam-process = { path = "../process" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-record = { path = "../record" }
-luneo-beam-remote = { path = "../remote" }
-luneo-beam-saves = { path = "../saves" }
-luneo-beam-secure = { path = "../secure" }
-luneo-beam-sftp = { path = "../sftp" }
-luneo-beam-shell = { path = "../shell" }
-luneo-beam-smb = { path = "../smb" }
-luneo-beam-storage = { path = "../storage" }
-luneo-beam-term = { path = "../term" }
-luneo-beam-story = { path = "../story" }
-luneo-beam-tty = { path = "../tty" }
-luneo-beam-tune = { path = "../tune", features = ["make"] }
-luneo-beam-update = { path = "../update" }
-luneo-beam-usb = { path = "../usb" }
-luneo-beam-web = { path = "../web" }
-luneo-beam-zip = { path = "../zip" }
+flyback-package = { path = "../app" }
+flyback-bluetooth = { path = "../bluetooth" }
+flyback-catalog = { path = "../catalog" }
+flyback-classic = { path = "../classic" }
+flyback-control = { path = "../control" }
+flyback-emu = { path = "../emu" }
+flyback-emu-check = { path = "../emu-check" }
+flyback-files = { path = "../files" }
+flyback-games = { path = "../games" }
+flyback-grow = { path = "../grow" }
+flyback-home = { path = "../home" }
+flyback-menu = { path = "../menu" }
+flyback-net = { path = "../net" }
+flyback-pictures = { path = "../pictures" }
+flyback-process = { path = "../process" }
+flyback-proto = { path = "../proto" }
+flyback-record = { path = "../record" }
+flyback-remote = { path = "../remote" }
+flyback-saves = { path = "../saves" }
+flyback-secure = { path = "../secure" }
+flyback-sftp = { path = "../sftp" }
+flyback-shell = { path = "../shell" }
+flyback-smb = { path = "../smb" }
+flyback-storage = { path = "../storage" }
+flyback-term = { path = "../term" }
+flyback-story = { path = "../story" }
+flyback-tty = { path = "../tty" }
+flyback-tune = { path = "../tune", features = ["make"] }
+flyback-update = { path = "../update" }
+flyback-usb = { path = "../usb" }
+flyback-web = { path = "../web" }
+flyback-zip = { path = "../zip" }
 poly1305 = "0.9"
 sha2 = { version = "0.11", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = ["socket-dhcpv4", "auto-icmp-echo-reply"] }

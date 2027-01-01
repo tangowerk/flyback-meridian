@@ -5,7 +5,7 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{News, SocketAddrV4, Stage, Way, is_outside};
+use flyback_home::{News, SocketAddrV4, Stage, Way, is_outside};
 
 /// So long until somebody is there, and without a word from there.
 const OPEN_US: u64 = 30 * SECOND;

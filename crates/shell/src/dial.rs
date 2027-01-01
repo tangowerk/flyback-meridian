@@ -8,7 +8,7 @@ use crate::{
     work::{Ctx, Out, Res, Target},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Item, places};
+use flyback_home::{Ink, Item, places};
 
 pub const FILE: &str = places::DIAL;
 const KINDS: &[&str] = &["PC", "C64", "Amiga", "SSH"];

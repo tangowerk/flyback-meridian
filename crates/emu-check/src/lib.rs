@@ -21,7 +21,7 @@ use badline_core::c64::sid::SidModel;
 use badline_core::c64::vic::VicModel;
 use badline_core::c64::{C64, Roms as CoreRoms};
 use badline_core::media::d64;
-use luneo_beam_emu::{Emulator, Input, Machine, Pad, Progress, Roms, System};
+use flyback_emu::{Emulator, Input, Machine, Pad, Progress, Roms, System};
 
 pub const KERNAL: &[u8] = include_bytes!("../c64/kernal.bin");
 pub const DOS: &[u8] = include_bytes!("../c64/dos.bin");

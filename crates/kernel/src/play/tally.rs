@@ -3,7 +3,7 @@
 use super::{Drawing, LINES, Play, Shot};
 use crate::time;
 use alloc::boxed::Box;
-use luneo_beam_menu::{Count, Sum, Tally, Who};
+use flyback_menu::{Count, Sum, Tally, Who};
 
 #[derive(Default)]
 pub struct Counts {

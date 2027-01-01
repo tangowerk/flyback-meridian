@@ -1,5 +1,5 @@
 //! Renders some pictures of each saver to `DIR/NAME-FRAME.ppm`, and tells how long one takes: render DIR [WIDTH HEIGHT]
-use luneo_beam_saver::{Moment, Saver, Stage, Time};
+use flyback_saver::{Moment, Saver, Stage, Time};
 
 fn main() -> std::io::Result<()> {
     let mut words = std::env::args().skip(1);

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-vectrex"
+name = "flyback-vectrex"
 description = "Vectrex whose processor, timers and beam run cycle by cycle, without the standard library"
 version.workspace = true
 edition.workspace = true

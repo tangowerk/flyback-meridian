@@ -2,8 +2,8 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_catalog::{Found, Place, archive, csdb, own};
-use luneo_beam_web::Url;
+use flyback_catalog::{Found, Place, archive, csdb, own};
+use flyback_web::Url;
 
 pub const ALL: &[Target] = &[
     Target { name: "archive", seeds: items, run: item, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
@@ -13,7 +13,7 @@ pub const ALL: &[Target] = &[
 
 /// Only letters, not many, and an address that is one.
 fn look(all: &[Found]) {
-    assert!(all.len() <= luneo_beam_catalog::MOST);
+    assert!(all.len() <= flyback_catalog::MOST);
     for f in all {
         [&f.title, &f.by, &f.year, &f.kind, &f.licence].into_iter().for_each(|t| calm(t, 200));
         match &f.place {
@@ -27,11 +27,11 @@ fn calm(text: &str, most: usize) {
     assert!(text.chars().count() <= most && !text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
 }
 
-fn about(detail: &luneo_beam_catalog::Detail) {
+fn about(detail: &flyback_catalog::Detail) {
     look(core::slice::from_ref(&detail.about));
     calm(&detail.rights, 200);
     calm(&detail.text, 20 * KB);
-    assert!(detail.files.len() <= luneo_beam_catalog::MOST_FILES);
+    assert!(detail.files.len() <= flyback_catalog::MOST_FILES);
     for f in &detail.files {
         calm(&f.name, 200);
         assert!(f.address.starts_with("ftp://") || Url::parse(&f.address).is_ok(), "{:?}", f.address);

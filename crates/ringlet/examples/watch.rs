@@ -1,5 +1,5 @@
 //! Lets the pilot play and writes pictures and sound: `watch DIR [SEED [LEVEL]]`. The pictures are PPM, sheet.ppm has many at once.
-use luneo_beam_ringlet::{Canvas, FIRE, Game, HEIGHT, Held, UP, WIDTH, world::OVER};
+use flyback_ringlet::{Canvas, FIRE, Game, HEIGHT, Held, UP, WIDTH, world::OVER};
 use std::{env::args, fs, path::Path, time::Instant};
 
 const RATE: u32 = 48_000;

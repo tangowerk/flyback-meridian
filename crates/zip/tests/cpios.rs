@@ -1,6 +1,6 @@
 //! cpio archives of other programs, where there are some, and ours read by them; cut off, damaged and made to do harm.
 
-use luneo_beam_zip::{cpio::{Cpio, Fault, Format, Next, Uncpio, plain}, tar::{Kind, Member}};
+use flyback_zip::{cpio::{Cpio, Fault, Format, Next, Uncpio, plain}, tar::{Kind, Member}};
 use std::{fs, io::Write, path::PathBuf, process::{Command, Stdio}};
 
 type One = (Member, Option<(u64, u64)>, Vec<u8>);

@@ -5,8 +5,8 @@
 use crate::sd::{self, Card};
 use alloc::rc::Rc;
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::Device;
-use luneo_beam_storage::{Part, Stock};
+use flyback_files::Device;
+use flyback_storage::{Part, Stock};
 
 /// All that is plugged in.
 pub type Sticks = Stock<Medium>;
@@ -17,11 +17,11 @@ pub const USB: &str = "usb";
 #[derive(Debug)]
 pub enum Trouble {
     Card(sd::Error),
-    Stick(luneo_beam_storage::Error),
+    Stick(flyback_storage::Error),
 }
 
-impl From<luneo_beam_storage::Error> for Trouble {
-    fn from(e: luneo_beam_storage::Error) -> Self {
+impl From<flyback_storage::Error> for Trouble {
+    fn from(e: flyback_storage::Error) -> Self {
         Self::Stick(e)
     }
 }

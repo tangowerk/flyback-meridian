@@ -1,14 +1,14 @@
 //! Plays sets (.zip) and keeps some of the pictures, to look through many at once:
-//! `cargo run --release -p luneo-beam-neogeo --example shots BIOS.zip FOLDER SECONDS[,SECONDS...] GAME.zip...`
+//! `cargo run --release -p flyback-neogeo --example shots BIOS.zip FOLDER SECONDS[,SECONDS...] GAME.zip...`
 //! writes FOLDER/GAME-SECONDS.ppm. A coin comes after 8 s, then start and the first button now and then. With `SOUND=1` also FOLDER/GAME.raw, 55,555 samples a second.
 
 use std::io::Write;
 use std::sync::Arc;
 
-use luneo_beam_neogeo::board::{Bios, Held};
-use luneo_beam_neogeo::cart::Cart;
-use luneo_beam_neogeo::{HEIGHT, NeoGeo, WIDTH};
-use luneo_beam_zip::{Entry, Look, Unpack};
+use flyback_neogeo::board::{Bios, Held};
+use flyback_neogeo::cart::Cart;
+use flyback_neogeo::{HEIGHT, NeoGeo, WIDTH};
+use flyback_zip::{Entry, Look, Unpack};
 
 fn list(zip: &[u8]) -> Vec<Entry> {
     let mut look = Look::new(zip.len() as u64);

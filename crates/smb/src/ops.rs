@@ -8,7 +8,7 @@ use core::cell::{Cell, RefCell};
 use core::cmp::Reverse;
 use core::future::poll_fn;
 use core::task::Poll;
-use luneo_beam_home::{Entry, Fault, Kind, Room};
+use flyback_home::{Entry, Fault, Kind, Room};
 
 /// So much is read before anybody wants it, once somebody reads one piece after the other.
 const AHEAD: u64 = 1 << 20;

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-quadra"
+name = "flyback-quadra"
 description = "Macintosh Quadra 800 around crates/m68040, without the standard library"
 version.workspace = true
 edition.workspace = true
@@ -8,5 +8,5 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-keep = { path = "../keep" }
-luneo-beam-m68040 = { path = "../m68040" }
+flyback-keep = { path = "../keep" }
+flyback-m68040 = { path = "../m68040" }

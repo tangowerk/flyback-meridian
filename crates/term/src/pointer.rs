@@ -3,7 +3,7 @@
 use crate::frame::{Element, Kind};
 use crate::{GROUND, Geometry, colour};
 use alloc::{vec, vec::Vec};
-use luneo_beam_home::Ink;
+use flyback_home::Ink;
 
 /// Lines of dots, the left one in the highest of `width` bits.
 pub struct Art {
@@ -90,7 +90,7 @@ pub fn image(g: &Geometry) -> Image {
 mod tests {
     use super::*;
     use crate::Strip;
-    use luneo_beam_proto::Mode;
+    use flyback_proto::Mode;
 
     #[test]
     fn the_image_is_what_is_drawn() {

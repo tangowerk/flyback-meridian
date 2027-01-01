@@ -2,7 +2,7 @@
 
 use crate::{path, table::how_to, text, work::{Ctx, Out, Res}};
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Fault, Ink, Mount, Mounted};
+use flyback_home::{Fault, Ink, Mount, Mounted};
 
 /// The folder with all of them.
 pub const NET: &str = "/net";

@@ -1,7 +1,7 @@
 //! Pictures of a cartridge as a file: `shot BIOS CART|- OUT.ppm [FRAME ...]`. Buttons are pressed now and then.
 
-use luneo_beam_vectrex::view::{ROWS, Tones, Turn, View};
-use luneo_beam_vectrex::{Hold, Vectrex};
+use flyback_vectrex::view::{ROWS, Tones, Turn, View};
+use flyback_vectrex::{Hold, Vectrex};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

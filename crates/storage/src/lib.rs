@@ -3,7 +3,7 @@
 //!
 //! From below to above: a `Drive` is one device at a socket; it wants `Job`s done and gets an `Answer` to each. A `Disk` is a medium in it, with
 //! blocks read ahead and blocks that are still to be written, in an order that holds even if the device has a cache of its own. `look` finds the
-//! volumes on it, and a `Part` is one of them for `luneo_beam_files::Files`, which sees nothing outside of it.
+//! volumes on it, and a `Part` is one of them for `flyback_files::Files`, which sees nothing outside of it.
 //!
 //! Whatever comes from a device may be wrong or made to do harm: numbers are checked before they are used, and nothing waits for ever.
 #![no_std]

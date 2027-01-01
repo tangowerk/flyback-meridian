@@ -1,6 +1,6 @@
 #![allow(dead_code, reason = "not every test needs all of it")]
 
-use luneo_beam_story::{Key, Player, Screen, Want};
+use flyback_story::{Key, Player, Screen, Want};
 use std::collections::BTreeMap;
 
 /// A player with a shelf for its states.

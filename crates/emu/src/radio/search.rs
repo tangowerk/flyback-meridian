@@ -6,7 +6,7 @@
 use alloc::{collections::VecDeque, format, string::{String, ToString}, vec::Vec};
 use core::cmp::Reverse;
 
-use luneo_beam_web::{Item, Json, Station, Url, encode, plain};
+use flyback_web::{Item, Json, Station, Url, encode, plain};
 
 use super::Found;
 use crate::page;

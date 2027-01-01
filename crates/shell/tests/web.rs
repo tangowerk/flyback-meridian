@@ -4,7 +4,7 @@ mod common;
 mod sockets;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
+use flyback_home::Kind;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},

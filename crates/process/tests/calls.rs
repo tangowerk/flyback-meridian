@@ -1,6 +1,6 @@
 //! A tool as the kernel has it, without a processor: the test sets the registers, says that it asked, and looks at what became of it.
 
-use luneo_beam_process::*;
+use flyback_process::*;
 use std::collections::BTreeMap;
 
 struct Memory {

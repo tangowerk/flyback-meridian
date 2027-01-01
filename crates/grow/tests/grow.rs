@@ -1,7 +1,7 @@
 //! On cards in memory that forget, wrap around, lose what they had in their cache, and with the power going after every single block. What is on them is
 //! read by a reader of its own, by fsck.fat and by mtools.
 
-use luneo_beam_grow::{BLOCK, Disk, FRESH, Layout, MOST, Place, Progress, Reason, Start, ask, plan, start};
+use flyback_grow::{BLOCK, Disk, FRESH, Layout, MOST, Place, Progress, Reason, Start, ask, plan, start};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
@@ -399,7 +399,7 @@ fn every_size() {
                 (card.reads, card.log) = (0, vec![]);
                 assert_eq!(power_on(&mut card, &tree, true), Ok(Start::Nothing(None)));
                 assert!(card.reads == 2 && card.log.is_empty());
-                assert_eq!(plan(&mut card, blocks), Err(luneo_beam_grow::Error::Stays(Reason::NothingToGain)));
+                assert_eq!(plan(&mut card, blocks), Err(flyback_grow::Error::Stays(Reason::NothingToGain)));
             });
         }
     });
@@ -649,7 +649,7 @@ fn only_if_it_is_certain() {
         assert_eq!(start(&mut card, was.blocks, Some(1), &mut |_| ()).unwrap(), Start::Nothing(None), "{what}");
         assert!(card.log.is_empty() && card.reads <= 2, "{what}");
         // A person may want it all the same, or not.
-        assert_eq!(ask(&mut card, was.blocks).err(), asked.map(luneo_beam_grow::Error::Stays), "{what}");
+        assert_eq!(ask(&mut card, was.blocks).err(), asked.map(flyback_grow::Error::Stays), "{what}");
     };
     let set = |at: u32, place: usize, data: &'static [u8]| move |card: &mut Card| {
         let mut block = card.get(at);

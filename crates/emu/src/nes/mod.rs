@@ -6,8 +6,8 @@ use core::mem::take;
 
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
-use luneo_beam_nes::palette::{Look, colours};
-use luneo_beam_nes::{Config, Gun, HEIGHT, Nes as Core, Region, WIDTH, buttons, cart::Header};
+use flyback_nes::palette::{Look, colours};
+use flyback_nes::{Config, Gun, HEIGHT, Nes as Core, Region, WIDTH, buttons, cart::Header};
 
 use crate::state::{self, Reader};
 use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, System, Video, sum};

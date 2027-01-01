@@ -18,8 +18,8 @@ use alloc::vec::Vec;
 
 use board::{Bios, Board, Held, LINE};
 use cart::Cart;
-use luneo_beam_a500::cpu::Cpu;
-use luneo_beam_ym2610::state::{Keep, Keeper};
+use flyback_a500::cpu::Cpu;
+use flyback_ym2610::state::{Keep, Keeper};
 use video::{BLANK, LINES};
 
 pub use video::{HEIGHT, WIDTH};
@@ -28,7 +28,7 @@ pub use video::{HEIGHT, WIDTH};
 pub const CLOCK: u32 = 6_000_000;
 pub const TICKS: u32 = 384 * LINES as u32;
 /// Samples a second: this divided by that.
-pub const SOUND: (u32, u32) = (8_000_000, luneo_beam_ym2610::CLOCKS);
+pub const SOUND: (u32, u32) = (8_000_000, flyback_ym2610::CLOCKS);
 
 /// More than there are processors, for some lines take longer than others.
 const PARTS: usize = 7;

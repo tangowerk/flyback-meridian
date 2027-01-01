@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Part, Place, Point, Touch};
+use flyback_home::{Part, Place, Point, Touch};
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -233,7 +233,7 @@ fn one_after_the_other() {
     assert_eq!((d.marked().0.is_empty(), d.shell.transcript().marked.is_some()), (false, true));
     d.press(ESCAPE);
     assert_eq!((d.marked().0.is_empty(), d.shell.transcript().marked.is_some(), d.typing()), (true, true, "abc"));
-    d.push(luneo_beam_shell::Button::Back);
+    d.push(flyback_shell::Button::Back);
     assert_eq!((d.shell.transcript().marked, d.typing()), (None, "abc"));
     d.press(ESCAPE);
     assert_eq!(d.typing(), "");

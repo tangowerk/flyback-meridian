@@ -7,7 +7,7 @@ use crate::{
     work::{Ctx, Found, Thing, pause},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec::Vec};
-use luneo_beam_home::{Ink, Line};
+use flyback_home::{Ink, Line};
 
 /// More places in a line aren't marked.
 const MOST_MARKS: usize = 100;

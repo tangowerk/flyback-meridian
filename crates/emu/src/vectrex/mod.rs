@@ -7,9 +7,9 @@ mod values;
 
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
-use luneo_beam_vectrex::beam::{PAGE, TALL, WIDE};
-use luneo_beam_vectrex::view::{ROWS, Tones, Turn, View};
-use luneo_beam_vectrex::{CLOCK, Hold, LARGEST, Vectrex as Core};
+use flyback_vectrex::beam::{PAGE, TALL, WIDE};
+use flyback_vectrex::view::{ROWS, Tones, Turn, View};
+use flyback_vectrex::{CLOCK, Hold, LARGEST, Vectrex as Core};
 
 use crate::state::{self, Reader};
 use crate::viewer::look::Screen;

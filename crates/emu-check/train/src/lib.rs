@@ -12,13 +12,13 @@ use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::{Cell, RefCell};
 
-use luneo_beam_emu::answer::{Answer, Bytes, Report};
-use luneo_beam_emu::ask::{Ask, Run, Start};
-use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Core, Crew, Input, Mouse, Pad, System, Told, Wish, Zone, all};
-use luneo_beam_emu_check::{Hash, neogeo, roms, samples};
-use luneo_beam_gpu::Fit;
-use luneo_beam_proto::{dither, dithers_alike};
+use flyback_emu::answer::{Answer, Bytes, Report};
+use flyback_emu::ask::{Ask, Run, Start};
+use flyback_emu::desk::{Desk, Host};
+use flyback_emu::{Alone, Core, Crew, Input, Mouse, Pad, System, Told, Wish, Zone, all};
+use flyback_emu_check::{Hash, neogeo, roms, samples};
+use flyback_gpu::Fit;
+use flyback_proto::{dither, dithers_alike};
 
 unsafe extern "C" {
     fn aligned_alloc(align: usize, bytes: usize) -> *mut u8;
@@ -120,7 +120,7 @@ fn told(wish: Wish, name: &str, file: &[u8]) -> Told {
         Wish::Read { file: name, from, len } => {
             let mut out = file.get(from as usize..).unwrap_or_default().to_vec();
             out.resize(len, 0);
-            Told::Read(if name == luneo_beam_emu::JOURNAL { vec![0; len] } else { out })
+            Told::Read(if name == flyback_emu::JOURNAL { vec![0; len] } else { out })
         }
         Wish::Time => Told::Time { now: 1_800_000_000, zone: 0 },
         Wish::Notes => Told::Notes(String::new()),

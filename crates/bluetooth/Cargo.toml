@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-bluetooth"
+name = "flyback-bluetooth"
 description = "What the luneo-beam receiver says to the Pi's Bluetooth chip and to controllers without a cable, without the wire itself"
 version.workspace = true
 edition.workspace = true
@@ -13,7 +13,7 @@ count = []
 [dependencies]
 aes = "0.9"
 getrandom = "0.4"
-luneo-beam-usb = { path = "../usb" }
+flyback-usb = { path = "../usb" }
 
 [dev-dependencies]
-luneo-beam-bluetooth = { path = ".", features = ["count"] }
+flyback-bluetooth = { path = ".", features = ["count"] }

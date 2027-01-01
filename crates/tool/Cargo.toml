@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-tool"
+name = "flyback-tool"
 description = "flyback, the program for a PC: brings updates, makes apps, lets an AI control the device, records videos"
 version.workspace = true
 edition.workspace = true
@@ -12,13 +12,13 @@ name = "flyback"
 path = "src/main.rs"
 
 [dependencies]
-beam-app = { path = "../beam-app", default-features = false }
-luneo-beam-app = { path = "../app" }
-luneo-beam-mcp = { path = "../mcp" }
-luneo-beam-pictures = { path = "../pictures" }
-luneo-beam-process = { path = "../process" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-systems = { path = "../systems" }
-luneo-beam-update = { path = "../update" }
-luneo-beam-video = { path = "../video" }
+flyback-app = { path = "../flyback-app", default-features = false }
+flyback-package = { path = "../app" }
+flyback-mcp = { path = "../mcp" }
+flyback-pictures = { path = "../pictures" }
+flyback-process = { path = "../process" }
+flyback-proto = { path = "../proto" }
+flyback-systems = { path = "../systems" }
+flyback-update = { path = "../update" }
+flyback-video = { path = "../video" }
 serde_json = "1"

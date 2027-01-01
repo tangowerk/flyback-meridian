@@ -6,8 +6,8 @@
 
 use std::fmt::Write;
 
-use luneo_beam_vectrex::cpu::{Bus, Cpu};
-use luneo_beam_vectrex::{Board, Vectrex};
+use flyback_vectrex::cpu::{Bus, Cpu};
+use flyback_vectrex::{Board, Vectrex};
 
 struct Random(u64);
 

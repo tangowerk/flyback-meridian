@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{BarSpot, Kind, Part, Place, Setting, Sheet, Wish, World};
-use luneo_beam_shell::{Button, Key};
+use flyback_home::{BarSpot, Kind, Part, Place, Setting, Sheet, Wish, World};
+use flyback_shell::{Button, Key};
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -392,7 +392,7 @@ fn click_other(d: &mut Desk, menu: &str, name: &str) {
 #[test]
 fn pulls_down() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    let is_dim = |d: &Desk| d.shell.transcript().bar.open.as_ref().unwrap().entries.iter().find(|e| e.name == "Pull down").map(|e| e.kind == luneo_beam_home::bar::Kind::Dim);
+    let is_dim = |d: &Desk| d.shell.transcript().bar.open.as_ref().unwrap().entries.iter().find(|e| e.name == "Pull down").map(|e| e.kind == flyback_home::bar::Kind::Dim);
     d.shell.bar_down(Some(title(&d, "View")));
     d.settle();
     assert_eq!(is_dim(&d), Some(true));
@@ -473,7 +473,7 @@ fn the_clock() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     let was = d.shell.transcript().bar.clock.clone();
     assert_eq!(was, "00:00");
-    d.world.zone = luneo_beam_home::Zone::parse("+5:30").unwrap();
+    d.world.zone = flyback_home::Zone::parse("+5:30").unwrap();
     d.settle();
     assert_eq!(d.shell.transcript().bar.clock, "05:30");
 }

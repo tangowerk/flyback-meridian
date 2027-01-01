@@ -11,8 +11,8 @@ use core::mem::take;
 
 use alloc::{boxed::Box, vec::Vec};
 
-use luneo_beam_pc::{Asked, Config, Pc as Core, SECTOR, Serial, Speed, Voice};
-use luneo_beam_proto::Mode;
+use flyback_pc::{Asked, Config, Pc as Core, SECTOR, Serial, Speed, Voice};
+use flyback_proto::Mode;
 
 use crate::hard::{self, Image};
 use crate::input::Keys;

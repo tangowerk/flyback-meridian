@@ -3,7 +3,7 @@
 
 use crate::{Detail, File, Found, List, MOST, MOST_FILES, Place, line, licence, size_of, stripped, text, words_of, year};
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_web::{Json, encode};
+use flyback_web::{Json, encode};
 
 /// All it says and has comes from there, or from something before it.
 pub const HOST: &str = "archive.org";

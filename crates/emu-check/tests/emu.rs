@@ -2,8 +2,8 @@
 
 use badline_core::c64::C64;
 use badline_core::media::crt::{Chip, ChipKind, Crt};
-use luneo_beam_emu::{Emulator, Error, Game, Input, Pad, Progress, Roms, System, sum};
-use luneo_beam_emu_check::{DOS, KERNAL, PROBE, image, roms};
+use flyback_emu::{Emulator, Error, Game, Input, Pad, Progress, Roms, System, sum};
+use flyback_emu_check::{DOS, KERNAL, PROBE, image, roms};
 
 const RATE: u32 = 48_000;
 
@@ -291,13 +291,13 @@ fn writes_stay_apart_from_the_image() {
     for bad in [&damaged[..], &large, &changes[..20], &[]] {
         assert_eq!(again(Some(bad)).err(), Some(Error::Changes));
     }
-    let other = luneo_beam_emu_check::image(3001);
+    let other = flyback_emu_check::image(3001);
     assert_eq!(Emulator::load(System::C64, "probe.d64", &other, &roms(), RATE, Some(&changes)).err(), Some(Error::Changes));
 }
 
 #[test]
 fn every_disk_keeps_what_was_written_to_it() {
-    let images = [luneo_beam_emu_check::image(3000), luneo_beam_emu_check::image(5000)];
+    let images = [flyback_emu_check::image(3000), flyback_emu_check::image(5000)];
     let disks = images.each_ref().map(|d| &d[..]);
     let load = |changes: Option<&[u8]>| Emulator::load_game(System::C64, &Game { name: "a.d64", disks: &disks, first: 0, options: &[] }, &roms(), RATE, changes).unwrap();
     let size = |e: &mut Emulator| loop {

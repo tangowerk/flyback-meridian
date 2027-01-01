@@ -1,7 +1,7 @@
 //! The little pictures of the menu: 16 large pixels for the menus at the edge, 10 for what is in them.
 
-use luneo_beam_home::bar::Sign;
-use luneo_beam_home::{Section, Sheet};
+use flyback_home::bar::Sign;
+use flyback_home::{Section, Sheet};
 
 /// Lines, the left pixel in bit 0.
 pub(crate) type Icon = &'static [u16];

@@ -1,7 +1,7 @@
 //! The chip as it was when it had been compared with another emulation: single notes were the same sample for sample, channels with random
 //! registers nearly.
 
-use luneo_beam_opl3::Opl3;
+use flyback_opl3::Opl3;
 
 /// A sum of what is heard while random registers are written, and how loud it was at most.
 fn play(second_half: u16, mut random: u32) -> (u32, u16) {

@@ -1,6 +1,6 @@
 //! The colours as numbers, and as a picture if a file is named: `palette [warm] [pal] [FILE.ppm]`.
 
-use luneo_beam_nes::{Region, palette::{Look, colours}};
+use flyback_nes::{Region, palette::{Look, colours}};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

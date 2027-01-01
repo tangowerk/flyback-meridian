@@ -1,4 +1,4 @@
-//! The pages of the menu: what each key does on them, and what that looks like. What leads to them is the bar of the shell (crates/beam/src/bar.rs).
+//! The pages of the menu: what each key does on them, and what that looks like. What leads to them is the bar of the shell (crates/home/src/bar.rs).
 
 use crate::files::{Folder, ItemId};
 use crate::games::{List, cut};
@@ -11,16 +11,16 @@ use crate::{Button, Image, Knob, Meter, Pace, Settings, States, Tone, laced, ove
 use crate::knobs::Said;
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;
-use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
-use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
-use luneo_beam_gpu::{Control, Effect};
-use luneo_beam_home::{Bar, FOR_PC, Passes, Question, Section, Sheet, Use, Zone};
-use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
-use luneo_beam_saver::Saver;
-use luneo_beam_signal::adapter::Found;
-use luneo_beam_signal::output::{Chosen, Output};
-use luneo_beam_synth::{Event, Level};
-use luneo_beam_usb::{PLAYERS, Seat};
+use flyback_games::buttons::{BUTTONS, Bind, Does, Layout};
+use flyback_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
+use flyback_gpu::{Control, Effect};
+use flyback_home::{Bar, FOR_PC, Passes, Question, Section, Sheet, Use, Zone};
+use flyback_proto::{Mode, Place, Remote, SceneNames, Shape};
+use flyback_saver::Saver;
+use flyback_signal::adapter::Found;
+use flyback_signal::output::{Chosen, Output};
+use flyback_synth::{Event, Level};
+use flyback_usb::{PLAYERS, Seat};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
 const TRIAL_US: u64 = 15_000_000;
@@ -2785,7 +2785,7 @@ pub(crate) fn boxed(v: &mut View, (x, y, width, height): (i32, i32, i32, i32), t
 mod tests {
     use super::*;
     use crate::{KNOBS, KnobPlace, SoundOut, letters_a_second};
-    use luneo_beam_signal::output::Why;
+    use flyback_signal::output::Why;
     use crate::files::Item;
     use crate::games::tests::library;
 
@@ -2982,7 +2982,7 @@ mod tests {
         let mut m = menu();
         assert!(!there(&m, &f));
         // By the keyboard's key, and by the one of a remote.
-        assert_eq!((Button::with_super(0x3A), Button::from_key(luneo_beam_usb::Key::Consumer(0xCF))), (Some(Overlay), Some(Overlay)));
+        assert_eq!((Button::with_super(0x3A), Button::from_key(flyback_usb::Key::Consumer(0xCF))), (Some(Overlay), Some(Overlay)));
         press(&mut m, S, &f, &[Overlay]);
         // Not until somebody has counted.
         assert!(!there(&m, &f));
@@ -3112,7 +3112,7 @@ mod tests {
     /// It is left with B held for a second, or at once by a key, to where one came from; and everything fits, however much there is.
     #[test]
     fn controllers_live() {
-        use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
+        use flyback_usb::{Buttons, Link, Pad, Seats, Stick};
         let mut seats = Seats::NONE;
         let long = "A Controller with a name as long as makers like them, and longer";
         for count in 0..=2 {
@@ -3327,7 +3327,7 @@ mod tests {
         assert_eq!(press(&mut m, S, &f, &[Down, Right]), Some(Action::Terminal));
         assert_eq!(press(&mut m, S, &f, &[Down, Right]), Some(Action::Terminal));
         assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Terminal));
-        assert_eq!(m.settings.manner, luneo_beam_synth::Manner { kind: luneo_beam_synth::Kind::Beep, volume: 30, pitch: 1500 });
+        assert_eq!(m.settings.manner, flyback_synth::Manner { kind: flyback_synth::Kind::Beep, volume: 30, pitch: 1500 });
         assert_eq!(m.unsaved(5 * S).map(|s| s.manner), Some(m.settings.manner));
     }
 
@@ -3665,7 +3665,7 @@ mod tests {
     #[test]
     fn everything_fits_in_every_mode() {
         let around = around();
-        let game = luneo_beam_home::bar::Hanging { title: 5, entries: (0..19).map(|i| luneo_beam_home::bar::Entry { name: format!("Entry {i} with a long name"), ..Default::default() }).collect(), mark: Some(0) };
+        let game = flyback_home::bar::Hanging { title: 5, entries: (0..19).map(|i| flyback_home::bar::Entry { name: format!("Entry {i} with a long name"), ..Default::default() }).collect(), mark: Some(0) };
         for (name, _) in Mode::PRESETS {
             let size = (Mode::from_name(name).unwrap().width(), Mode::from_name(name).unwrap().height());
             for (sheet, word, ..) in Sheet::ALL {
@@ -3676,7 +3676,7 @@ mod tests {
                 assert!(v.has_all_in_it() && v.is_within(), "{name} {word}");
             }
             for mark in 0..19 {
-                let bar = Bar { titles: ["Beam", "File", "Edit", "View", "Apps", "Kübel, a game with a long name"].map(String::from).into(), program: true, clock: "Thu 18:52".into(), open: Some(luneo_beam_home::bar::Hanging { mark: Some(mark), ..game.clone() }), called: true, column: true, on_edge: false };
+                let bar = Bar { titles: ["Beam", "File", "Edit", "View", "Apps", "Kübel, a game with a long name"].map(String::from).into(), program: true, clock: "Thu 18:52".into(), open: Some(flyback_home::bar::Hanging { mark: Some(mark), ..game.clone() }), called: true, column: true, on_edge: false };
                 let f = Facts { bar: Some(&bar), ..facts(name) };
                 let v = menu().view(size, S, 0, &f);
                 assert!(v.has_all_in_it() && v.is_within() && v.words().contains(&format!("Entry {mark} ")), "{name} {mark}");
@@ -3705,7 +3705,7 @@ mod tests {
 
     #[test]
     fn an_app_asks() {
-        use luneo_beam_home::{Author, Caller, May, Wants};
+        use flyback_home::{Author, Caller, May, Wants};
         let (mut m, mut f) = (menu(), facts("240p60"));
         let wants = |app: &str, uses: &[Use], is_other| Wants { app: app.into(), uses: uses.into(), is_other };
         let mut asks = Passes::new();

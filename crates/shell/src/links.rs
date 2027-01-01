@@ -12,9 +12,9 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
-use beam_app::{MOST_WORDS, are_words};
-use luneo_beam_home::Kind;
-use luneo_beam_systems::System;
+use flyback_app::{MOST_WORDS, are_words};
+use flyback_home::Kind;
+use flyback_systems::System;
 
 /// Beam's own programs: the kind of link, and the command that takes it whole.
 const OWN: [&str; 2] = ["gopher", "gemini"];

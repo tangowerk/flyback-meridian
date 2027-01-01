@@ -2,8 +2,8 @@
 
 use alloc::{sync::Arc, vec::Vec};
 
-use luneo_beam_home::Ink;
-use luneo_beam_term::{DOTS, GROUND, colour, letter, letters};
+use flyback_home::Ink;
+use flyback_term::{DOTS, GROUND, colour, letter, letters};
 
 pub type Letters = Arc<Vec<[u8; DOTS]>>;
 

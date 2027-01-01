@@ -14,14 +14,14 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/badline" "$tmp/crates"
 git -C "$badline" archive "$commit" Cargo.toml Cargo.lock crates xtask | tar -x -C "$tmp/badline"
-cp -r "$root/crates/beam" "$root/crates/systems" "$root/crates/emu" "$root/crates/emu-check" "$tmp/crates/"
+cp -r "$root/crates/home" "$root/crates/systems" "$root/crates/emu" "$root/crates/emu-check" "$tmp/crates/"
 sed -i 's|path = "../badline-core"|path = "../../badline/crates/badline-core"|' "$tmp"/crates/*/Cargo.toml
 [ "$(grep -l '"../../badline/crates/badline-core"' "$tmp"/crates/*/Cargo.toml | wc -l)" = 2 ] || { echo "crates/emu's Cargo.toml has changed, look at this script" >&2; exit 1; }
 {
-    printf '[workspace]\nresolver = "3"\nmembers = ["crates/beam", "crates/systems", "crates/emu", "crates/emu-check"]\nexclude = ["badline"]\n\n'
+    printf '[workspace]\nresolver = "3"\nmembers = ["crates/home", "crates/systems", "crates/emu", "crates/emu-check"]\nexclude = ["badline"]\n\n'
     sed -n '/^\[workspace.package\]/,/^$/p' "$root/Cargo.toml"
 } > "$tmp/Cargo.toml"
 cp "$root/Cargo.lock" "$tmp/"
-CARGO_TARGET_DIR=$root/target/badline-original cargo run --quiet --release --manifest-path "$tmp/Cargo.toml" -p luneo-beam-emu-check > "$tmp/expected.txt"
+CARGO_TARGET_DIR=$root/target/badline-original cargo run --quiet --release --manifest-path "$tmp/Cargo.toml" -p flyback-emu-check > "$tmp/expected.txt"
 cp "$tmp/expected.txt" "$root/crates/emu-check/expected.txt"
 echo "crates/emu-check/expected.txt: badline ${commit:0:7}"

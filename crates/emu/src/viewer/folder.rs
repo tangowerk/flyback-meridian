@@ -2,7 +2,7 @@
 
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec::Vec};
 
-use luneo_beam_pictures::{Decoder, Goal, Picture};
+use flyback_pictures::{Decoder, Goal, Picture};
 
 use crate::{MOST, System, Told, Wish};
 

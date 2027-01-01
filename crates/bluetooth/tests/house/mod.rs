@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use crate::chip::{self, Line, pad::Pad, typist::Typist};
-use luneo_beam_bluetooth::{Desk, News, Wish, run};
+use flyback_bluetooth::{Desk, News, Wish, run};
 use std::{cell::RefCell, pin::Pin, rc::Rc, task::{Context, Waker}};
 
 pub const OURS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];

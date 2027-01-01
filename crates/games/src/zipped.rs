@@ -2,7 +2,7 @@
 
 use crate::{Name, OneOf};
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_systems::{Ending, System};
+use flyback_systems::{Ending, System};
 
 /// Names in a message: all of a large collection never fit on a TV set.
 const SAID: usize = 4;
@@ -112,7 +112,7 @@ pub(crate) fn file(zip: &str, at: usize, name: &str) -> Option<File> {
         return None;
     }
     let system = System::of_path(&format!("{zip}/{name}")).filter(|s| s.is_in_zips())?;
-    let ending = system.endings().iter().find(|e| luneo_beam_systems::has_ending(name, e.name))?;
+    let ending = system.endings().iter().find(|e| flyback_systems::has_ending(name, e.name))?;
     Some(File { at, name: name.to_string(), system, ending, one: OneOf::new(system, last(name)) })
 }
 

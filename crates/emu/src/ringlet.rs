@@ -4,7 +4,7 @@
 
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
-use luneo_beam_ringlet::{BACK, CLOCK, Canvas, DOWN, FIRE, Game, HEIGHT, Held, LEFT, RIGHT, TABLE, TICKS, Table, UP, WIDTH};
+use flyback_ringlet::{BACK, CLOCK, Canvas, DOWN, FIRE, Game, HEIGHT, Held, LEFT, RIGHT, TABLE, TICKS, Table, UP, WIDTH};
 
 use crate::inside::{Value, Values};
 use crate::state;

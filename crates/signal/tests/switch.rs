@@ -1,7 +1,7 @@
 //! Changes with made-up hardware: a slow firmware, a main loop with other things to do, and a TV set that must not get a signal that nobody measured.
 
-use luneo_beam_proto::{Mode, Place, Signal};
-use luneo_beam_signal::{Chip, End, Measure, Switch, Verdict};
+use flyback_proto::{Mode, Place, Signal};
+use flyback_signal::{Chip, End, Measure, Switch, Verdict};
 use std::cell::Cell;
 use std::task::Poll;
 

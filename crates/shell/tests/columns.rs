@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Setting;
+use flyback_home::Setting;
 
 /// What the kernel does: the setting counts from the next turn on, and `widest` is what the picture has room for.
 fn run(d: &mut Desk, line: &str, widest: usize) -> String {

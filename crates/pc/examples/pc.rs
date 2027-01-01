@@ -5,7 +5,7 @@
 
 use std::io::Write;
 
-use luneo_beam_pc::{Asked, Config, Pc, SECTOR};
+use flyback_pc::{Asked, Config, Pc, SECTOR};
 
 struct Machine {
     pc: Pc,

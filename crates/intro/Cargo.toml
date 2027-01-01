@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-intro"
+name = "flyback-intro"
 description = "The start screen of the luneo-beam receiver and its music"
 version.workspace = true
 edition.workspace = true
@@ -8,4 +8,4 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-tune = { path = "../tune" }
+flyback-tune = { path = "../tune" }

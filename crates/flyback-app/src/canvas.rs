@@ -9,7 +9,7 @@ const MORE: [char; 19] = ['\u{FFFD}', 'Ä', 'Ö', 'Ü', 'ä', 'ö', 'ü', 'ß', 
 /// A picture to draw into. What lies outside of it isn't drawn.
 ///
 /// ```
-/// use beam_app::Canvas;
+/// use flyback_app::Canvas;
 ///
 /// let mut pixels = vec![0; 320 * 256];
 /// let mut canvas = Canvas::new(&mut pixels, 320);

@@ -2,20 +2,20 @@
 #![cfg(target_arch = "aarch64")]
 
 use core::arch::global_asm;
-use luneo_beam_jit::{Asm, Cond, Reg, Shift, Size::*, ZR};
+use flyback_jit::{Asm, Cond, Reg, Shift, Size::*, ZR};
 
 macro_rules! same {
     ($(($text:literal, $a:ident => $make:expr))*) => {
-        global_asm!(".pushsection .rodata", ".balign 4", ".global luneo_beam_jit_right", "luneo_beam_jit_right:", $($text,)* ".popsection");
+        global_asm!(".pushsection .rodata", ".balign 4", ".global flyback_jit_right", "flyback_jit_right:", $($text,)* ".popsection");
         const TEXTS: &[&str] = &[$($text),*];
 
         #[test]
         fn as_the_assembler() {
             unsafe extern "C" {
-                static luneo_beam_jit_right: u32;
+                static flyback_jit_right: u32;
             }
             // SAFETY: one word for each of the texts.
-            let right = unsafe { core::slice::from_raw_parts(&raw const luneo_beam_jit_right, TEXTS.len()) };
+            let right = unsafe { core::slice::from_raw_parts(&raw const flyback_jit_right, TEXTS.len()) };
             let mut asm = Asm::default();
             $({ let $a = &mut asm; $make; })*
             assert_eq!(asm.words().len(), TEXTS.len());

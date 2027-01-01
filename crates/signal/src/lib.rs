@@ -10,7 +10,7 @@ pub mod output;
 pub mod sound;
 
 use core::task::Poll;
-use luneo_beam_proto::{Mode, Signal};
+use flyback_proto::{Mode, Signal};
 pub use measure::{Measure, Verdict};
 
 /// What a change needs of the hardware. Nothing here may wait.

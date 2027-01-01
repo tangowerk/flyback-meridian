@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-z80"
+name = "flyback-z80"
 description = "The Z80 processor, instruction by instruction with its clocks, without the standard library"
 version.workspace = true
 edition.workspace = true

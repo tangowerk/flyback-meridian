@@ -1,5 +1,5 @@
 //! Machines that make a picture of two fields, over SCART: as long as they do that the signal has two as well. Everything that can be tested on a PC is
-//! in `luneo_beam_emu::lace`: when the signal changes, and how each of its fields finds its own lines, whichever comes next.
+//! in `flyback_emu::lace`: when the signal changes, and how each of its fields finds its own lines, whichever comes next.
 
 use super::{Drawing, Play};
 #[cfg(feature = "test-keys")]
@@ -7,10 +7,10 @@ use crate::display::Vsync;
 use crate::{display::Display, picture::Picture, println};
 #[cfg(feature = "test-keys")]
 use alloc::{format, string::String};
-use luneo_beam_emu::{Field, INTERLACE, Video, ask::Ran, lace::Lace};
-use luneo_beam_gpu::{Effect, Look};
-use luneo_beam_menu::laced;
-use luneo_beam_proto::Mode;
+use flyback_emu::{Field, INTERLACE, Video, ask::Ran, lace::Lace};
+use flyback_gpu::{Effect, Look};
+use flyback_menu::laced;
+use flyback_proto::Mode;
 
 /// Of a game, also while another one is in front.
 #[derive(Clone, Copy, Default)]

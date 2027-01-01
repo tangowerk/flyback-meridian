@@ -6,7 +6,7 @@ pub mod pad;
 pub mod points;
 pub mod typist;
 
-use luneo_beam_bluetooth::Wire;
+use flyback_bluetooth::Wire;
 use pad::{Pad, Way};
 use typist::{Quirk, Typist};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};

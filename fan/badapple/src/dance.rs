@@ -1,7 +1,7 @@
 //! What they do: poses, and how one leads to the next. Our own choreography.
 
-use luneo_beam_shadow::body::{HIP, Pose};
-use luneo_beam_shadow::math::{V3, v3};
+use flyback_shadow::body::{HIP, Pose};
+use flyback_shadow::math::{V3, v3};
 
 /// Hands and feet of a pose that begins from standing.
 const fn pose(hands: [V3; 2], feet: [V3; 2]) -> Pose {
@@ -50,7 +50,7 @@ pub const CURTSY: Pose = Pose {
 
 /// Running, by how many steps she has done: one is both feet.
 pub fn run(steps: f32) -> Pose {
-    use luneo_beam_shadow::math::{TAU, cos, sin};
+    use flyback_shadow::math::{TAU, cos, sin};
     let a = steps * TAU;
     let foot = |a: f32, x: f32| {
         // On the ground it goes back, and in the air it comes round, higher behind her than in front.

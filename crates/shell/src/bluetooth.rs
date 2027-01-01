@@ -2,7 +2,7 @@
 
 use crate::work::{Ctx, Res, pause};
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::{Air, Seek};
+use flyback_home::{Air, Seek};
 
 const SECONDS: u8 = 60;
 /// After the first one was found: others may call, too.

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-grow"
+name = "flyback-grow"
 description = "Gives the luneo-beam receiver the whole SD card: a new partition behind the old one, copied, compared and tried before it counts"
 version.workspace = true
 edition.workspace = true

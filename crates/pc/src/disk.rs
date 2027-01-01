@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_pc486::keep::{Keep, Keeper};
-use luneo_beam_pc486::kept;
+use flyback_pc486::keep::{Keep, Keeper};
+use flyback_pc486::kept;
 
 pub const SECTOR: usize = 512;
 

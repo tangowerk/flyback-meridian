@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-menu"
+name = "flyback-menu"
 description = "Menu, settings and test images of the luneo-beam receiver"
 version.workspace = true
 edition.workspace = true
@@ -7,12 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-luneo-beam-games = { path = "../games" }
-luneo-beam-gpu = { path = "../gpu" }
-luneo-beam-home = { path = "../beam" }
-luneo-beam-proto = { path = "../proto" }
-luneo-beam-saver = { path = "../saver" }
-luneo-beam-saves = { path = "../saves" }
-luneo-beam-signal = { path = "../signal" }
-luneo-beam-synth = { path = "../synth" }
-luneo-beam-usb = { path = "../usb" }
+flyback-games = { path = "../games" }
+flyback-gpu = { path = "../gpu" }
+flyback-home = { path = "../home" }
+flyback-proto = { path = "../proto" }
+flyback-saver = { path = "../saver" }
+flyback-saves = { path = "../saves" }
+flyback-signal = { path = "../signal" }
+flyback-synth = { path = "../synth" }
+flyback-usb = { path = "../usb" }

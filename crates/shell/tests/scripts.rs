@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
+use flyback_home::Kind;
 
 fn desk() -> Desk {
     Desk::new(Fake::new(), "/home", 80)

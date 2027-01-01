@@ -35,7 +35,7 @@ def check(path, tag):
     with tempfile.NamedTemporaryFile(suffix=".app") as app:
         app.write(files["meridian.app"])
         app.flush()
-        said = subprocess.run(["cargo", "run", "--quiet", "--release", "--package", "luneo-beam-app", "--example", "check", app.name], cwd=ROOT, capture_output=True, text=True)
+        said = subprocess.run(["cargo", "run", "--quiet", "--release", "--package", "flyback-package", "--example", "check", app.name], cwd=ROOT, capture_output=True, text=True)
     if said.returncode:
         return f"meridian.app: {said.stderr.strip()}"
     if not said.stdout.startswith("MERIDIAN "):

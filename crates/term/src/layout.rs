@@ -4,7 +4,7 @@ use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed};
 use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Coming, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
+use flyback_home::{Block, Cells, Coming, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
 
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;

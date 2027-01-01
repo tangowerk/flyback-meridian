@@ -6,8 +6,8 @@
 use alloc::{format, string::String, vec::Vec};
 
 use badline_core::c64::sid::Voice;
-use luneo_beam_term::font::{self, Font};
-use luneo_beam_tune::{BARS, Cell, SINE};
+use flyback_term::font::{self, Font};
+use flyback_tune::{BARS, Cell, SINE};
 
 use super::music::Music;
 use super::sid::Sid;

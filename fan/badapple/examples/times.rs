@@ -1,7 +1,7 @@
 //! How long the pictures of each scene take on this computer with one processor, in microseconds: in the middle and at most; figures, then drawing,
 //! and how many polygons and corners there are at most.
 use badapple::play::{Play, scenes};
-use luneo_beam_shadow::press::One;
+use flyback_shadow::press::One;
 
 fn main() {
     let mut play = Play::new(720, 576);

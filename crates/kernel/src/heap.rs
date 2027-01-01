@@ -13,9 +13,9 @@ use core::ops::Range;
 use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use linked_list_allocator::Heap;
-use luneo_beam_app::{self as app, App};
-use luneo_beam_emu::Zone;
-pub use luneo_beam_emu::answer::LARGEST_PICTURE;
+use flyback_package::{self as app, App};
+use flyback_emu::Zone;
+pub use flyback_emu::answer::LARGEST_PICTURE;
 
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
 pub const KERNEL: Range<usize> = 0x2100_0000..0x2800_0000;
@@ -24,7 +24,7 @@ pub const GUEST: Range<usize> = 0x2800_0000..0x3800_0000;
 pub const GUESTS: usize = 8;
 pub const SIZE: usize = (GUEST.end - GUEST.start) / GUESTS;
 /// Apps from files have larger rooms where there is RAM for them, behind what a recording takes, as many as there is RAM for. They are numbered behind the others, and what
-/// is in them is only the app's business: program, heap, and the pictures at the end (`luneo_beam_app`).
+/// is in them is only the app's business: program, heap, and the pictures at the end (`flyback_package`).
 const APP: usize = 0x6000_0000;
 pub const APPS: usize = 8;
 /// All of both kinds.
@@ -173,10 +173,10 @@ pub fn drawn(guest: usize, side: usize, pixels: usize) -> &'static [u32] {
 }
 
 /// Its shell takes and gives back tens of thousands of small blocks, beside a game whose sound can't wait.
-struct Kernel(Part<luneo_beam_heap::Heap>);
+struct Kernel(Part<flyback_heap::Heap>);
 
 #[global_allocator]
-static KERNELS: Kernel = Kernel(Part::new(luneo_beam_heap::Heap::empty()));
+static KERNELS: Kernel = Kernel(Part::new(flyback_heap::Heap::empty()));
 /// Rooms that are whole: the firmware may leave less.
 static THERE: AtomicUsize = AtomicUsize::new(0);
 static LOADED: [AtomicBool; APPS] = [const { AtomicBool::new(false) }; APPS];

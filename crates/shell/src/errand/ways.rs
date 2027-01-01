@@ -3,8 +3,8 @@
 
 use super::talk::Job;
 use alloc::{string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Ipv4Addr, Link, SocketAddrV4, dns, is_outside};
-use luneo_beam_tty::{Held, Key};
+use flyback_home::{Ipv4Addr, Link, SocketAddrV4, dns, is_outside};
+use flyback_tty::{Held, Key};
 
 /// What a person has said, by and large.
 const MOST_SAID: usize = 64 << 10;

@@ -33,8 +33,8 @@ struct Word {
 const WORDS: [Word; 4] = [
     Word { name: "update", help: update::HELP, run: update::main },
     Word { name: "app", help: app::HELP, run: app::main },
-    Word { name: "mcp", help: luneo_beam_mcp::server::USAGE, run: |args| luneo_beam_mcp::server::main(me(), texts(args)) },
-    Word { name: "record", help: luneo_beam_video::USAGE, run: |args| luneo_beam_video::main(me(), texts(args)) },
+    Word { name: "mcp", help: flyback_mcp::server::USAGE, run: |args| flyback_mcp::server::main(me(), texts(args)) },
+    Word { name: "record", help: flyback_video::USAGE, run: |args| flyback_video::main(me(), texts(args)) },
 ];
 
 static ME: OnceLock<String> = OnceLock::new();

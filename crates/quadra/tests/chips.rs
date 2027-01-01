@@ -1,7 +1,7 @@
 //! The chips by their registers, without a ROM: what the systems do with them, and what nobody should.
 
-use luneo_beam_m68040::Bus;
-use luneo_beam_quadra::{Asked, Quadra, ROM, TICKS};
+use flyback_m68040::Bus;
+use flyback_quadra::{Asked, Quadra, ROM, TICKS};
 
 const VIA1: u32 = 0x50F0_0000;
 const VIA2: u32 = 0x50F0_2000;
@@ -291,7 +291,7 @@ fn sound_of_both_kinds() {
 #[test]
 fn pictures_of_all_depths() {
     let mut d = Desk::new();
-    let start = d.q.cpu.mem.len() - luneo_beam_quadra::VRAM;
+    let start = d.q.cpu.mem.len() - flyback_quadra::VRAM;
     d.q.cpu.mem[start..start + 4].copy_from_slice(&[0x1B, 0x7F, 0x22, 0x33]);
     let long = |d: &mut Desk, at: u32, v: u32| d.q.cpu.bus.write(&mut [], VIDEO + at, 2, v, &mut d.count).unwrap();
     long(&mut d, 8, 0x100);

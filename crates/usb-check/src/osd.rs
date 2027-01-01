@@ -2,7 +2,7 @@
 
 use crate::{println, time};
 use core::cell::{Cell, RefCell};
-use luneo_beam_usb::{Buttons, Key, Link, Pad, Players, Seats, Swap, Who};
+use flyback_usb::{Buttons, Key, Link, Pad, Players, Seats, Swap, Who};
 
 /// Who has which place, and what the page that shows it would say.
 pub struct Keys(Cell<Players>, RefCell<Seats>);

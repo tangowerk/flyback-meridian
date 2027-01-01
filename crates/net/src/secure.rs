@@ -1,10 +1,10 @@
-//! https: a line of TCP with TLS on it. TLS itself isn't here and not in the kernel, but in a helper that is a guest (`luneo_beam_secure`): `Lines`
+//! https: a line of TCP with TLS on it. TLS itself isn't here and not in the kernel, but in a helper that is a guest (`flyback_secure`): `Lines`
 //! hands out a question for it whenever one of its lines has something to do, one at a time, and takes the answer. As long as there is no helper
 //! the lines wait, and whoever brings it says if there won't be one.
 
 use super::*;
-use luneo_beam_home::NO_HTTPS;
-use luneo_beam_secure::{Answer, Ask as Question, FRESH, PIECE, Stage as Now, What, Wrong};
+use flyback_home::NO_HTTPS;
+use flyback_secure::{Answer, Ask as Question, FRESH, PIECE, Stage as Now, What, Wrong};
 
 /// From the call to the end of the greeting.
 const GREETING_US: u64 = 25_000_000;

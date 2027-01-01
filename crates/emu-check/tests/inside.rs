@@ -1,9 +1,9 @@
 //! A running C64 as a folder.
 
 use badline_core::media::d64;
-use luneo_beam_emu::{Emulator, Input, Progress, System};
-use luneo_beam_emu_check::{PROBE, image, roms};
-use luneo_beam_home::{Answer, Fault, Kind};
+use flyback_emu::{Emulator, Input, Progress, System};
+use flyback_emu_check::{PROBE, image, roms};
+use flyback_home::{Answer, Fault, Kind};
 use std::task::Poll;
 
 fn wait<T>(mut ask: impl FnMut() -> Answer<T>) -> Result<T, Fault> {
@@ -79,7 +79,7 @@ fn values_and_memory() {
 
     let before = read(e, "memory");
     assert_eq!(before.len(), 0x1_0000);
-    assert_eq!(&before[0xE000..0xE010], &luneo_beam_emu_check::KERNAL[..16]);
+    assert_eq!(&before[0xE000..0xE010], &flyback_emu_check::KERNAL[..16]);
     assert_eq!(before[0xD020] & 15, 2);
     wait(|| e.inside().write("memory", 0x0400, &[1, 2, 3])).unwrap();
     wait(|| e.inside().write("memory", 0xD020, &[5])).unwrap();

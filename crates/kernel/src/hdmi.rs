@@ -8,9 +8,9 @@
 use crate::{PERIPHERALS, display::{self, Display}, global::Global, mailbox, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use luneo_beam_menu::SoundOut;
-use luneo_beam_proto::Sample;
-use luneo_beam_signal::sound::{Edid, INFO, N, cts, more_blocks, packed, takes_sound, words};
+use flyback_menu::SoundOut;
+use flyback_proto::Sample;
+use flyback_signal::sound::{Edid, INFO, N, cts, more_blocks, packed, takes_sound, words};
 
 /// Of the block for both ports: whether their 108 MHz are held.
 const GATES: usize = PERIPHERALS + 0xF0_0008;

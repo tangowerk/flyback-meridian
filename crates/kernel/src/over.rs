@@ -1,11 +1,11 @@
 //! The bar of the shell over whatever else is on the screen: a program, or the picture of a PC. It is there when somebody calls it, with the
 //! menu key or by pushing the pointer on at the upper edge. osd.rs puts it into the page over the picture.
 
-use luneo_beam_home::{Bar, BarSpot};
-use luneo_beam_menu::{Along, Pace, Push, hit, place};
-use luneo_beam_proto::Mode;
-use luneo_beam_term::{Geometry, Strip, depth, menu_place};
-use luneo_beam_usb::Way;
+use flyback_home::{Bar, BarSpot};
+use flyback_menu::{Along, Pace, Push, hit, place};
+use flyback_proto::Mode;
+use flyback_term::{Geometry, Strip, depth, menu_place};
+use flyback_usb::Way;
 
 /// The pointer goes when nobody moves it.
 pub const POINTER_US: u64 = 4_000_000;

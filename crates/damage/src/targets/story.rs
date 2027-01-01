@@ -2,7 +2,7 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::{Target, table};
-use luneo_beam_story::{Key, Player, Want};
+use flyback_story::{Key, Player, Want};
 
 pub const ALL: &[Target] = &[
     Target { name: "story", seeds: stories, run: story, longest: 40 * KB, memory: 12 * MB, cases: 1000 },

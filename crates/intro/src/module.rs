@@ -1,7 +1,7 @@
 //! A song in a file, for the start screen.
 
 use alloc::sync::Arc;
-use luneo_beam_tune::{Player, Song};
+use flyback_tune::{Player, Song};
 
 const RATE: u32 = 48_000;
 

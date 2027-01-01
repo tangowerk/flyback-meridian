@@ -1,7 +1,7 @@
 //! A recording in a file: a line that says what it is, then the events as they came.
 
 use crate::Result;
-use luneo_beam_record::{Event, take};
+use flyback_record::{Event, take};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;

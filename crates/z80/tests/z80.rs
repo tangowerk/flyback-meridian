@@ -1,7 +1,7 @@
 //! What it does was compared with 1.6 million published cases (`examples/vectors.rs`), which are too many for here: a sum over cases made here
 //! says whether it still does the same. And interrupts, which those cases don't have.
 
-use luneo_beam_z80::{Bus, Z80};
+use flyback_z80::{Bus, Z80};
 
 struct Memory(Vec<u8>, u64);
 

@@ -2,8 +2,8 @@
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_tune::make::{Sheet, Voice, cell};
-use luneo_beam_tune::{Cell, Loop, SINE};
+use flyback_tune::make::{Sheet, Voice, cell};
+use flyback_tune::{Cell, Loop, SINE};
 
 const ROWS: usize = 64;
 /// Root, third and fifth of the chord of every bar, as in an XM: 49 is the C-4.

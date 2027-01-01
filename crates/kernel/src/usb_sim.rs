@@ -4,7 +4,7 @@
 use crate::{global::Global, sticks::Sticks};
 use alloc::{collections::BTreeMap, format, string::String};
 use core::cell::Cell;
-use luneo_beam_storage::{Drive, Plugged, Answer, Job, sim::{Device, Medium, Unit}};
+use flyback_storage::{Drive, Plugged, Answer, Job, sim::{Device, Medium, Unit}};
 
 const FIRST: usize = 0x4000_0000;
 const ROOM: usize = 0x0800_0000;

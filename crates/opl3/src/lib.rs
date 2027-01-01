@@ -7,7 +7,7 @@
 
 mod tables;
 
-use luneo_beam_pc486::kept;
+use flyback_pc486::kept;
 use tables::{EXP, KSL, MULTIPLE, SINE};
 
 /// Samples a second: 14.318 MHz / 288.

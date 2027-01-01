@@ -1,6 +1,6 @@
 //! What is seen of it.
 
-use luneo_beam_tune::BARS;
+use flyback_tune::BARS;
 
 use super::stream::LIMIT;
 use super::{Field, Radio, Row, Screen, State};

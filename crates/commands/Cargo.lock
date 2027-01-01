@@ -9,10 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab387a0c4143b4fd3804e193946e78c8ab16cf26c5fde2048e4ac3d618c3b64"
 
 [[package]]
-name = "beam-app"
-version = "3.0.0"
-
-[[package]]
 name = "bitbybit"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -121,6 +117,142 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-app"
+version = "3.0.0"
+
+[[package]]
+name = "flyback-catalog"
+version = "0.3.0"
+dependencies = [
+ "flyback-classic",
+ "flyback-web",
+]
+
+[[package]]
+name = "flyback-classic"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-commands"
+version = "0.3.0"
+dependencies = [
+ "flyback-heap",
+ "flyback-process",
+ "flyback-shell",
+]
+
+[[package]]
+name = "flyback-files"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-home",
+]
+
+[[package]]
+name = "flyback-games"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-systems",
+ "flyback-zip",
+]
+
+[[package]]
+name = "flyback-heap"
+version = "0.3.0"
+dependencies = [
+ "linked_list_allocator",
+]
+
+[[package]]
+name = "flyback-home"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-process",
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-modem"
+version = "0.3.0"
+dependencies = [
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-package"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-pictures"
+version = "0.3.0"
+dependencies = [
+ "flyback-zip",
+]
+
+[[package]]
+name = "flyback-process"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-sftp"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-shell"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-catalog",
+ "flyback-classic",
+ "flyback-files",
+ "flyback-games",
+ "flyback-home",
+ "flyback-modem",
+ "flyback-package",
+ "flyback-pictures",
+ "flyback-sftp",
+ "flyback-story",
+ "flyback-systems",
+ "flyback-tty",
+ "flyback-web",
+ "flyback-zip",
+ "sha2",
+]
+
+[[package]]
+name = "flyback-story"
+version = "0.3.0"
+dependencies = [
+ "flyback-home",
+]
+
+[[package]]
+name = "flyback-synth"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-systems"
+version = "0.3.0"
+dependencies = [
+ "flyback-package",
+]
+
+[[package]]
+name = "flyback-tty"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-web"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-zip"
+version = "0.3.0"
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -165,138 +297,6 @@ name = "linked_list_allocator"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
-
-[[package]]
-name = "luneo-beam-app"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-catalog"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-classic",
- "luneo-beam-web",
-]
-
-[[package]]
-name = "luneo-beam-classic"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-commands"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-heap",
- "luneo-beam-process",
- "luneo-beam-shell",
-]
-
-[[package]]
-name = "luneo-beam-files"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-home",
-]
-
-[[package]]
-name = "luneo-beam-games"
-version = "0.3.0"
-dependencies = [
- "embedded-sdmmc",
- "luneo-beam-systems",
- "luneo-beam-zip",
-]
-
-[[package]]
-name = "luneo-beam-heap"
-version = "0.3.0"
-dependencies = [
- "linked_list_allocator",
-]
-
-[[package]]
-name = "luneo-beam-home"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-process",
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-modem"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-pictures"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-zip",
-]
-
-[[package]]
-name = "luneo-beam-process"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-sftp"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-shell"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-app",
- "luneo-beam-catalog",
- "luneo-beam-classic",
- "luneo-beam-files",
- "luneo-beam-games",
- "luneo-beam-home",
- "luneo-beam-modem",
- "luneo-beam-pictures",
- "luneo-beam-sftp",
- "luneo-beam-story",
- "luneo-beam-systems",
- "luneo-beam-tty",
- "luneo-beam-web",
- "luneo-beam-zip",
- "sha2",
-]
-
-[[package]]
-name = "luneo-beam-story"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-home",
-]
-
-[[package]]
-name = "luneo-beam-synth"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-systems"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-app",
-]
-
-[[package]]
-name = "luneo-beam-tty"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-web"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-zip"
-version = "0.3.0"
 
 [[package]]
 name = "proc-macro2"

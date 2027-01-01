@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake, flat, parts};
-use luneo_beam_home::{Ink, Kind, Page, Part, Place};
-use luneo_beam_shell::Button;
+use flyback_home::{Ink, Kind, Page, Part, Place};
+use flyback_shell::Button;
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -425,7 +425,7 @@ fn any_keys_in(file: &str, seed: u64) {
     }
 }
 
-/// `cargo test --release -p luneo-beam-shell --test edit -- --ignored --nocapture time`
+/// `cargo test --release -p flyback-shell --test edit -- --ignored --nocapture time`
 #[test]
 #[ignore]
 fn time_of_a_turn() {

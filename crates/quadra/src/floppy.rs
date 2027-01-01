@@ -1,6 +1,6 @@
 //! The chip for the floppy drive (SWIM 2), so far without a drive: its registers, and nothing at the lines.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 
 /// Half ticks for a byte at the speed of a disk with 1.4 MB: 16 µs.
 const BYTE: u64 = 25;

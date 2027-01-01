@@ -1,9 +1,9 @@
 //! Writes made-up transcripts as pictures, as they look on the display: render DIR [MODE ...]
 //! With `--exact NAME MODE FILE` only one, pixel by pixel as the receiver has it.
 
-use luneo_beam_home::Limit;
-use luneo_beam_proto::{Mode, dither};
-use luneo_beam_term::{Screen, sample};
+use flyback_home::Limit;
+use flyback_proto::{Mode, dither};
+use flyback_term::{Screen, sample};
 use std::{io::Write, path::Path, sync::Arc};
 
 fn page(name: &str, mode: Mode, large: bool, pointer: Option<(i32, i32)>) -> Vec<u32> {

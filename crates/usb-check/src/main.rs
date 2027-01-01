@@ -10,7 +10,7 @@ use core::arch::{asm, global_asm};
 use core::fmt::Write;
 use core::task::Poll;
 use linked_list_allocator::LockedHeap;
-use luneo_beam_storage::format::{Kind, Plan};
+use flyback_storage::format::{Kind, Plan};
 
 /// What the driver uses of the rest of the kernel.
 #[path = "../../kernel/src/global.rs"]
@@ -30,7 +30,7 @@ mod usb;
 mod xhci;
 
 mod sticks {
-    pub type Sticks = luneo_beam_storage::Stock<luneo_beam_storage::Part>;
+    pub type Sticks = flyback_storage::Stock<flyback_storage::Part>;
 }
 
 mod mmu {

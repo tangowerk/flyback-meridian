@@ -4,10 +4,10 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use luneo_beam_a500::cpu::Bus;
-use luneo_beam_ym2610::state::{Keep, Keeper};
-use luneo_beam_ym2610::{Ym2610, kept};
-use luneo_beam_z80::{self as z80, Z80};
+use flyback_a500::cpu::Bus;
+use flyback_ym2610::state::{Keep, Keeper};
+use flyback_ym2610::{Ym2610, kept};
+use flyback_z80::{self as z80, Z80};
 
 use crate::cart::Cart;
 use crate::clock::Clock;

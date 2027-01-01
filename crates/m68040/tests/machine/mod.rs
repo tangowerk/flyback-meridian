@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use luneo_beam_m68040::{After, Bus, Cpu, Map};
+use flyback_m68040::{After, Bus, Cpu, Map};
 
 pub const CODE: u32 = 0x1000;
 pub const STACK: u32 = 0x8000;

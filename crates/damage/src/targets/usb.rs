@@ -2,7 +2,7 @@
 
 use super::{Input, KB, pieces};
 use crate::Target;
-use luneo_beam_usb::{Battery, Decoder, Kind, Protocol, Reader, bulk, full_name, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes, text};
+use flyback_usb::{Battery, Decoder, Kind, Protocol, Reader, bulk, full_name, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes, text};
 
 pub const ALL: &[Target] = &[
     Target { name: "usb-config", seeds: configs, run: config, longest: 2 * KB, memory: 64 * KB, cases: 20_000 },
@@ -53,7 +53,7 @@ fn config(data: &[u8]) {
 fn reports() -> Vec<Vec<u8>> {
     let some = |id: u8| [&[id][..], &[1, 2, 0x80, 0xFF, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]].concat();
     let mut all = Vec::new();
-    for (i, d) in [PAD, TYPES, luneo_beam_usb::BOOT_MOUSE].iter().enumerate() {
+    for (i, d) in [PAD, TYPES, flyback_usb::BOOT_MOUSE].iter().enumerate() {
         for id in 0..IDS.len() as u8 {
             all.push([&[id, i as u8][..], &pieces(&[d, &some(1), &some(2), &some(3), &some(4)])].concat());
         }

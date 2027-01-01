@@ -1,6 +1,6 @@
 //! The SCSI chip (53C96) and the bus behind it. What a drive sends is there at once; how long it takes is up to whoever brings the sectors.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 

@@ -5,8 +5,8 @@ mod common;
 mod stories;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Kind, Limit, Part, Tick};
-use luneo_beam_shell::{Button, Key};
+use flyback_home::{Kind, Limit, Part, Tick};
+use flyback_shell::{Button, Key};
 
 const SPEED: u32 = 30;
 const PAGE_DOWN: u8 = 0x4E;

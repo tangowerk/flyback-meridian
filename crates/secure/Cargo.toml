@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-secure"
+name = "flyback-secure"
 description = "What the kernel of luneo-beam and its helper for https say to each other"
 version.workspace = true
 edition.workspace = true

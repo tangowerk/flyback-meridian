@@ -22,8 +22,8 @@ mod text;
 
 use alloc::{boxed::Box, format, string::String, sync::Arc, vec::Vec};
 
-use luneo_beam_home::Ink;
-use luneo_beam_pictures::{Axis, Canvas, Levels, Picture, blend, dim, look as look_at};
+use flyback_home::Ink;
+use flyback_pictures::{Axis, Canvas, Levels, Picture, blend, dim, look as look_at};
 
 use self::folder::Folder;
 use self::look::{Fit, LEVELS, Look, MODES, PHOTO, Screen};

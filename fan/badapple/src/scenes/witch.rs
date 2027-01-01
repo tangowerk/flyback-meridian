@@ -2,11 +2,11 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_shadow::body::Pose;
-use luneo_beam_shadow::cloth::Air;
-use luneo_beam_shadow::math::{Dice, Place, TAU, V3, arrive, cos, drift, floor, hit, leave, mix, p2, part, sin, smooth, v3};
-use luneo_beam_shadow::sheet::{Ink, Sheet};
-use luneo_beam_shadow::solid::{Camera, Frame};
+use flyback_shadow::body::Pose;
+use flyback_shadow::cloth::Air;
+use flyback_shadow::math::{Dice, Place, TAU, V3, arrive, cos, drift, floor, hit, leave, mix, p2, part, sin, smooth, v3};
+use flyback_shadow::sheet::{Ink, Sheet};
+use flyback_shadow::solid::{Camera, Frame};
 
 use crate::figure::{Figure, Who};
 use crate::play::{Now, Paper, Scene};

@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# The release that this folder comes from. A version that isn't released yet has no such tag: then { path = "..." } with crates/beam-app of its source.
-beam-app = { git = "https://github.com/tangowerk/luneo-beam", tag = "v0.2.0" }
+# The release that this folder comes from. A version that isn't released yet has no such tag: then { path = "..." } with crates/flyback-app of its source.
+flyback-app = { git = "https://github.com/tangowerk/luneo-beam", tag = "v0.2.0" }
 
 # For the Pi: small, and with all of beam-app looked at together.
 [profile.release]

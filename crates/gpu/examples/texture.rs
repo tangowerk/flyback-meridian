@@ -1,7 +1,7 @@
 //! For tools/shaders/preview.py: `texture FILE` writes the demo picture as a texture, `texture values EFFECT WIDTH HEIGHT
 //! [CONTROLS...]` prints what the shader gets.
 
-use luneo_beam_gpu::{Effect, demo, tiles};
+use flyback_gpu::{Effect, demo, tiles};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

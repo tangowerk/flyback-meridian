@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Kind;
-use luneo_beam_zip::cpio::{Cpio, Format};
+use flyback_home::Kind;
+use flyback_zip::cpio::{Cpio, Format};
 use std::{fs, io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 /// A folder with a bit of everything.

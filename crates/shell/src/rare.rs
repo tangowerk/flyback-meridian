@@ -11,7 +11,7 @@ use crate::{
     work::{Ctx, NULL, Res, says},
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 /// How the letters of a file are written.
 enum Letters {
@@ -41,7 +41,7 @@ impl Letters {
             "ISO88591" | "LATIN1" | "L1" => Self::Table(latin().collect()),
             "ISO885915" | "LATIN9" => Self::Table(latin().map(|c| "¤€¦Š¨š´Ž¸ž¼Œ½œ¾Ÿ".chars().skip_while(|o| *o != c).nth(1).filter(|_| "¤¦¨´¸¼½¾".contains(c)).unwrap_or(c)).collect()),
             "CP1252" | "WINDOWS1252" => Self::Table(WINDOWS.chars().chain(latin().skip(32)).collect()),
-            "CP437" | "IBM437" | "437" => Self::Table(luneo_beam_files::CP437.chars().collect()),
+            "CP437" | "IBM437" | "437" => Self::Table(flyback_files::CP437.chars().collect()),
             "MACINTOSH" | "MAC" | "MACROMAN" => Self::Table(MAC.chars().collect()),
             _ => return Err(format!("iconv: {name} isn't among {NAMES}")),
         })
@@ -281,7 +281,7 @@ pub fn tabs(input: Input, width: usize, back: bool, only: bool) -> Input {
 /// Each line with the time at which it came.
 pub fn stamped(ctx: &Ctx, input: Input, pattern: Option<&str>) -> Res<Input> {
     let (ctx, pattern) = (ctx.clone(), String::from(pattern.unwrap_or("%b %d %H:%M:%S").trim_start_matches('+')));
-    when::date(&pattern, 0, luneo_beam_home::Zone::Utc)?;
+    when::date(&pattern, 0, flyback_home::Zone::Utc)?;
     Ok(made(move |mouth| async move {
         let mut texts = Texts::on(input);
         while let Some(line) = texts.next().await? {
@@ -301,7 +301,7 @@ pub fn unfit(name: &str, portable: bool) -> Option<&'static str> {
     if portable {
         return parts.any(|p| p.len() > 14 || p.starts_with('-') || p.contains(|c: char| !c.is_ascii_alphanumeric() && !"._-".contains(c))).then_some("isn't portable: 14 letters, A-Z a-z 0-9 . _ -");
     }
-    parts.any(|p| !luneo_beam_files::is_name(p)).then_some("can't be a name on the card")
+    parts.any(|p| !flyback_files::is_name(p)).then_some("can't be a name on the card")
 }
 
 pub fn getconf(name: &str) -> Option<String> {

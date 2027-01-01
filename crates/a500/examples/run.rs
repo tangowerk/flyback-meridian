@@ -2,7 +2,7 @@
 
 use std::{env, fs, time::Instant};
 
-use luneo_beam_a500::{
+use flyback_a500::{
     Amiga, Config,
     denise::{HEIGHT, PARTS, WIDTH},
 };

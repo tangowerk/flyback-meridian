@@ -13,9 +13,9 @@ use crate::{
     work::{Ctx, Out, Res, pause},
 };
 use alloc::{collections::VecDeque, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, NO_ANSWER, News, REFUSED, Reply, SocketAddrV4, Stage, Way};
-use luneo_beam_modem::Met;
-use luneo_beam_tty::{
+use flyback_home::{Ask, Cell, Cells, Ink, Letters, NO_ANSWER, News, REFUSED, Reply, SocketAddrV4, Stage, Way};
+use flyback_modem::Met;
+use flyback_tty::{
     Held, Key, Kind, Mouse, MouseAct, Terminal,
     telnet::Telnet,
     transfer::{self, Call as Zmodem, Ear, PROGRAM, Protocol, SEQUENTIAL, Transfer, Why},

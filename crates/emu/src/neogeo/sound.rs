@@ -3,7 +3,7 @@
 use alloc::{boxed::Box, vec::Vec};
 use core::f32::consts::PI;
 
-use luneo_beam_neogeo::SOUND;
+use flyback_neogeo::SOUND;
 
 use crate::Error;
 use crate::state::Reader;

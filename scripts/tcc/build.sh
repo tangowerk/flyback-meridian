@@ -20,7 +20,7 @@ own=$card/home/tools/tcc
 flyback=${FLYBACK:-target/release/flyback}
 export FLYBACK_CC=${FLYBACK_CC:-${BEAM_CC:-$(scripts/zig.sh)}}
 
-[ -x "$flyback" ] || cargo build --release --locked -p luneo-beam-tool
+[ -x "$flyback" ] || cargo build --release --locked -p flyback-tool
 flyback=$(realpath "$flyback")
 
 mkdir -p "$work"

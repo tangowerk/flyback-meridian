@@ -1,7 +1,7 @@
 //! The chip for the two serial ports (8530). Nothing is plugged in: what is sent goes nowhere, or back into the chip when it is told to
 //! talk to itself.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 use alloc::collections::VecDeque;
 
 use crate::TICKS;

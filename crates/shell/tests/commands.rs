@@ -5,8 +5,8 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Make, Divide, Part, Paired, Setting, Stands, Where, World, places};
-use luneo_beam_shell::{Button, Seat};
+use flyback_home::{Format, Choice, Disks, Growth, Kind, Make, Divide, Part, Paired, Setting, Stands, Where, World, places};
+use flyback_shell::{Button, Seat};
 
 fn desk() -> Desk {
     Desk::new(Fake::new(), "/", 80)
@@ -747,7 +747,7 @@ fn lines_from_before() {
     // Switched on again, and quicker than the card.
     w = d.world;
     w.slow = 40;
-    let mut d = Desk { shell: luneo_beam_shell::Shell::new(luneo_beam_shell::Layout::German, "/home"), world: w, columns: 80, after: None, now: 0 };
+    let mut d = Desk { shell: flyback_shell::Shell::new(flyback_shell::Layout::German, "/home"), world: w, columns: 80, after: None, now: 0 };
     d.shell.text("echo three\n");
     d.settle();
     for line in ["echo three", "history", "echo two", "echo one", "echo one"] {
@@ -1533,7 +1533,7 @@ fn moves_home() {
     d.world.put("/home/bad.sh", Kind::File, b"home T7");
     assert!(d.run("/home/bad.sh").contains("only a person can do that"), "{}", d.last());
     // Back, and how it stands.
-    d.world.home = luneo_beam_home::Where::Disk("T7".into());
+    d.world.home = flyback_home::Where::Disk("T7".into());
     let said = d.run("home");
     assert!(said.contains("Those of the card are in /card") && !said.contains("The system is on it"), "{said}");
     // The system is on it, too: which one starts, and when.
@@ -1555,7 +1555,7 @@ fn moves_home() {
     d.run("home card");
     yes(&mut d);
     assert_eq!(d.world.homes.last(), Some(&None));
-    d.world.home = luneo_beam_home::Where::Missed("T7".into(), false);
+    d.world.home = flyback_home::Where::Missed("T7".into(), false);
     assert!(d.run("home").contains("This time it is the card, and what you save stays there."));
 }
 

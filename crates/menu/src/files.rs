@@ -3,7 +3,7 @@
 use crate::games::{Row, Rows};
 use crate::view::{ACCENT, LETTER, Text, View, WHITE};
 use alloc::{borrow::{Cow, ToOwned}, string::String, vec::Vec};
-use luneo_beam_games::{Name, State, System};
+use flyback_games::{Name, State, System};
 
 /// Something in the folder.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-app"
+name = "flyback-package"
 description = "Apps of the luneo-beam receiver as files: what is in one, and where it goes in memory"
 version.workspace = true
 edition.workspace = true

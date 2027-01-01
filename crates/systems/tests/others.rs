@@ -1,6 +1,6 @@
 //! Apps of others get a place in the list as soon as their file was looked at. All in one test, as the places are there for everybody.
 
-use luneo_beam_systems::{System, others::{MOST, Why, learn}};
+use flyback_systems::{System, others::{MOST, Why, learn}};
 
 fn said(name: &str, more: &str) -> String {
     format!("name: {name}\ntitle: The {name}\nversion: 1\nauthor: Somebody\nlicence: MIT\n{more}")

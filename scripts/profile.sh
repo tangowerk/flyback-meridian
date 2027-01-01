@@ -27,7 +27,7 @@ of = sys.argv[1]
 release = tomllib.load(open(f"crates/{of}/Cargo.toml", "rb"))["profile"]["release"]
 if of == "apps":
     # As scripts/apps.sh has it for them.
-    release["package"]["luneo-beam-emu"] = {"opt-level": 3}
+    release["package"]["flyback-emu"] = {"opt-level": 3}
 value = lambda v: f'"{v}"' if isinstance(v, str) else str(v).lower()
 # Nothing is optimised beyond its crate here: what counts happens before.
 release["lto"] = "off"
@@ -43,7 +43,7 @@ settings() {
 program() {
     musl=$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-musl/lib
     "$bin/rust-lld" -flavor gnu -static -z noexecstack ${2-} -o "$build/$1" "$musl"/self-contained/crt1.o "$musl"/self-contained/crti.o \
-        "$build/aarch64-unknown-none/release/libluneo_beam_train.a" "$musl"/libprofiler_builtins-*.rlib "$musl"/self-contained/libc.a "$musl"/self-contained/crtn.o
+        "$build/aarch64-unknown-none/release/libflyback_train.a" "$musl"/libprofiler_builtins-*.rlib "$musl"/self-contained/libc.a "$musl"/self-contained/crtn.o
 }
 if [ "${1-}" = --check ]; then
     # The same work by programs that are built as a kernel and the apps are, without the profile and with it: undefined behaviour would show only there.
@@ -85,7 +85,7 @@ head, functions = re.match(r"((?:[#:][^\n]*\n)*)(.*)", open(sys.argv[1]).read(),
 print(head, end="")
 for f in functions.split("\n\n"):
     name = f.lstrip().split("\n")[0].split(";")[-1]
-    if theirs.search(name) and "7___rustc" not in name and "16luneo_beam_train" not in name:
+    if theirs.search(name) and "7___rustc" not in name and "13flyback_train" not in name:
         print(f, end="\n\n")
 PY
     mkdir -p "$(folder "$of")"

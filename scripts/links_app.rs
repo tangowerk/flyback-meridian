@@ -5,7 +5,7 @@
 extern crate alloc;
 
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use beam_app::{App, Beam, Canvas, Crew, Input, Size, Start, Told, Wish};
+use flyback_app::{App, Beam, Canvas, Crew, Input, Size, Start, Told, Wish};
 
 const SIZE: Size = Size::PAL;
 const ESCAPE: u8 = 0x29;
@@ -104,4 +104,4 @@ impl App for Reader {
     }
 }
 
-beam_app::app!(Reader);
+flyback_app::app!(Reader);

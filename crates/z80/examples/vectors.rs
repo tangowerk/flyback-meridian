@@ -1,7 +1,7 @@
 //! Compares the processor with published test vectors, a file of 1000 cases for each instruction (`scripts/fetch-z80-tests.sh FOLDER`):
-//! `cargo run --release -p luneo-beam-z80 --example vectors FILE.json ...`
+//! `cargo run --release -p flyback-z80 --example vectors FILE.json ...`
 
-use luneo_beam_z80::{Bus, Z80};
+use flyback_z80::{Bus, Z80};
 use std::collections::BTreeMap;
 
 /// As much of JSON as is in there.

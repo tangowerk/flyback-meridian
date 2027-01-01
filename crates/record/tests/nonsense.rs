@@ -1,6 +1,6 @@
 //! Whatever comes from the other side: an error at most, never a panic, nor more memory than a picture needs.
 
-use luneo_beam_record::{Answer, Ask, Event, Field, MOST_PIXELS, Note, Opener, Packer, Player, SECRET, Sealer, Shape, take};
+use flyback_record::{Answer, Ask, Event, Field, MOST_PIXELS, Note, Opener, Packer, Player, SECRET, Sealer, Shape, take};
 
 struct Dice(u64);
 

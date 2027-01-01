@@ -1,6 +1,6 @@
 //! What is packed here comes out of others' programs as it was, and what they pack comes out here; damaged or cut off it is said, never a panic.
 
-use luneo_beam_zip::{
+use flyback_zip::{
     deflate::Deflate,
     gzip::{Fault, Gunzip, Gzip, Next},
     Look, Stream, write::Zip,
@@ -202,10 +202,10 @@ fn a_zip_for_others() {
 #[test]
 fn a_zip_has_its_limits() {
     let mut zip = Zip::new();
-    assert_eq!(zip.begin(&"x".repeat(300), false, [0; 2]), Err(luneo_beam_zip::Fault::Name));
-    for i in 0..luneo_beam_zip::MOST {
+    assert_eq!(zip.begin(&"x".repeat(300), false, [0; 2]), Err(flyback_zip::Fault::Name));
+    for i in 0..flyback_zip::MOST {
         zip.begin(&format!("{i}"), true, [0; 2]).unwrap();
     }
-    assert_eq!(zip.begin("a", true, [0; 2]), Err(luneo_beam_zip::Fault::TooMany));
+    assert_eq!(zip.begin("a", true, [0; 2]), Err(flyback_zip::Fault::TooMany));
     assert_eq!(Zip::new().finish().unwrap().len(), 22);
 }

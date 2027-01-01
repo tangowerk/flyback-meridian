@@ -22,13 +22,13 @@ use crate::{
 };
 use alloc::{collections::BTreeSet, format, string::{String, ToString}, vec, vec::Vec};
 use core::{cell::Cell, future::{Future, poll_fn}, pin::pin, task::Poll::{Pending, Ready}};
-use luneo_beam_catalog::{Detail, File, Found, List, Place, archive, csdb, decoded, name_of, own};
-use luneo_beam_classic::text::clean;
-use luneo_beam_files::is_name;
-use luneo_beam_home::{Fault, Ink, places};
-use luneo_beam_systems::{System, has_ending, is_zip};
-use luneo_beam_web::Url;
-use luneo_beam_zip::Entry;
+use flyback_catalog::{Detail, File, Found, List, Place, archive, csdb, decoded, name_of, own};
+use flyback_classic::text::clean;
+use flyback_files::is_name;
+use flyback_home::{Fault, Ink, places};
+use flyback_systems::{System, has_ending, is_zip};
+use flyback_web::Url;
+use flyback_zip::Entry;
 
 /// Sources of one's own. That it is there also says that somebody has read [`FIRST`].
 const FILE: &str = places::SOURCES;
@@ -520,7 +520,7 @@ impl Loader<'_, '_> {
         // Programs for DOS have files with any ending beside them.
         let is_meant = |h: &System| is_whole(h) || Some(*h) == pc && is_program || all.iter().any(|e| h.can_load(&e.name));
         // One file for each chip, and none of them is a game: whatever a source calls it.
-        let cartridge = System::of_folder("neogeo").filter(|_| luneo_beam_games::is_cartridge(all.iter().map(|e| e.name.as_str())));
+        let cartridge = System::of_folder("neogeo").filter(|_| flyback_games::is_cartridge(all.iter().map(|e| e.name.as_str())));
         let system = match self.told.system.or(cartridge).or(self.hint.filter(is_meant)) {
             Some(system) => Some(system),
             None => match games.iter().find(|s| !s.about().app) {

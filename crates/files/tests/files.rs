@@ -3,9 +3,9 @@
 mod common;
 
 use common::*;
-use luneo_beam_files::{Files, Found, Moving};
-use luneo_beam_home::{Fault, Kind, Room, Zone, places};
-use luneo_beam_menu::Settings;
+use flyback_files::{Files, Found, Moving};
+use flyback_home::{Fault, Kind, Room, Zone, places};
+use flyback_menu::Settings;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -891,8 +891,8 @@ fn a_large_file_is_read_everywhere() {
 /// isn't, it is said.
 #[test]
 fn a_place_is_lost_in_time() {
-    use luneo_beam_files::LOST;
-    type End = fn(&mut Files<Card>) -> luneo_beam_files::Answer<(), std::io::Error>;
+    use flyback_files::LOST;
+    type End = fn(&mut Files<Card>) -> flyback_files::Answer<(), std::io::Error>;
     for kinds in [KINDS[0], KINDS[1], KINDS[4]] {
         let image = Image::new("place", kinds);
         let (card, f, place) = (&image.card, &mut image.files(), Rc::new(Cell::new(0)));
@@ -1170,7 +1170,7 @@ fn exchanged(kinds: Kinds, most: usize, seed: u32) {
     }
     let slow = image.copy("slow");
     image.card.writes.take();
-    let update = |image: &Image| luneo_beam_files::exchange(|| Ok(image.card.clone()), || (), (TIME, Zone::Utc), ASIDE, OTHER[1], &new);
+    let update = |image: &Image| flyback_files::exchange(|| Ok(image.card.clone()), || (), (TIME, Zone::Utc), ASIDE, OTHER[1], &new);
     let after: Tree = before.iter().filter(|(k, _)| !k.eq_ignore_ascii_case(OTHER[1])).map(|(k, v)| (k.clone(), v.clone())).chain([(OTHER[1].to_string(), Some(new.clone()))]).collect();
 
     assert!(update(&image).unwrap());
@@ -1200,7 +1200,7 @@ fn exchanged(kinds: Kinds, most: usize, seed: u32) {
 
     // A card that has something else than was written: that file never gets the name of a kernel.
     let mut times = 0;
-    let bad = luneo_beam_files::exchange(
+    let bad = flyback_files::exchange(
         || {
             times += 1;
             if times == 2 {

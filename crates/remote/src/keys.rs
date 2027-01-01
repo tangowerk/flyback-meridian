@@ -1,7 +1,7 @@
 //! Keys as text, the way OpenSSH writes them.
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Host, Known};
+use flyback_home::{Host, Known};
 use sha2::{Digest, Sha256};
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

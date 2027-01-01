@@ -1,6 +1,6 @@
 //! A 6522: two ports, two timers, a shift register, and the flags of what interrupts.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 
 /// Of IFR and IER.
 pub const CA2: u8 = 1;

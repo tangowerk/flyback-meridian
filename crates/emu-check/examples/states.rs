@@ -3,7 +3,7 @@
 
 use std::{env, fs, time::Instant};
 
-use luneo_beam_emu::{Emulator, Input, Pad, Progress, Roms, System, rewind::Ring};
+use flyback_emu::{Emulator, Input, Pad, Progress, Roms, System, rewind::Ring};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();

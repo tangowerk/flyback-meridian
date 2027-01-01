@@ -3,9 +3,9 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_proto::Mode;
-use luneo_beam_shell::Key;
-use luneo_beam_term::Screen;
+use flyback_proto::Mode;
+use flyback_shell::Key;
+use flyback_term::Screen;
 use std::{io::Write, path::Path, sync::Arc};
 
 /// What is typed at each question, and what is waited for, with the name of its picture.

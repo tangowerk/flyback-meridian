@@ -71,11 +71,11 @@ mod zipped;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
-use luneo_beam_proto::Mode;
-use luneo_beam_signal::adapter::Found;
+use flyback_proto::Mode;
+use flyback_signal::adapter::Found;
 #[cfg(feature = "test-keys")]
-use luneo_beam_signal::output::Output;
-use luneo_beam_signal::output::{Said, choose};
+use flyback_signal::output::Output;
+use flyback_signal::output::{Said, choose};
 
 // In one piece: `.if` has to know the constants.
 global_asm!(".equ FOR_QEMU, {}", ".equ samples, {}", include_str!("boot.s"), const cfg!(feature = "qemu-card") as u32, const cfg!(feature = "bench") as u32);

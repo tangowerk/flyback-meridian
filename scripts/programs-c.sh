@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 FLYBACK_CC=${FLYBACK_CC:-${BEAM_CC:-$(scripts/zig.sh)}}
 export FLYBACK_CC
-cargo build --quiet --release --locked --package luneo-beam-tool
+cargo build --quiet --release --locked --package flyback-tool
 scripts/tcc/build.sh > /dev/null
 rm -rf target/programs target/programs.zip
 mkdir -p target/programs/home/tools/rogue

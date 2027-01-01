@@ -3,7 +3,7 @@
 use super::{Input, MB, pieces};
 use crate::Target;
 use crate::chip::{Line, PATCH, pad::{Pad, Trick, Way}, typist::{Quirk, Typist}};
-use luneo_beam_bluetooth::{Bond, Desk, News, Wire, Wish};
+use flyback_bluetooth::{Bond, Desk, News, Wire, Wish};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -165,7 +165,7 @@ fn talk(data: &[u8]) -> u32 {
         None => line.0.borrow_mut().typists = vec![Typist { address: KEYBOARD, class: [0x40, 0x25, 0], visible: true, quirk: QUIRKS[what - WAYS.len()], ..Typist::default() }],
     }
     let wire = Between { line: line.clone(), bytes: Vec::new(), out: VecDeque::new(), changes, count: 0 };
-    let mut flow = luneo_beam_bluetooth::run(Box::new(wire), PATCH.to_vec(), OURS, desk.clone());
+    let mut flow = flyback_bluetooth::run(Box::new(wire), PATCH.to_vec(), OURS, desk.clone());
     // Without anybody who wants it, nothing may be let in.
     let is_asked = how & 2 == 0;
     let (mut quiet, mut paired, mut code, mut heard) = (0, false, None, 0);

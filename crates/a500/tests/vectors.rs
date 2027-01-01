@@ -1,7 +1,7 @@
 //! The processor against the vectors of `scripts/m68000-tests.sh`: registers, memory, every access and every pause. Without them it
 //! only says so.
 
-use luneo_beam_a500::cpu::{Bus, Cpu};
+use flyback_a500::cpu::{Bus, Cpu};
 use std::{collections::HashMap, fmt::Write, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Debug)]

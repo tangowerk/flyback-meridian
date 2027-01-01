@@ -1,5 +1,5 @@
 //! What isn't as in xterm: PCs, the C64, the Amiga; keys; telnet.
-use luneo_beam_tty::{Held, Key, Kind, Terminal, telnet::Telnet};
+use flyback_tty::{Held, Key, Kind, Terminal, telnet::Telnet};
 
 const NO: Held = Held { shift: false, ctrl: false, alt: false };
 const CTRL: Held = Held { ctrl: true, ..NO };
@@ -21,8 +21,8 @@ fn letters_of_the_pc() {
     assert_eq!(rows(&t)[0], "╔═╗ ☺♥ äß░█");
     // All that is in a set comes back as the byte it was.
     for b in 1..=255 {
-        let c = luneo_beam_tty::letters::pc(b);
-        assert_eq!(luneo_beam_tty::letters::to_pc(c), Some(b), "{c}");
+        let c = flyback_tty::letters::pc(b);
+        assert_eq!(flyback_tty::letters::to_pc(c), Some(b), "{c}");
     }
 }
 

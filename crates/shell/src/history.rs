@@ -7,7 +7,7 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{string::String, vec::Vec};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 pub const FILE: &str = "/home/.history";
 /// Larger than this it is written anew, with only the lines that are still known.

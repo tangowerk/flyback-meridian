@@ -1,12 +1,12 @@
 # Work of others in luneo-beam
 
-luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
+luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
 
 | What | Where | Author | License |
 |---|---|---|---|
 | C64, 1541, SID | `crates/badline-core`, `crates/emu-check/c64/heavy.*` | [badline](https://github.com/tangowerk/badline) | MIT OR Apache-2.0 |
 | BIOS of the PC and of its graphics card | `crates/pc/bios`, made by `scripts/pc-bios.sh` with our `seabios.patch` | [SeaBIOS](https://www.seabios.org), Kevin O'Connor and others | LGPL-3.0-only |
-| Letters of 8x8 pixels | `crates/intro/src/font8x8.bin`, part of `crates/term`, `crates/ringlet` and `crates/shadow`; also in `crates/beam-app/src/letters.bin` | [font8x8](https://github.com/dhepper/font8x8), Daniel Hepper | public domain |
+| Letters of 8x8 pixels | `crates/intro/src/font8x8.bin`, part of `crates/term`, `crates/ringlet` and `crates/shadow`; also in `crates/flyback-app/src/letters.bin` | [font8x8](https://github.com/dhepper/font8x8), Daniel Hepper | public domain |
 | "Digital Rendezvous", the music of the start screen | `crates/intro/src/digital-rendezvous.xm`, unchanged | [Drozerix](https://modarchive.org/index.php?request=view_by_moduleid&query=180821) | public domain, says its author there |
 | Sounds of a 1541 | `crates/emu/src/drives` | [VICE](https://vice-emu.sourceforge.io), Kajtar Zsolt | GPL-2.0-or-later |
 | Sounds of an Amiga's drive | `crates/emu/src/drives` | [WinUAE](https://www.winuae.net), James Bagg and Toni Wilen; also in [Amiberry](https://github.com/BlitterStudio/amiberry) under the GPL-3.0 | GPL, no version named |

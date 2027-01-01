@@ -13,7 +13,7 @@
 //! --lock draws and sends each frame when the receiver reports a vsync, and measures when it gets on the screen.
 //! --late does so as late as the reserve allows.
 
-use luneo_beam_proto::{Audio, AudioReport, BlockInfo, Encoding, MAX_BLOCK, MAX_PACKET, Mode, PORT, Packet, Pacer, PixelFormat, RESERVE_US, SAMPLE_RATE, SetMode, Vsync, fragments};
+use flyback_proto::{Audio, AudioReport, BlockInfo, Encoding, MAX_BLOCK, MAX_PACKET, Mode, PORT, Packet, Pacer, PixelFormat, RESERVE_US, SAMPLE_RATE, SetMode, Vsync, fragments};
 use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

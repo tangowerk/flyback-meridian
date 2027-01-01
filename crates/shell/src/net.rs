@@ -9,7 +9,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{self, Pending, Ready}};
-use luneo_beam_home::{Fault, Ink, Ipv4Addr, dns::{self, Message}, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
+use flyback_home::{Fault, Ink, Ipv4Addr, dns::{self, Message}, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
 
 pub const COMMANDS: &[&str] = &["ping", "traceroute", "nslookup", "dig", "nc"];
 pub const SECOND: u64 = 1_000_000;
@@ -79,7 +79,7 @@ impl Wire {
         }
     }
 
-    async fn sent(&self, send: impl FnMut(&mut dyn luneo_beam_home::Net, LineId) -> Option<u64> + Clone + 'static) -> Res<u64> {
+    async fn sent(&self, send: impl FnMut(&mut dyn flyback_home::Net, LineId) -> Option<u64> + Clone + 'static) -> Res<u64> {
         let id = self.held.0;
         loop {
             let mut send = send.clone();

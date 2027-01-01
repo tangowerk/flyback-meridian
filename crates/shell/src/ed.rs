@@ -14,7 +14,7 @@ use crate::{
 };
 use alloc::{collections::VecDeque, format, rc::Rc, string::String, vec::Vec};
 use core::{iter::Peekable, mem::{replace, take}, str::Chars};
-use luneo_beam_home::{Fault, Ink};
+use flyback_home::{Fault, Ink};
 
 /// Of the text.
 const MOST_LINES: usize = 20_000;

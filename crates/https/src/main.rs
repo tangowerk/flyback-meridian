@@ -1,4 +1,4 @@
-//! The helper for https as a program: a guest at EL0 that the kernel asks (`luneo_beam_secure`), with TLS in it (`luneo_beam_tls`). Its file is one like
+//! The helper for https as a program: a guest at EL0 that the kernel asks (`flyback_secure`), with TLS in it (`flyback_tls`). Its file is one like
 //! those of the apps (crates/app), but nobody can start it: it has no picture and no buttons, and another place in memory (kernel, cores.rs).
 //!
 //! It gets bytes and gives bytes. Everything else, like an address, a file or the clock, is out of its reach, and so are apps and games.
@@ -13,8 +13,8 @@ use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::panic::PanicInfo;
 use linked_list_allocator::LockedHeap;
-use luneo_beam_app::HELPER_HEAP;
-use luneo_beam_tls::{Engine, noise};
+use flyback_package::HELPER_HEAP;
+use flyback_tls::{Engine, noise};
 
 global_asm!(".section .text.start, \"ax\"", ".global _start", "_start:", "bl answer", "svc #0");
 
@@ -45,7 +45,7 @@ extern "C" fn answer(asked: *const u8, len: usize) -> Answer {
         let start = &raw const __heap as usize;
         // SAFETY: from there to HELPER_HEAP nothing else is in the room.
         unsafe { HEAP.lock().init(start as *mut u8, HELPER_HEAP - start) };
-        (Engine::default(), Vec::with_capacity(luneo_beam_secure::MOST_ANSWER))
+        (Engine::default(), Vec::with_capacity(flyback_secure::MOST_ANSWER))
     });
     out.clear();
     // SAFETY: the kernel's word.
@@ -69,7 +69,7 @@ const _: () = assert!(!cfg!(any(target_feature = "aes", target_feature = "sha2",
 
 #[cfg(feature = "probe")]
 fn misbehave(asked: &[u8]) {
-    use luneo_beam_secure::{Ask, What};
+    use flyback_secure::{Ask, What};
     let Some(Ask { what: What::Open(name), .. }) = Ask::read(asked) else { return };
     match name {
         "crash.example" => panic!("it was told to crash"),

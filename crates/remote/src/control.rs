@@ -3,8 +3,8 @@
 
 use alloc::{boxed::Box, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::task::Poll;
-use luneo_beam_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Nonsense, Packer, Scene, State, Step, Tiles, different, take};
-use luneo_beam_home::{Fault, Picture, World};
+use flyback_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Nonsense, Packer, Scene, State, Step, Tiles, different, take};
+use flyback_home::{Fault, Picture, World};
 
 /// Longest piece of work in one turn: the sound of a game waits for nobody.
 const TURN_US: u64 = 400;

@@ -58,7 +58,7 @@ def main():
     parser.add_argument("--record", action="store_true", help="write what tests/recorded.rs compares with, instead of what is there")
     args = parser.parse_args()
     FOLDER.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["cargo", "build", "-q", "--release", "-p", "luneo-beam-m68040", "--example", "cases"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "-q", "--release", "-p", "flyback-m68040", "--example", "cases"], cwd=ROOT, check=True)
     tool = ROOT / "target" / "release" / "examples" / "cases"
     bad = False
     for kind in args.kinds or KINDS:

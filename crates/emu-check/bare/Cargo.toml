@@ -1,7 +1,7 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/emu-qemu-test.py).
 [package]
-name = "luneo-beam-emu-check-bare"
-description = "Runs the scenarios of luneo-beam-emu-check without an operating system"
+name = "flyback-emu-check-bare"
+description = "Runs the scenarios of flyback-emu-check without an operating system"
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
@@ -10,8 +10,8 @@ publish = false
 
 [dependencies]
 linked_list_allocator = "0.10.6"
-luneo-beam-emu-check = { path = ".." }
-luneo-beam-memory = { path = "../../memory" }
+flyback-emu-check = { path = ".." }
+flyback-memory = { path = "../../memory" }
 
 [profile.release]
 lto = "thin"
@@ -19,7 +19,7 @@ codegen-units = 1
 panic = "abort"
 
 [[bin]]
-name = "luneo-beam-emu-check-bare"
+name = "flyback-emu-check-bare"
 path = "src/main.rs"
 test = false
 bench = false

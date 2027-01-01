@@ -3,7 +3,7 @@
 
 use crate::{Shell, sheet, text};
 use alloc::{string::String, vec::Vec};
-use luneo_beam_home::{Ink, Part, Place, Point, Touch, Transcript};
+use flyback_home::{Ink, Part, Place, Point, Touch, Transcript};
 
 /// Two clicks, or three, so many microseconds one after the other at most.
 const CLICKS: u64 = 400_000;

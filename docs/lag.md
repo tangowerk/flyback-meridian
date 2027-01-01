@@ -56,4 +56,4 @@ picture. The kernel looks at the corner of each picture that it has drawn and wr
   drawing it, `to the vsync`: until the display begins with it.
 - `begun`: how long after the vsync pictures begin. `missed`, `gaps`: pictures that were not ready for their vsync, and gaps in the sound, among the last 500 pictures.
 
-Only the rules are tested on a PC, with a simulated display: `cargo test -p luneo-beam-emu --lib pace`. QEMU is too slow for these numbers.
+Only the rules are tested on a PC, with a simulated display: `cargo test -p flyback-emu --lib pace`. QEMU is too slow for these numbers.

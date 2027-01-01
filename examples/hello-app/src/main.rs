@@ -4,7 +4,7 @@
 extern crate alloc;
 
 use alloc::{format, string::String, vec::Vec};
-use beam_app::{App, Beam, Canvas, Crew, Input, Pad, Size, Start, Told, Wish};
+use flyback_app::{App, Beam, Canvas, Crew, Input, Pad, Size, Start, Told, Wish};
 
 const SIZE: Size = Size::PAL;
 const WORD: &str = "Hello";
@@ -119,4 +119,4 @@ impl App for Hello {
     }
 }
 
-beam_app::app!(Hello);
+flyback_app::app!(Hello);

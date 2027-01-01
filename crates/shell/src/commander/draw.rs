@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{path, text};
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Cell, Cells, Entry, Kind, Zone};
+use flyback_home::{Cell, Cells, Entry, Kind, Zone};
 
 /// From here on both panes are side by side.
 const WIDE: usize = 70;

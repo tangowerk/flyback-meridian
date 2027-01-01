@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-neogeo"
+name = "flyback-neogeo"
 description = "The arcade board with cartridges and its console, without the standard library"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-luneo-beam-a500 = { path = "../a500" }
-luneo-beam-ym2610 = { path = "../ym2610" }
-luneo-beam-z80 = { path = "../z80" }
+flyback-a500 = { path = "../a500" }
+flyback-ym2610 = { path = "../ym2610" }
+flyback-z80 = { path = "../z80" }
 
 [dev-dependencies]
-luneo-beam-zip = { path = "../zip" }
+flyback-zip = { path = "../zip" }

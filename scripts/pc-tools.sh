@@ -12,7 +12,7 @@ flags="-C strip=symbols --remap-path-prefix=$HOME=/home/user"
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="$flags" CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="$flags"
 for cpu in x86_64 aarch64; do
-    cargo build --quiet --release --locked --target $cpu-unknown-linux-musl --target-dir target -p luneo-beam-tool
+    cargo build --quiet --release --locked --target $cpu-unknown-linux-musl --target-dir target -p flyback-tool
     name=beam-tools-$cpu-linux
     dir=target/pc-tools/$name
     rm -rf "$dir"

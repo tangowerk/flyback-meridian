@@ -1,11 +1,11 @@
-//! Writes pictures of the commander with a made-up card, as a display shows them: `cargo run -p luneo-beam-shell --example commander DIR [MODE...]`.
+//! Writes pictures of the commander with a made-up card, as a display shows them: `cargo run -p flyback-shell --example commander DIR [MODE...]`.
 #[path = "../tests/common/mod.rs"]
 mod common;
 
 use common::{Desk, Fake, NOW};
-use luneo_beam_home::Kind;
-use luneo_beam_proto::Mode;
-use luneo_beam_term::Screen;
+use flyback_home::Kind;
+use flyback_proto::Mode;
+use flyback_term::Screen;
 use std::{io::Write, path::Path, sync::Arc};
 
 /// Name, size in KB and days ago; those without a size are folders.
@@ -90,7 +90,7 @@ fn main() {
             keys(&mut d, &[0x28]);
             for _ in 0..20_000 {
                 turns(&mut d, 1);
-                if d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, luneo_beam_home::Part::Cells(c) if (0..c.rows).any(|r| c.text(r).contains("Replace it")))) {
+                if d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, flyback_home::Part::Cells(c) if (0..c.rows).any(|r| c.text(r).contains("Replace it")))) {
                     break;
                 }
             }

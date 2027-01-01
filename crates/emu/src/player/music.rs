@@ -3,7 +3,7 @@
 use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 
 use badline_core::c64::psid::SidTune;
-use luneo_beam_tune::{Player as Tune, Reader, Song, Waves};
+use flyback_tune::{Player as Tune, Reader, Song, Waves};
 
 use super::lengths::md5;
 use super::sid::{self, Sid};

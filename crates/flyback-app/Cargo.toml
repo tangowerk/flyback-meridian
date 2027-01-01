@@ -1,5 +1,5 @@
 [package]
-name = "beam-app"
+name = "flyback-app"
 description = "Apps for Beam, the system of a Raspberry Pi 4 on a TV set: write one, try it on a PC, pack it into a file"
 # Of the contract with Beam: 2.
 version = "3.0.0"
@@ -23,7 +23,7 @@ talc = { version = "5.2.0", default-features = false, optional = true }
 
 [dev-dependencies]
 talc = { version = "5.2.0", default-features = false }
-luneo-beam-app = { path = "../app" }
-luneo-beam-emu = { path = "../emu" }
-luneo-beam-systems = { path = "../systems" }
-luneo-beam-home = { path = "../beam" }
+flyback-package = { path = "../app" }
+flyback-emu = { path = "../emu" }
+flyback-systems = { path = "../systems" }
+flyback-home = { path = "../home" }

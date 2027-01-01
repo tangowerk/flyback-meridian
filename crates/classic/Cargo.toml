@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-classic"
+name = "flyback-classic"
 description = "The old services of the network, the asking side: FTP, Gopher, news, IRC, TFTP and what they send"
 version.workspace = true
 edition.workspace = true

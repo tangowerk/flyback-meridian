@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_modem::Modem;
+use flyback_modem::Modem;
 
 use crate::board::{Board, NEVER};
 use crate::state::{Keep, Keeper, kept};

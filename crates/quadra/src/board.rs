@@ -1,9 +1,9 @@
 //! What lies where, and who interrupts: everything between the processor and the chips.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 use alloc::vec::Vec;
 
-use luneo_beam_m68040::{After, Bus, Map};
+use flyback_m68040::{After, Bus, Map};
 
 use crate::adb::Adb;
 use crate::clock::Clock;

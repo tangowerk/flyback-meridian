@@ -6,7 +6,7 @@ mod counting;
 
 use common::*;
 use counting::peak;
-use luneo_beam_home::Kind;
+use flyback_home::Kind;
 
 const MOST: isize = 8 << 20;
 
@@ -33,8 +33,8 @@ fn each_below(most: isize, world: impl Fn() -> Fake, lines: &[&str], deaf: bool)
                     }
                     if d.shell.transcript().focus.is_some() {
                         // It asks something: yes.
-                        d.shell.button(luneo_beam_shell::Button::Ok, true);
-                        d.shell.button(luneo_beam_shell::Button::Ok, false);
+                        d.shell.button(flyback_shell::Button::Ok, true);
+                        d.shell.button(flyback_shell::Button::Ok, false);
                     }
                     if !d.shell.is_busy() || start.elapsed().as_secs() >= 1 {
                         break;

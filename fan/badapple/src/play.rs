@@ -2,11 +2,11 @@
 
 use alloc::{boxed::Box, vec::Vec};
 
-use luneo_beam_shadow::look::Look;
-use luneo_beam_shadow::math::floor;
-use luneo_beam_shadow::press::{Hands, Press};
-use luneo_beam_shadow::sheet::Sheet;
-use luneo_beam_shadow::solid::Frame;
+use flyback_shadow::look::Look;
+use flyback_shadow::math::floor;
+use flyback_shadow::press::{Hands, Press};
+use flyback_shadow::sheet::Sheet;
+use flyback_shadow::solid::Frame;
 
 use crate::scenes;
 use crate::score::{BAR, BARS};
@@ -137,7 +137,7 @@ pub fn scenes() -> Vec<(f32, f32)> {
 mod tests {
     use super::*;
     use alloc::vec;
-    use luneo_beam_shadow::press::One;
+    use flyback_shadow::press::One;
 
     fn grey(out: &[u32]) -> f32 {
         out.iter().map(|p| (p & 255) as f32).sum::<f32>() / out.len() as f32 / 255.0
@@ -190,7 +190,7 @@ mod tests {
     fn any_time_can_be_asked_for() {
         let mut play = Play::new(720, 480);
         let mut out = vec![0; 720 * 480];
-        let mut dice = luneo_beam_shadow::math::Dice::new(9);
+        let mut dice = flyback_shadow::math::Dice::new(9);
         for _ in 0..60 {
             play.go(dice.range(0.0, LENGTH));
             play.draw(&mut out, &One);

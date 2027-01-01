@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ask, chain, engine, file};
-use luneo_beam_secure::{Stage, What, Why};
+use flyback_secure::{Stage, What, Why};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -20,7 +20,7 @@ impl Drop for Server {
 
 fn server(certificates: &str, key: &str, options: &str) -> Server {
     // Each test, and each server in it, has files of its own.
-    let folder = std::env::temp_dir().join(format!("luneo-beam-tls-{}-{certificates}-{:?}", std::process::id(), std::thread::current().id()));
+    let folder = std::env::temp_dir().join(format!("flyback-tls-{}-{certificates}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::create_dir_all(&folder).unwrap();
     let pem = |kind: &str, der: &[u8]| {
         let der_file = folder.join("der");

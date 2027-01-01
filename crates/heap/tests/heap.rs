@@ -1,5 +1,5 @@
 //! Blocks don't overlap, all of them come back, and many small holes cost nothing.
-use luneo_beam_heap::Heap;
+use flyback_heap::Heap;
 use std::{alloc::Layout, ptr::NonNull, time::{Duration, Instant}};
 
 fn heap(size: usize) -> Heap {

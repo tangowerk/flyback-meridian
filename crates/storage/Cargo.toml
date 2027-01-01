@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-storage"
+name = "flyback-storage"
 description = "USB sticks, disks and card readers for the luneo-beam receiver, without any hardware"
 version.workspace = true
 edition.workspace = true
@@ -8,5 +8,5 @@ repository.workspace = true
 
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
-luneo-beam-files = { path = "../files" }
-luneo-beam-home = { path = "../beam" }
+flyback-files = { path = "../files" }
+flyback-home = { path = "../home" }

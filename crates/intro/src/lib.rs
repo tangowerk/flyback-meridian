@@ -8,7 +8,7 @@ extern crate alloc;
 mod module;
 mod scene;
 
-pub use luneo_beam_tune::{BARS, Bar, Spectrum};
+pub use flyback_tune::{BARS, Bar, Spectrum};
 pub use module::{Module, VOICES};
 pub use scene::{Scene, Sound};
 
@@ -47,5 +47,5 @@ impl Music {
 
 /// `amplitude` * sine of `angle`/256 turns.
 fn sine(angle: u32, amplitude: i32) -> i32 {
-    luneo_beam_tune::SINE[(angle & 255) as usize] as i32 * amplitude / 127
+    flyback_tune::SINE[(angle & 255) as usize] as i32 * amplitude / 127
 }

@@ -5,7 +5,7 @@ mod house;
 
 use chip::pad::{self, Pad, Trick, Way};
 use house::{House, OURS};
-use luneo_beam_bluetooth::{Bond, Error, Kind, News, Use, Wish};
+use flyback_bluetooth::{Bond, Error, Kind, News, Use, Wish};
 
 const PAD: [u8; 6] = [1, 2, 3, 4, 5, 6];
 

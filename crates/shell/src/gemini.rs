@@ -10,8 +10,8 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use core::future::Future;
-use luneo_beam_classic::{gemini::{Head, join, with_answer}, gopher::Address};
-use luneo_beam_home::{Way, places};
+use flyback_classic::{gemini::{Head, join, with_answer}, gopher::Address};
+use flyback_home::{Way, places};
 
 /// `host:port` and the fingerprint of its certificate, a line for each.
 const FILE: &str = places::GEMINI;

@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-nes"
+name = "flyback-nes"
 description = "NES whose processor, picture and sound run cycle by cycle, without the standard library"
 version.workspace = true
 edition.workspace = true

@@ -10,7 +10,7 @@
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::Poll;
 
-use luneo_beam_home::{Answer, Entry, Fault, Kind};
+use flyback_home::{Answer, Entry, Fault, Kind};
 
 /// A machine as a folder. Paths are those in it: "", "disk", "video/border". `Pending`: ask the same again, soon.
 pub trait Inside {

@@ -11,7 +11,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec::Vec};
 use core::{iter::Peekable, mem::{replace, take}, str::Chars};
-use luneo_beam_home::Fault;
+use flyback_home::Fault;
 
 /// Letters that it keeps for a line and beside it.
 const MOST: usize = 128 << 10;

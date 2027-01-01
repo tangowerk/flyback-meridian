@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-shadow"
+name = "flyback-shadow"
 description = "Shadow plays in real time: solids of which only the shadow is seen, joints, cloth and hair, smooth edges, and a synthesiser for the music"
 version.workspace = true
 edition.workspace = true

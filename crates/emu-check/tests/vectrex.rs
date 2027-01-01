@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use luneo_beam_emu::{Alone, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::{roms, samples};
+use flyback_emu::{Alone, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
+use flyback_emu_check::{roms, samples};
 
 const RATE: u32 = 48_000;
 
@@ -116,7 +116,7 @@ fn folder() -> Option<PathBuf> {
 
 /// The first file in it that is a game.
 fn unpacked(zip: &[u8]) -> Option<Vec<u8>> {
-    let mut look = luneo_beam_zip::Look::new(zip.len() as u64);
+    let mut look = flyback_zip::Look::new(zip.len() as u64);
     let entries = loop {
         let (at, room) = look.rest();
         let n = room.len();
@@ -127,7 +127,7 @@ fn unpacked(zip: &[u8]) -> Option<Vec<u8>> {
         }
     };
     let entry = entries.iter().find(|e| System::Vectrex.can_load(&e.name))?;
-    let mut unpack = luneo_beam_zip::Unpack::new(entry, 0x1_0000).ok()?;
+    let mut unpack = flyback_zip::Unpack::new(entry, 0x1_0000).ok()?;
     while !unpack.step(zip).ok()? {}
     Some(unpack.finish())
 }

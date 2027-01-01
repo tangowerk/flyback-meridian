@@ -1,7 +1,7 @@
 //! The bus for keyboard and mouse, and the small processor between it and the first VIA: two lines say how far a talk is, the VIA's shift
 //! register carries the bytes.
 
-use luneo_beam_keep::kept;
+use flyback_keep::kept;
 
 use crate::TICKS;
 use alloc::collections::VecDeque;

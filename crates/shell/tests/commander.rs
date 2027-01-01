@@ -3,8 +3,8 @@
 mod common;
 
 use common::{Desk, Fake, NOW};
-use luneo_beam_home::*;
-use luneo_beam_shell::{Button, Key, MouseAct, MouseButton};
+use flyback_home::*;
+use flyback_shell::{Button, Key, MouseAct, MouseButton};
 use std::sync::Arc;
 
 const ENTER: u8 = 0x28;
@@ -925,7 +925,7 @@ fn a_disk_comes_and_goes() {
 }
 
 /// How long the longest turn takes with a folder of 5000 names, on this computer: a Pi needs about six times as long, and has 2.5 ms.
-/// `cargo test --release -p luneo-beam-shell --test commander -- --ignored --nocapture longest`
+/// `cargo test --release -p flyback-shell --test commander -- --ignored --nocapture longest`
 #[test]
 #[ignore = "measures"]
 fn longest_turn() {

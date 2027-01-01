@@ -1,6 +1,6 @@
 //! What is in a Vectrex's processor and chips.
 
-use luneo_beam_vectrex::Vectrex as Core;
+use flyback_vectrex::Vectrex as Core;
 
 use super::Vectrex;
 use crate::inside::{Value, Values};

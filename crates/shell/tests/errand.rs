@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use luneo_beam_home::{Cell, Cells, Kind, Way};
-use luneo_beam_shell::errand::{Favour, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}};
+use flyback_home::{Cell, Cells, Kind, Way};
+use flyback_shell::errand::{Favour, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}};
 
 fn desk() -> Desk {
     let mut w = Fake::new();
@@ -207,8 +207,8 @@ fn stopped() {
     let mut d = desk();
     d.run("ed a.txt");
     assert_eq!(d.world.tools.len(), 1);
-    d.shell.button(luneo_beam_shell::Button::Back, true);
-    d.shell.button(luneo_beam_shell::Button::Back, false);
+    d.shell.button(flyback_shell::Button::Back, true);
+    d.shell.button(flyback_shell::Button::Back, false);
     d.settle();
     for (key, down) in [(0xE0, true), (6, true), (6, false), (0xE0, false)] {
         d.shell.key(key, down);

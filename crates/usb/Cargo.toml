@@ -1,5 +1,5 @@
 [package]
-name = "luneo-beam-usb"
+name = "flyback-usb"
 description = "USB descriptors and key reports for the luneo-beam receiver"
 version.workspace = true
 edition.workspace = true

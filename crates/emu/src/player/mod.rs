@@ -27,7 +27,7 @@ mod values;
 
 use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 
-use luneo_beam_tune::{BARS, Bar, Keep, Kept, Player as Tune, Reader, Spectrum, Waves};
+use flyback_tune::{BARS, Bar, Keep, Kept, Player as Tune, Reader, Spectrum, Waves};
 
 use crate::inside::Inside;
 use crate::state;

@@ -1,4 +1,4 @@
-//! What the TV set shows of a picture, as a PNG of 4:3: `cargo run --release -p luneo-beam-emu --example viewer FILE OUT.png [KEYS]`
+//! What the TV set shows of a picture, as a PNG of 4:3: `cargo run --release -p flyback-emu --example viewer FILE OUT.png [KEYS]`
 //!
 //! KEYS are pressed one after the other: `l r u d` arrows, `o` OK, `b` back, `f` fit, `m` mode, `i` name and size, `+` `-`; `.` waits half a second, a capital
 //! arrow is held for as long. The other pictures of the folder are there, too. With OUT ending in `%` every picture of the screen gets a file of its own.
@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use luneo_beam_emu::{Emulator, Input, Progress, Roms, System, Told, Wish};
+use flyback_emu::{Emulator, Input, Progress, Roms, System, Told, Wish};
 
 /// Counts what the viewer has at most: on the Pi there are 32 MB.
 struct Counted;

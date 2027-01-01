@@ -19,7 +19,7 @@ pub mod places;
 mod transcript;
 mod visits;
 mod world;
-pub use luneo_beam_process as process;
+pub use flyback_process as process;
 mod zone;
 
 pub use address::*;
@@ -29,7 +29,7 @@ pub use cells::*;
 pub use door::*;
 pub use geometry::*;
 pub use gift::*;
-pub use luneo_beam_synth::{Event, Tick, Voice};
+pub use flyback_synth::{Event, Tick, Voice};
 pub use marked::*;
 pub use net::*;
 pub use pass::*;

@@ -1,6 +1,6 @@
 //! What the keys of remotes and keyboards mean here.
 
-use luneo_beam_usb::{Key, PadKey};
+use flyback_usb::{Key, PadKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {

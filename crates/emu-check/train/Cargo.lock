@@ -12,14 +12,10 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "badline-core"
 version = "0.0.13"
 dependencies = [
+ "flyback-modem",
  "libm",
- "luneo-beam-modem",
  "lz4_flex",
 ]
-
-[[package]]
-name = "beam-app"
-version = "3.0.0"
 
 [[package]]
 name = "block-buffer"
@@ -77,6 +73,247 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-a500"
+version = "0.3.0"
+dependencies = [
+ "flyback-modem",
+]
+
+[[package]]
+name = "flyback-app"
+version = "3.0.0"
+
+[[package]]
+name = "flyback-emu"
+version = "0.3.0"
+dependencies = [
+ "badline-core",
+ "flyback-a500",
+ "flyback-app",
+ "flyback-home",
+ "flyback-modem",
+ "flyback-neogeo",
+ "flyback-nes",
+ "flyback-pc",
+ "flyback-pc486",
+ "flyback-pictures",
+ "flyback-proto",
+ "flyback-quadra",
+ "flyback-ringlet",
+ "flyback-scene",
+ "flyback-systems",
+ "flyback-term",
+ "flyback-tty",
+ "flyback-tune",
+ "flyback-vectrex",
+ "flyback-web",
+ "flyback-ym2610",
+ "flyback-zip",
+ "libm",
+ "lz4_flex",
+ "nanomp3-core",
+]
+
+[[package]]
+name = "flyback-emu-check"
+version = "0.3.0"
+dependencies = [
+ "badline-core",
+ "chacha20",
+ "flyback-a500",
+ "flyback-emu",
+ "flyback-home",
+ "flyback-systems",
+ "flyback-tune",
+ "sunset-chacha",
+]
+
+[[package]]
+name = "flyback-gpu"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-home"
+version = "0.3.0"
+dependencies = [
+ "flyback-app",
+ "flyback-process",
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-jit"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-keep"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-m68040"
+version = "0.3.0"
+dependencies = [
+ "flyback-jit",
+ "flyback-keep",
+]
+
+[[package]]
+name = "flyback-memory"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-modem"
+version = "0.3.0"
+dependencies = [
+ "flyback-synth",
+]
+
+[[package]]
+name = "flyback-neogeo"
+version = "0.3.0"
+dependencies = [
+ "flyback-a500",
+ "flyback-ym2610",
+ "flyback-z80",
+]
+
+[[package]]
+name = "flyback-nes"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "flyback-opl3"
+version = "0.3.0"
+dependencies = [
+ "flyback-pc486",
+]
+
+[[package]]
+name = "flyback-package"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-pc"
+version = "0.3.0"
+dependencies = [
+ "flyback-modem",
+ "flyback-opl3",
+ "flyback-pc486",
+ "libm",
+ "lz4_flex",
+]
+
+[[package]]
+name = "flyback-pc486"
+version = "0.3.0"
+dependencies = [
+ "flyback-jit",
+ "flyback-keep",
+ "libm",
+]
+
+[[package]]
+name = "flyback-pictures"
+version = "0.3.0"
+dependencies = [
+ "flyback-zip",
+]
+
+[[package]]
+name = "flyback-process"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-proto"
+version = "0.3.0"
+dependencies = [
+ "flyback-memory",
+]
+
+[[package]]
+name = "flyback-quadra"
+version = "0.3.0"
+dependencies = [
+ "flyback-keep",
+ "flyback-m68040",
+]
+
+[[package]]
+name = "flyback-ringlet"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-scene"
+version = "0.3.0"
+dependencies = [
+ "libm",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "flyback-synth"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-systems"
+version = "0.3.0"
+dependencies = [
+ "flyback-package",
+]
+
+[[package]]
+name = "flyback-term"
+version = "0.3.0"
+dependencies = [
+ "flyback-home",
+ "flyback-proto",
+]
+
+[[package]]
+name = "flyback-train"
+version = "0.3.0"
+dependencies = [
+ "flyback-emu",
+ "flyback-emu-check",
+ "flyback-gpu",
+ "flyback-proto",
+]
+
+[[package]]
+name = "flyback-tty"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-tune"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-vectrex"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "flyback-web"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-ym2610"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-z80"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-zip"
+version = "0.3.0"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -105,243 +342,6 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
-
-[[package]]
-name = "luneo-beam-a500"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-modem",
-]
-
-[[package]]
-name = "luneo-beam-app"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-emu"
-version = "0.3.0"
-dependencies = [
- "badline-core",
- "beam-app",
- "libm",
- "luneo-beam-a500",
- "luneo-beam-home",
- "luneo-beam-modem",
- "luneo-beam-neogeo",
- "luneo-beam-nes",
- "luneo-beam-pc",
- "luneo-beam-pc486",
- "luneo-beam-pictures",
- "luneo-beam-proto",
- "luneo-beam-quadra",
- "luneo-beam-ringlet",
- "luneo-beam-scene",
- "luneo-beam-systems",
- "luneo-beam-term",
- "luneo-beam-tty",
- "luneo-beam-tune",
- "luneo-beam-vectrex",
- "luneo-beam-web",
- "luneo-beam-ym2610",
- "luneo-beam-zip",
- "lz4_flex",
- "nanomp3-core",
-]
-
-[[package]]
-name = "luneo-beam-emu-check"
-version = "0.3.0"
-dependencies = [
- "badline-core",
- "chacha20",
- "luneo-beam-a500",
- "luneo-beam-emu",
- "luneo-beam-home",
- "luneo-beam-systems",
- "luneo-beam-tune",
- "sunset-chacha",
-]
-
-[[package]]
-name = "luneo-beam-gpu"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-home"
-version = "0.3.0"
-dependencies = [
- "beam-app",
- "luneo-beam-process",
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-jit"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-keep"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-m68040"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-jit",
- "luneo-beam-keep",
-]
-
-[[package]]
-name = "luneo-beam-memory"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-modem"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-synth",
-]
-
-[[package]]
-name = "luneo-beam-neogeo"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-a500",
- "luneo-beam-ym2610",
- "luneo-beam-z80",
-]
-
-[[package]]
-name = "luneo-beam-nes"
-version = "0.3.0"
-dependencies = [
- "libm",
-]
-
-[[package]]
-name = "luneo-beam-opl3"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-pc486",
-]
-
-[[package]]
-name = "luneo-beam-pc"
-version = "0.3.0"
-dependencies = [
- "libm",
- "luneo-beam-modem",
- "luneo-beam-opl3",
- "luneo-beam-pc486",
- "lz4_flex",
-]
-
-[[package]]
-name = "luneo-beam-pc486"
-version = "0.3.0"
-dependencies = [
- "libm",
- "luneo-beam-jit",
- "luneo-beam-keep",
-]
-
-[[package]]
-name = "luneo-beam-pictures"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-zip",
-]
-
-[[package]]
-name = "luneo-beam-process"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-proto"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-memory",
-]
-
-[[package]]
-name = "luneo-beam-quadra"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-keep",
- "luneo-beam-m68040",
-]
-
-[[package]]
-name = "luneo-beam-ringlet"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-scene"
-version = "0.3.0"
-dependencies = [
- "libm",
- "miniz_oxide",
-]
-
-[[package]]
-name = "luneo-beam-synth"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-systems"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-app",
-]
-
-[[package]]
-name = "luneo-beam-term"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-home",
- "luneo-beam-proto",
-]
-
-[[package]]
-name = "luneo-beam-train"
-version = "0.3.0"
-dependencies = [
- "luneo-beam-emu",
- "luneo-beam-emu-check",
- "luneo-beam-gpu",
- "luneo-beam-proto",
-]
-
-[[package]]
-name = "luneo-beam-tty"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-tune"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-vectrex"
-version = "0.3.0"
-dependencies = [
- "libm",
-]
-
-[[package]]
-name = "luneo-beam-web"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-ym2610"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-z80"
-version = "0.3.0"
-
-[[package]]
-name = "luneo-beam-zip"
-version = "0.3.0"
 
 [[package]]
 name = "lz4_flex"
