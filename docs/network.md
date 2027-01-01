@@ -43,7 +43,7 @@ It is in no network then and looks for none. When the cable is pulled out it goe
 - A fixed address of `ip set` holds for both, the cable and Wi-Fi.
 - The maker's program for the chip is from 2021: the newer ones leave WPA2 to the computer, which Flyback can't do yet. Faults that were found in it since stay.
 - Wi-Fi and Bluetooth share one antenna. Beside Wi-Fi a controller that was switched on couldn't connect, so Wi-Fi rests beside the cable. Without a cable, and with Bluetooth on, it saves power: it leaves the air while nothing is to do.
-  Between two Raspberry Pis that was as fast as without, and a ping after a pause took 2 ms, not 1. Whether it is enough for a controller wasn't tried yet. If one doesn't connect: `wifi off`, and on again once it is there.
+  Between two Raspberry Pis that was as fast as without, and a ping after a pause took 2 ms, not 1. Tried with one Xbox controller: it connected at once three times out of three, beside the cable and in Wi-Fi. If another one doesn't: `wifi off`, and on again once it is there.
 - Names and passwords are on the card in `/system/wifi`. Neither the shell nor SSH shows that file, but whoever has the card can read it.
 - Measured between two Raspberry Pis beside each other: about 7 MB in a second, and a ping takes 1 ms. Also tried with one router.
 

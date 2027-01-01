@@ -20,7 +20,7 @@ From then on Flyback goes there by itself. A cable goes first: as long as it is 
 
 ### With a Bluetooth controller
 
-Wi-Fi and Bluetooth share one antenna. If a controller doesn't connect while Flyback is in a Wi-Fi, type `wifi off`, or plug in a cable.
+Wi-Fi and Bluetooth share one antenna, and Flyback lets them take turns. You can leave Wi-Fi on. If a controller doesn't connect all the same, type `wifi off`, or plug in a cable.
 
 ### Which networks work
 
