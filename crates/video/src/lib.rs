@@ -1,4 +1,4 @@
-//! Records what a flyback in the network shows and plays as a video (docs/record.md).
+//! Records what a Flyback in the network shows and plays as a video (docs/record.md).
 
 mod plan;
 mod receive;
@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 pub const USAGE: &str = "usage: {me} [-F FILE] [-i KEY] [-o OPTION]... ADDRESS VIDEO [options]
        {me} --from RECORDING VIDEO [options]
 
-Records pictures and sound of the flyback at ADDRESS until Ctrl+C, and makes VIDEO of it (.mkv or .mp4). The PC has to be
+Records pictures and sound of the Flyback at ADDRESS until Ctrl+C, and makes VIDEO of it (.mkv or .mp4). The PC has to be
 paired: `ssh pair` at the device, then `ssh ADDRESS` here. -F, -i and -o are those of ssh. Needs ffmpeg.
 
   --seconds N       ends after N seconds
@@ -130,7 +130,7 @@ fn usage(me: &str, why: &str) -> ! {
 fn record(flyback: Flyback, look: &Look, ask: Ask, seconds: Option<u32>, script: Option<String>, port: u16, keep: bool) -> Result<()> {
     // Before anything happens at the device.
     let script = script.map(|path| std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}")).and_then(|text| script::read(&text).map_err(|e| format!("{path}: {e}")))).transpose()?;
-    let recording = look.video.with_extension("beam");
+    let recording = look.video.with_extension("flyback");
     listen_for_ctrl_c();
     receive::receive(flyback, &recording, ask, seconds.map(|s| Duration::from_secs(s.into())), script, port)?;
     let result = render::render(&recording, look);

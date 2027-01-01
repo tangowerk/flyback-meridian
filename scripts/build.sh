@@ -51,4 +51,4 @@ case " $* " in *bench*) most=8388608 ;; *test-keys*) most=6100000 ;; *) most=570
 # with compiled code there, from main to where the MMU goes on; cores 1 to 3 and the way to another kernel are assembler (boot.s, cores.rs, load.rs).
 early=$("${objcopy%objcopy}objdump" -d --no-show-raw-insn --disassemble-symbols=main target/$target/release/flyback-kernel | sed '/msr[[:space:]]*SCTLR_EL1/q')
 case "$early" in *SCTLR_EL1*) ;; *) echo "main doesn't switch the MMU on where build.sh looks for it" >&2; exit 1 ;; esac
-! echo "$early" | grep -E '\s(ld|st)[a-z0-9.]*\s+\{?[qv][0-9]|<(memcpy|memset|memmove|memcmp|bcmp|beam_mem[a-z]*)>' || { echo "vector registers or memcpy before the MMU is on" >&2; exit 1; }
+! echo "$early" | grep -E '\s(ld|st)[a-z0-9.]*\s+\{?[qv][0-9]|<(memcpy|memset|memmove|memcmp|bcmp|flyback_mem[a-z]*)>' || { echo "vector registers or memcpy before the MMU is on" >&2; exit 1; }

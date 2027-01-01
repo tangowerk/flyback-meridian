@@ -214,7 +214,7 @@ pub const PLACE: u64 = (space::BASE + space::PROGRAM * space::UNIT) as u64;
 /// how long that is. If the room is too small nothing is there yet, and the same without words gives it.
 pub const FLYBACK: u64 = 0xBEA0;
 /// Of such a message.
-pub const MOST_BEAM: usize = 1 << 20;
+pub const MOST_FLYBACK: usize = 1 << 20;
 
 /// Bytes that it may say before somebody has taken them.
 const MOST_SAID: usize = 64 << 10;

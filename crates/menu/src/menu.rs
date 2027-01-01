@@ -417,7 +417,7 @@ enum Note {
 
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = ROWS;
-const STICK: [&str; 5] = ["Eject", "Erase: new FAT32", "Erase: new exFAT", "Keep games here", "Start Flyback from it"];
+const STICK: [&str; 5] = ["Eject", "Erase: new FAT32", "Erase: new exFAT", "Keep games here", "Start from it"];
 const TO_CARD: &str = "Games to the card";
 const ONE: [&str; 3] = ["Go on", "End, keep its state", "End at once"];
 const SHARE: [&str; 2] = ["Keep it for later", "End it"];

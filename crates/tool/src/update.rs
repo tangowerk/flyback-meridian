@@ -1,4 +1,4 @@
-//! Updates for flyback receivers.
+//! Updates for devices with Flyback.
 //!
 //! `HELP` has the words.
 //!

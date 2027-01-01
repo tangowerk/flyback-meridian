@@ -5,7 +5,7 @@
 //! changed, and each needs one answer at most. What needs more goes in steps that are noted somewhere.
 
 use crate::{
-    FLYBACK, End, Entry, Host, MOST_BEAM, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
+    FLYBACK, End, Entry, Host, MOST_FLYBACK, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
     files::{Data, Kind, MOST_KEPT, Open, PIECE},
     space::Rights,
 };
@@ -161,7 +161,7 @@ impl Process {
     fn beam(&mut self, host: &mut dyn Host, says: u64, len: u64, to: u64, room: u64) -> Got {
         let mut heard = core::mem::take(&mut self.heard);
         if len > 0 {
-            if len > MOST_BEAM as u64 || host.spare() < 2 * MOST_BEAM {
+            if len > MOST_FLYBACK as u64 || host.spare() < 2 * MOST_FLYBACK {
                 return Err(errno::NOMEM.into());
             }
             let mut said = Vec::new();
@@ -303,7 +303,7 @@ impl Process {
             }
             160 => {
                 let mut all = [0; 6 * 65];
-                for (field, text) in all.chunks_mut(65).zip(["Linux", "beam", "5.0.0-beam", "Flyback", "aarch64", ""]) {
+                for (field, text) in all.chunks_mut(65).zip(["Linux", "flyback", "5.0.0-flyback", "Flyback", "aarch64", ""]) {
                     field[..text.len()].copy_from_slice(text.as_bytes());
                 }
                 self.space.write(host, a, &all)?;

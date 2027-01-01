@@ -21,7 +21,7 @@ const fn drawn<const N: usize>(lines: [&str; N]) -> [u16; N] {
     all
 }
 
-static MENU_BEAM: [u16; 16] = drawn([
+static MENU_FLYBACK: [u16; 16] = drawn([
     "................",
     "................",
     "..############..",
@@ -821,7 +821,7 @@ pub(crate) fn of_shape(row: usize, value: i16) -> Icon {
 
 pub(crate) fn of_section(section: Section) -> Icon {
     match section {
-        Section::Flyback => &MENU_BEAM,
+        Section::Flyback => &MENU_FLYBACK,
         Section::File => &MENU_FILE,
         Section::Edit => &MENU_EDIT,
         Section::View => &MENU_VIEW,

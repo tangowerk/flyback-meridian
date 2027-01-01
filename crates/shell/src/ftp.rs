@@ -109,7 +109,7 @@ impl Server {
         if reply.kind() == 3 {
             let password = match password {
                 Some(password) => password,
-                None if user == GUEST => "beam@".into(),
+                None if user == GUEST => "flyback@".into(),
                 None if !ctx.screen || ctx.sure => return Err(self.cable.says("it wants a password, and nobody is there who could type it")),
                 None => {
                     ctx.out(Out::Lines(vec![text::line(Ink::Normal, format!("Password of {user} (anybody on the way there can read it):"))]));

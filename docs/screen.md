@@ -126,7 +126,7 @@ with `hdmi`. [hdmi-sound.md](hdmi-sound.md) tells how to try it.
 **What Flyback itself sounds like.** Something that happens can be heard: a game or an app that crashes explodes, a USB disk and a controller say that they come and go, a command that fails and one that was at work for more
 than ten seconds and is done now have a sound, and so have a recording that ends, a lost disk or share, a controller's battery that is nearly empty, the start and switching off. All of it is computed, there are no recordings.
 
-- *Flyback itself* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
+- *System* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
 - `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other.
 - While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Flyback starts says nothing.
 

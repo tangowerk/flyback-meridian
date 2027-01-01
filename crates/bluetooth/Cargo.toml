@@ -1,6 +1,6 @@
 [package]
 name = "flyback-bluetooth"
-description = "What the flyback receiver says to the Pi's Bluetooth chip and to controllers without a cable, without the wire itself"
+description = "What Flyback says to the Pi's Bluetooth chip and to controllers without a cable, without the wire itself"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

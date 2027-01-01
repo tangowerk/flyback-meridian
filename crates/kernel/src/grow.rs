@@ -151,7 +151,7 @@ fn page(display: &mut Display, percent: Option<i32>, text: &str) {
     let mut v = View::new((display.fb.width, display.fb.height));
     let (w, h) = v.size();
     v.fill(0, 0, w + 1, h + 1, 0xFF00_0000);
-    let (x, y, width) = words(&mut v, if percent.is_some() { "LUNEO-BEAM MAKES ROOM" } else { "THE CARD STAYS AS IT IS" }, text);
+    let (x, y, width) = words(&mut v, if percent.is_some() { "FLYBACK MAKES ROOM" } else { "THE CARD STAYS AS IT IS" }, text);
     if let Some(percent) = percent {
         v.fill(x, y + 50, width, 8, LINE);
         v.fill(x, y + 50, width * percent / 100, 8, WHITE);

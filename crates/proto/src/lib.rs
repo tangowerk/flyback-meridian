@@ -1,4 +1,4 @@
-//! Wire protocol between a sender, such as luneo, and the flyback receiver.
+//! Wire protocol between a sender, such as luneo, and Flyback.
 //!
 //! UDP, little endian. The picture travels as blocks of lines. Each block is encoded on its own (raw or an LZ4
 //! block) and cut into fragments of [`FRAGMENT`] bytes, so a lost packet costs one block, not a frame, and the

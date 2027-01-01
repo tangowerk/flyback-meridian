@@ -1,6 +1,6 @@
 [package]
 name = "flyback-package"
-description = "Apps of the flyback receiver as files: what is in one, and where it goes in memory"
+description = "Apps of Flyback as files: what is in one, and where it goes in memory"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

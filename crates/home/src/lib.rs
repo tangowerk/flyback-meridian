@@ -1,4 +1,4 @@
-//! The own system of flyback, "Flyback": what its parts know of each other. The shell (`crates/shell`) asks a `World` for files,
+//! Flyback itself: what its parts know of each other. The shell (`crates/shell`) asks a `World` for files,
 //! guests and settings and keeps a `Transcript`; the screen (`crates/term`) draws one and says what lies where; the kernel is the
 //! `World`. Only plain data and traits here: every part can be tested on a PC without the others.
 #![no_std]

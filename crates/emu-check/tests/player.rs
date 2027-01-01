@@ -501,7 +501,7 @@ fn what_is_set_within_is_told() {
 #[test]
 fn lengths_from_the_list() {
     // The sum of the first file.
-    let ours = "10166bc1f896cbb4c2c9b8d86f6d6a05=0:04 0:07.5 1:00\r\n";
+    let ours = "c8008583d64e496fb74b75a8fbfabc21=0:04 0:07.5 1:00\r\n";
     let other = "; /MUSICIANS/A/Abc.sid\r\n0123456789abcdef0123456789abcdef=1:02 0:03.456\r\n";
     let list = [&other.repeat(40_000)[..], ours, &other.repeat(20_000)].concat().into_bytes();
     let files = vec![("a.sid", songs::sid(songs::PSID)), ("b.sid", songs::sid(songs::TWO)), ("/music/DOCUMENTS/Songlengths.md5", list)];

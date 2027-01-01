@@ -1,7 +1,7 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/apps.sh), with its own profile.
 [package]
 name = "flyback-commands"
-description = "Commands of flyback's shell that aren't in the kernel: a program like those that people bring, but Flyback's own"
+description = "Commands of Flyback's shell that aren't in the kernel: a program like those that people bring, but Flyback's own"
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"

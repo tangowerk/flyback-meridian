@@ -20,5 +20,5 @@ Escape. Super+Escape or Back goes from such a picture to the shell. A picture ha
 
 Over such a picture, with no menu open, the digits 1 to 9 call scenes: what they do is up to the sender.
 
-If `receive` says that the PC or this device needs an update, the sender and flyback speak different versions of the
+If `receive` says that the PC or this device needs an update, the sender and Flyback speak different versions of the
 [protocol](protocol.md): bring the one it names up to date.

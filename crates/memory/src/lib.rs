@@ -14,8 +14,8 @@ core::arch::global_asm!(
     r#"
 .section .text.memory, "ax"
 .balign 64
-.global beam_memmove
-beam_memmove:
+.global flyback_memmove
+flyback_memmove:
     sub     x6, x0, x1
     cmp     x2, #128
     ccmp    x6, x2, #2, hi              // far enough behind it, or before it, which is a large number here
@@ -25,8 +25,8 @@ beam_memmove:
     ccmp    x6, x2, #2, hi
     b.lo    20f
 
-.global beam_memcpy
-beam_memcpy:
+.global flyback_memcpy
+flyback_memcpy:
     add     x4, x1, x2
     add     x5, x0, x2
     cmp     x2, #16
@@ -142,8 +142,8 @@ beam_memcpy:
     ret
 
 .balign 64
-.global beam_memset
-beam_memset:
+.global flyback_memset
+flyback_memset:
     dup     v0.16b, w1
     add     x5, x0, x2
     cmp     x2, #16
@@ -183,8 +183,8 @@ beam_memset:
     ret
 
 .balign 64
-.global beam_memcmp
-beam_memcmp:
+.global flyback_memcmp
+flyback_memcmp:
     subs    x2, x2, #32
     b.lo    2f
 1:  ldp     x3, x4, [x0], #16
@@ -235,11 +235,11 @@ beam_memcmp:
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
 core::arch::global_asm!(
     ".global memmove, memcpy, memset, memcmp, bcmp",
-    ".set memmove, beam_memmove",
-    ".set memcpy, beam_memcpy",
-    ".set memset, beam_memset",
-    ".set memcmp, beam_memcmp",
-    ".set bcmp, beam_memcmp",
+    ".set memmove, flyback_memmove",
+    ".set memcpy, flyback_memcpy",
+    ".set memset, flyback_memset",
+    ".set memcmp, flyback_memcmp",
+    ".set bcmp, flyback_memcmp",
 );
 
 /// Pixels as their bytes, on a computer whose lowest byte comes first: blue, green, red and one more.

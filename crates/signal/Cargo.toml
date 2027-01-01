@@ -1,6 +1,6 @@
 [package]
 name = "flyback-signal"
-description = "How the flyback receiver changes its video mode, step by step"
+description = "How Flyback changes its video mode, step by step"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

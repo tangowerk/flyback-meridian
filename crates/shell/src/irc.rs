@@ -687,7 +687,7 @@ impl App {
             }
             let now = self.ctx.port.borrow().now;
             if self.cable.is_some() && now > self.asked + ASK_US {
-                let _ = self.send("PING :beam");
+                let _ = self.send("PING :flyback");
             }
             // A few at once: whoever types is faster than the picture.
             for _ in 0..AT_ONCE {

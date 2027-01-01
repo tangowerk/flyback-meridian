@@ -9,7 +9,7 @@ use std::time::Duration;
 
 pub const USAGE: &str = "usage: {me} [-F FILE] [-i KEY] [-o OPTION]... ADDRESS
 
-An MCP server for the flyback at ADDRESS, over stdin and stdout. The PC has to be paired:
+An MCP server for the Flyback at ADDRESS, over stdin and stdout. The PC has to be paired:
 `ssh pair` at the device, then `ssh ADDRESS` here. The options are those of ssh.";
 /// So long without a call, and the screen is given back: the TV set stops saying that somebody controls it.
 const IDLE: Duration = Duration::from_secs(60);

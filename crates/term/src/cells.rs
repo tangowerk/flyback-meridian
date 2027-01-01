@@ -9,9 +9,9 @@ use crate::frame::{fill, mix};
 use alloc::vec::Vec;
 use flyback_home::{Cells, Letters};
 
-/// From font8x8 (public domain, as the wide font), and what it lacks, drawn for flyback.
+/// From font8x8 (public domain, as the wide font), and what it lacks, drawn for Flyback.
 static ANSI: &str = include_str!("ansi.txt");
-/// Screen codes 0x40-0x7F, and what differs in the set with small letters, as letters from U+E000 on. Drawn for flyback.
+/// Screen codes 0x40-0x7F, and what differs in the set with small letters, as letters from U+E000 on. Drawn for Flyback.
 static PETSCII: &str = include_str!("petscii.txt");
 const PRIVATE: u32 = 0xE000;
 

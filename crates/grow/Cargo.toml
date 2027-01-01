@@ -1,6 +1,6 @@
 [package]
 name = "flyback-grow"
-description = "Gives the flyback receiver the whole SD card: a new partition behind the old one, copied, compared and tried before it counts"
+description = "Gives Flyback the whole SD card: a new partition behind the old one, copied, compared and tried before it counts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

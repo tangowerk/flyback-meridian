@@ -242,7 +242,7 @@ fn taken(data: &[u8]) {
                 let n = if large < 3 { (b as usize + 1) * 800 } else { b as usize };
                 large += 1;
                 let say = many(a, n).packed();
-                says.push(if say.len() <= flyback_home::process::MOST_BEAM { say } else { many(a, 64).packed() });
+                says.push(if say.len() <= flyback_home::process::MOST_FLYBACK { say } else { many(a, 64).packed() });
                 continue;
             }
             0 => Ask::Write { path: from, from: 0, data: Raw(b"mine".to_vec()) },

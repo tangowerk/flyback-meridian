@@ -1,4 +1,4 @@
-The system ROMs of the Commodore 64 go here. They are not part of flyback:
+The system ROMs of the Commodore 64 go here. They are not part of Flyback:
 take them from your own machine.
 
   kernal.rom    8192 bytes

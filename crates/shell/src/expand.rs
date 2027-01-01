@@ -254,7 +254,7 @@ fn is_address(name: &str) -> bool {
 }
 
 /// Names that have a value from the start, for scripts that ask.
-pub const FIXED: &[(&str, &str)] = &[("HOME", path::HOME), ("PPID", "1"), ("SHELL", "/bin/sh"), ("TERM", "dumb"), ("USER", "beam")];
+pub const FIXED: &[(&str, &str)] = &[("HOME", path::HOME), ("PPID", "1"), ("SHELL", "/bin/sh"), ("TERM", "dumb"), ("USER", "flyback")];
 
 /// The value of a name.
 pub async fn find(env: &Env, name: &str) -> Option<String> {

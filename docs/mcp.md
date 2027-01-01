@@ -10,13 +10,13 @@ the picture, keyboard, mouse and joystick, and the shell and the files on the ca
 3. Tell the client. Claude Code:
 
    ```sh
-   claude mcp add beam -- /path/to/flyback mcp ADDRESS
+   claude mcp add flyback -- /path/to/flyback mcp ADDRESS
    ```
 
    Others mostly want something like this:
 
    ```json
-   { "mcpServers": { "beam": { "command": "/path/to/flyback", "args": ["mcp", "ADDRESS"] } } }
+   { "mcpServers": { "flyback": { "command": "/path/to/flyback", "args": ["mcp", "ADDRESS"] } } }
    ```
 
 A setting with `beam-mcp`, as this was called until version 0.2.0, goes on if that is a link to `flyback` or a copy of it with this name. The archive has the link.

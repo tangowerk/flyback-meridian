@@ -1,6 +1,6 @@
 [package]
 name = "flyback-modem"
-description = "One modem for all machines of flyback: Hayes commands, the list of numbers, and what a call sounds like"
+description = "One modem for all machines of Flyback: Hayes commands, the list of numbers, and what a call sounds like"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

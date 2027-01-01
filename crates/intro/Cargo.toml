@@ -1,6 +1,6 @@
 [package]
 name = "flyback-intro"
-description = "The start screen of the flyback receiver and its music"
+description = "The start screen of Flyback and its music"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

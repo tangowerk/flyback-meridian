@@ -1,6 +1,6 @@
 [package]
 name = "flyback-heap"
-description = "Memory of the flyback receiver's kernel: small blocks are found at once, however many there are"
+description = "Memory of Flyback's kernel: small blocks are found at once, however many there are"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

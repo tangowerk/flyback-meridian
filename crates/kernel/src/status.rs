@@ -9,7 +9,7 @@ use flyback_proto::{Mode, PORT, VERSION, dither};
 use flyback_saver::{Moment, Saver, Stage, TURN, Time};
 use smoltcp::wire::Ipv4Address;
 
-/// In the network too.
+/// In the network, too. Not `flyback`: a card without a name of its own was found under this one before 0.3.0. New cards have a line with the new one.
 pub const NAME: &str = "luneo-beam";
 
 /// After a sender its last picture stays for this long: it may come back.

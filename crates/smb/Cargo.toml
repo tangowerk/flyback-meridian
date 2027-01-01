@@ -1,6 +1,6 @@
 [package]
 name = "flyback-smb"
-description = "Storage of other computers for the shell of the flyback receiver: a client for SMB 2.1 to 3.1.1, without sockets"
+description = "Storage of other computers for the shell of Flyback: a client for SMB 2.1 to 3.1.1, without sockets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

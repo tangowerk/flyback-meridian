@@ -1,6 +1,6 @@
 [package]
 name = "flyback-shell"
-description = "The shell of flyback's own system: a line to type on, commands, and answers that stay alive"
+description = "The shell of Flyback: a line to type on, commands, and answers that stay alive"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

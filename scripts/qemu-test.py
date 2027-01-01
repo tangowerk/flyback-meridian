@@ -6042,7 +6042,7 @@ def player(again, qmp_path, wait, port):
     # The file before it is a SID file. It has three tunes: then right is the next one of these, not the next file.
     press("=50")
     until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
-    until_said("read|/player/song/author", 'Ok("10 \\"flyback')
+    until_said("read|/player/song/author", 'Ok("7 \\"flyback')
     press("=4f")
     until_said("read|/player/song/tune", 'Ok("1 \\"2')
     ask("write|/player/song/tune|0|3", 'Ok("done")')
@@ -6453,7 +6453,7 @@ def record(folder, me, qmp_path, wait, port):
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
     assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
     # The same as a video: as long as the sound, and all modes in one.
-    subprocess.run([ROOT / "target/release/flyback", "record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
+    subprocess.run([ROOT / "target/release/flyback", "record", "--from", f"{folder}/rec.flyback", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,pix_fmt,width,height,r_frame_rate,duration", "-of", "json", f"{folder}/all.mp4"], check=True, stdout=subprocess.PIPE).stdout
     video, sound = json.loads(probe)["streams"]
     assert (video["codec_name"], video["pix_fmt"], video["width"], video["height"], video["r_frame_rate"], sound["codec_name"]) == ("h264", "yuv420p", 1440, 1080, "60/1", "aac"), probe
@@ -7153,7 +7153,7 @@ def one_gigabyte(_, wait, port):
     quiet(answered)
 
 
-def other_beams(_, wait, port):
+def other_flybacks(_, wait, port):
     """Apps that were made for another Flyback say so."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
@@ -7376,7 +7376,7 @@ def test_app_files():
         for name, data in files.items():
             (apps / f"{name}.app").write_bytes(data)
         subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
-    log = run("apps for other Flybacks", "systems", "ready", other_beams, extra)
+    log = run("apps for other Flybacks", "systems", "ready", other_flybacks, extra)
     assert "comes from a file" not in log, "one of them was taken"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(FILES_CARD)
@@ -10195,7 +10195,7 @@ def test_updates():
     assert log.count("address 10.0.2.15/24") == 2 and "PANIC" not in log and "EXCEPTION" not in log, "no restart"
     assert "started from Ram" in log
     # Without a card nobody knows its name: not the one that all others have.
-    assert re.search(r"^called beam-[0-9a-f]{6}\s*$", log, re.M), "takes another one's name"
+    assert re.search(r"^called flyback-[0-9a-f]{6}\s*$", log, re.M), "takes another one's name"
     # With a bootloader it is a Pi for the kernel.
     run("kernel for QEMU", "normal", "ready", for_qemu, device_tree(0, 1700000000))
 

@@ -675,7 +675,7 @@ const TEXTS: &[Command] = &[
     row("unexpand", "unexpand [-a] [-t 8] [file ...]", "tabs for blanks at the start of lines").how(FILTER)
         .options("-a  everywhere\n-t letters  so far from one tab to the next, and everywhere")
         .examples("unexpand a.txt\ncat a.txt | unexpand -a"),
-    row("ts", "ts [format]", "puts the time in front of each line").how(FILTER).examples("tail -f log.txt | ts\nping beam-2 | ts %H:%M:%S"),
+    row("ts", "ts [format]", "puts the time in front of each line").how(FILTER).examples("tail -f log.txt | ts\nping flyback-2 | ts %H:%M:%S"),
     row("strings", "strings [-n 4] [-t x] [file ...]", "texts in whatever it is").how(FILTER)
         .options("-n letters  at least so many, else 4\n-t base  where it is: d, o or x\n!-a")
         .examples("strings a.prg\nstrings -n 8 a.d64 | less"),
@@ -684,7 +684,7 @@ const TEXTS: &[Command] = &[
         .examples("md5sum *.d64 > list.md5\nmd5sum -c list.md5"),
     row("sha256sum", "sha256sum [-c] [file ...]", "the same, and nobody can forge it").how(FILTER)
         .options("-c  whether those in a list are still the same\n!-b -t")
-        .examples("sha256sum beam.img\nsha256sum -c SHA256SUMS"),
+        .examples("sha256sum flyback.img\nsha256sum -c SHA256SUMS"),
     row("cksum", "cksum [file ...]", "a short number to compare files, the same on every Unix").how(FILTER).examples("cksum a.d64 b.d64\ncat a.txt | cksum"),
     row("sum", "sum [file ...]", "the oldest such number, and how many kilobytes").how(FILTER).options("!-r").examples("sum a.txt\ncat a.txt | sum"),
     row("base64", "base64 [-d] [-w 76] [file]", "bytes as letters, and back").how(FILTER)

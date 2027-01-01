@@ -1,7 +1,7 @@
 # A workspace of its own: it only builds for aarch64-unknown-none (scripts/build.sh), with its own profile.
 [package]
 name = "flyback-kernel"
-description = "Bare metal flyback receiver for the Raspberry Pi 4"
+description = "The kernel of Flyback Meridian, an operating system for the tube: bare metal on a Raspberry Pi 4"
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"

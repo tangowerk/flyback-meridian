@@ -11,7 +11,7 @@ use core::{
     ptr::null_mut,
 };
 use flyback_heap::Heap;
-use flyback_process::{FLYBACK, MOST_BEAM, PLACE};
+use flyback_process::{FLYBACK, MOST_FLYBACK, PLACE};
 use flyback_shell::errand::there::{self, Wire};
 extern crate alloc;
 use alloc::{vec, vec::Vec};
@@ -75,7 +75,7 @@ impl Wire for Shell {
             if let Some(heard) = self.hears.get(..n) {
                 return Some(heard.into());
             }
-            if n > MOST_BEAM {
+            if n > MOST_FLYBACK {
                 return None;
             }
             // Once more, with enough room.

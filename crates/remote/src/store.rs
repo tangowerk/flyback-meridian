@@ -196,7 +196,7 @@ fn take(path: &str, seed: &[u8; 32], host: &mut Option<SignKey>, login: &mut Opt
         door.host = Some(keys::print(&public(seed)));
         *host = Some(key(seed));
     } else {
-        door.login = Some(keys::line(&public(seed), "beam@luneo-beam"));
+        door.login = Some(keys::line(&public(seed), "flyback"));
         *login = Some(*seed);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "flyback-term"
-description = "The screen of flyback's own system: draws the shell's transcript, in amber"
+description = "The screen of Flyback: draws the shell's transcript, in amber"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

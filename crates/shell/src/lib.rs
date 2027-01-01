@@ -1,4 +1,4 @@
-//! The shell of flyback's own system: a line to type on, commands, and answers that stay alive. It knows files, guests and settings
+//! The shell of Flyback: a line to type on, commands, and answers that stay alive. It knows files, guests and settings
 //! only as a `World`, and leaves the drawing to whoever takes its `Transcript`. Nothing here waits: `turn` does a small piece.
 #![no_std]
 #![forbid(unsafe_code)]

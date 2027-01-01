@@ -1,6 +1,6 @@
 [package]
 name = "flyback-mcp"
-description = "An MCP server that gives an AI on a PC screen, keys, files and shell of a flyback in the network"
+description = "An MCP server that gives an AI on a PC the screen, keys, files and shell of a Raspberry Pi with Flyback"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

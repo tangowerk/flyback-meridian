@@ -1,6 +1,6 @@
 [package]
 name = "flyback-home"
-description = "What the shell, the files and the screen of flyback's own system know of each other"
+description = "What the shell, the files and the screen of Flyback know of each other"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

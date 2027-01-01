@@ -7,7 +7,7 @@ E-SRG.bin
   E-SRG 1.1.1, by John Emmer, 2026
   GPL-3.0-or-later (GPL-3.0.txt), without any warranty
   https://github.com/emmulator/vectrex-e-srg
-  Its source: e-srg-source.tar.gz beside each release of flyback,
+  Its source: e-srg-source.tar.gz beside each release of Flyback,
   https://github.com/tangowerk/luneo-beam/releases
   Built with Peer Johannsen's PeerC and Malban's VIDE.
 

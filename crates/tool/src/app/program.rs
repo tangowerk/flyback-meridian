@@ -77,7 +77,7 @@ pub fn build(folder: &Path, out: Option<PathBuf>) -> Result<()> {
         cc(args)?;
     }
     check(&out)?;
-    println!("Bring it to Flyback:  scp {} beam:/home/bin/", out.display());
+    println!("Bring it to Flyback:  scp {} flyback:/home/bin/", out.display());
     Ok(())
 }
 

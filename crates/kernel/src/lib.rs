@@ -1,4 +1,4 @@
-//! flyback receiver: bare metal on a Raspberry Pi 4.
+//! Flyback Meridian, the kernel: bare metal on a Raspberry Pi 4.
 #![no_std]
 
 extern crate alloc;

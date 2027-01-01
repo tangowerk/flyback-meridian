@@ -1,4 +1,4 @@
-//! The screen of flyback's own system: draws a `Transcript` in amber, one colour in four brightnesses; only the
+//! The screen of Flyback: draws a `Transcript` in amber, one colour in four brightnesses; only the
 //! screens of other computers keep their own.
 //!
 //! A `Screen` lays the visible part out as a list of rectangles and letters. Every line of the picture has a key made of

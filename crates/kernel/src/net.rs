@@ -70,7 +70,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut asking = date::Asking::default();
     let name = card::name(boot.origin == restart::Origin::Trial).map_or_else(
         // What it is called is on the card: it must not answer to another one's name.
-        |_| format!("beam-{:02x}{:02x}{:02x}", mac[3], mac[4], mac[5]),
+        |_| format!("flyback-{:02x}{:02x}{:02x}", mac[3], mac[4], mac[5]),
         |name| name.unwrap_or_else(|| status::NAME.into()),
     );
     // SAFETY: the caller calls once.

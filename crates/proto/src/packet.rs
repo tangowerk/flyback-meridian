@@ -241,7 +241,7 @@ pub enum Packet<'a> {
     Hello,
 }
 
-/// Which version a packet of ours or of any other version has. `None`: not from flyback or a sender to it.
+/// Which version a packet of ours or of any other version has. `None`: not from Flyback or a sender to it.
 pub fn version(p: &[u8]) -> Option<u8> {
     (p.len() >= HEADER && p[..2] == MAGIC).then(|| p[2])
 }

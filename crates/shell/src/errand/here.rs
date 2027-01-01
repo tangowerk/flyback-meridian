@@ -284,7 +284,7 @@ impl Errand {
                         None => self.works(us).await,
                     };
                     let bytes = hear.packed();
-                    Some(process::Reply::Flyback(if bytes.len() <= process::MOST_BEAM { bytes } else { return Err(format!("{}: that is too much at once", self.name)) }))
+                    Some(process::Reply::Flyback(if bytes.len() <= process::MOST_FLYBACK { bytes } else { return Err(format!("{}: that is too much at once", self.name)) }))
                 }
                 // It has nothing else of the world.
                 Some(_) => Some(process::Reply::No(errno::NOSYS)),

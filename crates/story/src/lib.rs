@@ -1,4 +1,4 @@
-//! Text adventures: the Z-machine after its Standards Document 1.1, versions 1 to 5, 7 and 8. Written for flyback from the document alone.
+//! Text adventures: the Z-machine after its Standards Document 1.1, versions 1 to 5, 7 and 8. Written for Flyback from the document alone.
 //!
 //! A story file is somebody else's program, and nothing in it is believed: every address is looked at, stacks and texts have limits, and `Machine::run`
 //! does only as much as it is told to. The worst that a damaged file can do is to end with a [`Fault`].

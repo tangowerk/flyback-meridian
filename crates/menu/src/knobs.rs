@@ -57,7 +57,7 @@ pub static KNOBS: [Knob; 17] = [
     words("keyboard", "Keyboard", Place::Page(Sheet::System), &["German", "US"], 1, |s| 1 + s.us as i32, |s, v| (s.us, s.is_new) = (v == 2, false)),
     Knob { hdmi: true, ..words("effect", "Effect", Place::Page(Sheet::Effects), &EFFECTS, 0, |s| s.effect as i32, |s, v| s.effect = Effect::ALL[v as usize]) },
     words("drive-sound", "Disk drives", Place::Page(Sheet::Sound), &DRIVE_SOUNDS, 0, |s| s.drive_sound as i32, |s, v| s.drive_sound = v as usize),
-    words("system-sound", "Flyback itself", Place::Page(Sheet::Sound), &LEVELS, 0, |s| s.system_sound as i32, |s, v| s.system_sound = Level::ALL[v as usize]),
+    words("system-sound", "System", Place::Page(Sheet::Sound), &LEVELS, 0, |s| s.system_sound as i32, |s, v| s.system_sound = Level::ALL[v as usize]),
     words("modem-sound", "Modem", Place::Page(Sheet::Sound), &MODEM_SOUNDS, 0, |s| s.modem_sound as i32, |s, v| s.modem_sound = v as usize),
     Knob { name: "baud", title: "Speed", place: Place::Page(Sheet::Terminal), words: &["off"], unit: " baud", steps: &BAUDS, min: 0, max: BAUD_MOST as i32, hdmi: false, get: |s| s.baud.unwrap_or(BAUD_STANDARD) as i32, set: |s, v| s.baud = Some(v as u32) },
     words("tick", "Letters", Place::Page(Sheet::Terminal), &KINDS, 0, |s| s.manner.kind as i32, |s, v| s.manner.kind = Kind::ALL[v as usize]),

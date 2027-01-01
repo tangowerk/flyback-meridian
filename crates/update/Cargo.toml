@@ -1,6 +1,6 @@
 [package]
 name = "flyback-update"
-description = "Signed update packages for the flyback receiver"
+description = "Signed update packages for Flyback"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

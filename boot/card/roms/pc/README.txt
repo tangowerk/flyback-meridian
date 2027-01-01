@@ -1,5 +1,5 @@
 The image of a hard disk with DOS goes here (IMG, any name), for games that
-come as a folder or as a .zip. DOS is not part of flyback. FreeDOS is free:
+come as a folder or as a .zip. DOS is not part of Flyback. FreeDOS is free:
 install it on a disk of 32 to 500 MB in an emulator on a computer, so that its
 partition gets FAT16. MS-DOS 4 and later should do as well.
 

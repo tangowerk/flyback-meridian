@@ -12,7 +12,7 @@ You need a PC with Linux, a C compiler for ARM, and `flyback`, the program in `f
 ```sh
 flyback app new --c hello       # a folder with hello.c
 flyback app build hello         # hello/hello, the program
-scp hello/hello beam:/home/bin/ # or put the card into the PC
+scp hello/hello flyback:/home/bin/ # or put the card into the PC
 ```
 
 On Flyback:

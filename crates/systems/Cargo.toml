@@ -1,6 +1,6 @@
 [package]
 name = "flyback-systems"
-description = "The systems that flyback plays games of: their names, folders, files and ROMs"
+description = "The systems that Flyback plays games of: their names, folders, files and ROMs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

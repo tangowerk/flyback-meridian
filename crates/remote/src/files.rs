@@ -339,7 +339,7 @@ impl Files {
                     let reply = Reply::new(104, id).number(some.len() as u32);
                     Err(some.iter().fold(reply, |reply, e| {
                         let (name, whole) = (&e.name, inside(path, &e.name));
-                        let long = format!("{}r{}-r--r-- 1 beam beam {:>10} {name}", if is_folder(e) { 'd' } else { '-' }, if mode(&whole, e) & 0o200 != 0 { 'w' } else { '-' }, e.size);
+                        let long = format!("{}r{}-r--r-- 1 flyback flyback {:>10} {name}", if is_folder(e) { 'd' } else { '-' }, if mode(&whole, e) & 0o200 != 0 { 'w' } else { '-' }, e.size);
                         reply.string(name.as_bytes()).string(long.as_bytes()).entry(&whole, e)
                     }).done())
                 }

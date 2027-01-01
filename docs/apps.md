@@ -25,7 +25,7 @@ buttons of a controller meanwhile; `cargo run -- --help` has all of it.
 The folder's `Cargo.toml` takes the crate `flyback-app` from the release that `flyback` is of. For a version that isn't released yet there is no such tag in the repository, and cargo says so:
 `flyback app new --local PATH/crates/flyback-app hello` takes it from a folder with Flyback's source instead, and so does that path in a `Cargo.toml` that is there already.
 
-Copy the file to `/apps` on the card (`scp hello.app beam:/apps/`, or put the card into a PC). It is there at once: in the menu, and in the shell as `/apps/hello`. A newer file with the
+Copy the file to `/apps` on the card (`scp hello.app flyback:/apps/`, or put the card into a PC). It is there at once: in the menu, and in the shell as `/apps/hello`. A newer file with the
 same name takes its place. `cat /hello/bounces` reads one of its values while it runs, which is the best way to look into an app on a real Pi.
 
 ## The program

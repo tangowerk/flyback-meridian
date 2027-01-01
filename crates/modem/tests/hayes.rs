@@ -73,7 +73,7 @@ fn commands_and_what_it_says_to_them() {
     assert_eq!((r.say("AT\r"), r.say("ATV0\r"), r.say("A/")), ("\r\nOK\r\n".into(), "0\r".into(), "0\r".into()));
     // Its echo, and letters of a C64.
     let mut r = Rig::new(2400);
-    assert_eq!(r.say("ATI\r"), "ATI\r\r\nBEAM MODEM\r\nOK\r\n");
+    assert_eq!(r.say("ATI\r"), "ATI\r\r\nFLYBACK MODEM\r\nOK\r\n");
     [0xC1, 0xD4, 0xC5, b'0', 13].iter().for_each(|b| r.m.put(*b, r.now));
     r.hear(1);
     assert_eq!(r.say("AT\r"), "\r\nOK\r\n");

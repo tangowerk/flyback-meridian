@@ -654,7 +654,7 @@ fn what_beams_own_say() {
     // Once.
     assert_eq!(b.ask(FLYBACK, &[0, 0, room, 8]), 0);
     assert_eq!(b.with(FLYBACK, &[said, 5, room, 8], [Reply::No(errno::NOSYS)]).0, -(errno::NOSYS as i64));
-    for (at, len, no) in [(said, MOST_BEAM as u64 + 1, errno::NOMEM), (said, u64::MAX, errno::NOMEM), (0, 5, errno::FAULT)] {
+    for (at, len, no) in [(said, MOST_FLYBACK as u64 + 1, errno::NOMEM), (said, u64::MAX, errno::NOMEM), (0, 5, errno::FAULT)] {
         assert_eq!(b.ask(FLYBACK, &[at, len, room, 8]), -(no as i64), "{at:#x} {len}");
     }
     assert_eq!(b.with(FLYBACK, &[said, 5, 16, 8], answer(b"yes")).0, -(errno::FAULT as i64));

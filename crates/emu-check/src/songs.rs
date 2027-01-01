@@ -37,7 +37,7 @@ fn voices() -> Vec<Voice> {
     vec![
         Voice { envelope: vec![(0, 64), (6, 44), (40, 30), (80, 0)], sustain: Some(2), fade: 1500, vibrato: [0, 30, 5, 20], volume: 40, pan: 110, ..Voice::new("a song of our own,", pulse(20), Loop::Forward) },
         Voice { volume: 56, ..Voice::new("made up for the tests", bass, Loop::Forward) },
-        Voice { volume: 22, pan: 190, ..Voice::new("of flyback.", pulse(32), Loop::Forward) },
+        Voice { volume: 22, pan: 190, ..Voice::new("of Flyback.", pulse(32), Loop::Forward) },
         Voice { wide: true, ..Voice::new("", kick, Loop::None) },
         Voice { volume: 44, pan: 140, ..Voice::new("Every line here is", noise(5000, 900), Loop::None) },
         Voice { volume: 20, pan: 70, relative: 12, ..Voice::new("the name of a sound.", noise(1200, 150), Loop::None) },

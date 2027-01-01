@@ -8,10 +8,10 @@ use std::cmp::Ordering;
 use flyback_memory as _;
 
 unsafe extern "C" {
-    fn beam_memcpy(to: *mut u8, from: *const u8, len: usize) -> *mut u8;
-    fn beam_memmove(to: *mut u8, from: *const u8, len: usize) -> *mut u8;
-    fn beam_memset(to: *mut u8, byte: i32, len: usize) -> *mut u8;
-    fn beam_memcmp(a: *const u8, b: *const u8, len: usize) -> i32;
+    fn flyback_memcpy(to: *mut u8, from: *const u8, len: usize) -> *mut u8;
+    fn flyback_memmove(to: *mut u8, from: *const u8, len: usize) -> *mut u8;
+    fn flyback_memset(to: *mut u8, byte: i32, len: usize) -> *mut u8;
+    fn flyback_memcmp(a: *const u8, b: *const u8, len: usize) -> i32;
 }
 
 const LENGTHS: usize = 300;
@@ -43,7 +43,7 @@ fn all(mut each: impl FnMut(usize, usize, usize)) {
 fn copies() {
     let (from, clean) = (filled(0), filled(1000));
     all(|len, a, b| {
-        for copy in [beam_memcpy, beam_memmove] {
+        for copy in [flyback_memcpy, flyback_memmove] {
             let mut to = Room(clean.0);
             // SAFETY: both are inside, and they are two.
             let back = unsafe { copy(to.0.as_mut_ptr().add(b), from.0.as_ptr().add(a), len) };
@@ -67,7 +67,7 @@ fn moves_that_overlap() {
                 let mut room = Room(clean.0);
                 let start = room.0.as_mut_ptr();
                 // SAFETY: both are inside.
-                let back = unsafe { beam_memmove(start.add(to), start.add(from), len) };
+                let back = unsafe { flyback_memmove(start.add(to), start.add(from), len) };
                 assert_eq!(back, room.0[to..].as_mut_ptr());
                 let right = room.0[..to] == clean.0[..to] && room.0[to..to + len] == clean.0[from..from + len] && room.0[to + len..] == clean.0[to + len..];
                 assert!(right, "{len} bytes from {from} to {to}");
@@ -85,7 +85,7 @@ fn fills() {
             for byte in [0, 0xA5, 0x1FF, -1] {
                 let mut to = Room(clean.0);
                 // SAFETY: inside.
-                let back = unsafe { beam_memset(to.0.as_mut_ptr().add(at), byte, len) };
+                let back = unsafe { flyback_memset(to.0.as_mut_ptr().add(at), byte, len) };
                 assert_eq!(back, to.0[at..].as_mut_ptr());
                 let right = to.0[..at] == clean.0[..at] && to.0[at..at + len].iter().all(|b| *b == byte as u8) && to.0[at + len..] == clean.0[at + len..];
                 assert!(right, "{len} bytes at {at}");
@@ -101,7 +101,7 @@ fn compares() {
         let (mut left, mut right) = (Room([1; SIZE]), Room([2; SIZE]));
         (0..len).for_each(|i| (left.0[a + i], right.0[b + i]) = (number(i), number(i)));
         // SAFETY: both are inside.
-        let compare = |left: &Room, right: &Room| unsafe { beam_memcmp(left.0.as_ptr().add(a), right.0.as_ptr().add(b), len) }.cmp(&0);
+        let compare = |left: &Room, right: &Room| unsafe { flyback_memcmp(left.0.as_ptr().add(a), right.0.as_ptr().add(b), len) }.cmp(&0);
         assert_eq!(compare(&left, &right), Ordering::Equal, "{len} bytes at {a} and {b}");
         for at in [0, 7, 8, 15, 16, 23, 31, 32, len / 2, len.wrapping_sub(9), len.wrapping_sub(1)].into_iter().filter(|at| *at < len) {
             let old = (left.0[a + at..a + len].to_vec(), right.0[b + at..b + len].to_vec());
