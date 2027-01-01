@@ -35,8 +35,13 @@ pub type Book = (&'static str, &'static str);
 const QUESTION: usize = 4000;
 /// Of what the last command said: its end counts.
 const SAID: usize = 6000;
-/// So often he may look something up before he has to answer.
-const LOOKS: usize = 3;
+/// So often he may look something up once more, before he has to answer.
+const LOOKS: usize = 1;
+/// Words of an answer, and of the line that says what he wants to read.
+const TOKENS: usize = 900;
+const FEW: usize = 80;
+/// Left alone he guesses. Asked for it he knows what he doesn't know.
+const FIRST: &str = "Don't answer yet. Which texts do you want to read before you answer this? Write one line and nothing else: LOOK, and up to three of them, like LOOK help cp, manual usb-disks. Or write NONE if it is only chat.";
 
 struct Talk<'a> {
     ctx: &'a Ctx,
@@ -61,12 +66,12 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
     let known = Known::new(&about);
     let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, offered: Vec::new() };
     if asked == "why" {
-        let Some((question, short)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
-        return talk.once(question, short).await;
+        let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
+        return talk.once(question, short, reads).await;
     }
     if !asked.is_empty() {
         let short = asked.clone();
-        return talk.once(asked, short).await;
+        return talk.once(asked, short, None).await;
     }
     if !ctx.screen {
         return Err("ask: what? A talk needs somebody at the keyboard: ask how do I copy a disk".into());
@@ -78,20 +83,21 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
 
 impl Talk<'_> {
     /// What to ask about the last command, and what the talk keeps of it.
-    fn why(&self) -> Option<(String, String)> {
+    fn why(&self) -> Option<(String, String, Option<String>)> {
         let (line, said, folder) = self.about.last.clone()?;
         let said = clean(&said);
         let from = said.ceil_char_boundary(said.len().saturating_sub(SAID));
         let language = if self.kept.is_german() { "Erklär mir das auf Deutsch" } else { "Explain that to me" };
         let question = format!("In the folder {folder} I typed:\n{line}\nFlyback said:\n<output>\n{}\n</output>\n{language}: why is that so, and what do I type instead?", &said[from..]);
-        Some((question, format!("ask why: {line}")))
+        let first = line.split_whitespace().next().filter(|w| crate::help::known(w, 80).is_some()).map(String::from);
+        Some((question, format!("ask why: {line}"), first))
     }
 
     /// One question, and its answer: on the screen word by word, for everybody else at the end.
-    async fn once(mut self, question: String, short: String) -> Res<Input> {
+    async fn once(mut self, question: String, short: String, reads: Option<String>) -> Res<Input> {
         let mut paper = Paper::new(self.ctx, self.ctx.shown);
         self.ctx.port.borrow_mut().escape = Some(false);
-        let done = self.answers(&question, &short, &mut paper).await;
+        let done = self.answers(&question, &short, reads.as_deref(), &mut paper).await;
         self.ctx.port.borrow_mut().escape = None;
         done?;
         self.hands_over().await;
@@ -128,7 +134,7 @@ impl Talk<'_> {
             }
             self.ctx.port.borrow_mut().escape = Some(false);
             let mut paper = Paper::new(self.ctx, true);
-            if let Err(why) = self.answers(&asked, &asked, &mut paper).await {
+            if let Err(why) = self.answers(&asked, &asked, None, &mut paper).await {
                 self.ctx.out(Out::Lines([text::line(Ink::Normal, why)].into()));
             }
             if !self.offered.is_empty() && !core::mem::replace(&mut told, true) {
@@ -139,18 +145,30 @@ impl Talk<'_> {
     }
 
     /// Asks, lets him look things up, looks at his commands, and keeps what was said.
-    async fn answers(&mut self, question: &str, short: &str, paper: &mut Paper) -> Res<()> {
+    async fn answers(&mut self, question: &str, short: &str, reads: Option<&str>, paper: &mut Paper) -> Res<()> {
         let question: String = clean(question).chars().take(QUESTION + SAID).collect();
         let system = words::system(&self.about, self.books, words::is_german(&question));
         let mut all: Vec<(&str, String)> = [("system", system)].into();
         all.extend(self.kept.said().flat_map(|(q, a)| [("user", q.into()), ("assistant", a.into())]));
-        all.push(("user", question.clone()));
         self.offered.clear();
-        let mut pieces = Pieces::default();
+        let mut pieces = Pieces::new(true);
+        all.push(("user", format!("{question}\n\n{FIRST}")));
+        let heard = line::ask(self.ctx, &self.about, &all, FEW, |words| _ = pieces.feed(words, &self.known)).await?;
+        pieces.end(&self.known);
+        all.pop();
+        if let Heard::Left = heard {
+            return Ok(());
+        }
+        // With an error the command that made it is what matters.
+        let wanted = pieces.wanted().into_iter().chain(reads.map(|name| format!("help {name}"))).collect::<Vec<_>>().join(", ");
+        let found = if wanted.is_empty() { String::new() } else { format!("\n\nYou have looked this up:\n{}", look::up(&wanted, self.books)) };
+        all.push(("user", question + &found));
+        let mut is_left = false;
         for round in 0.. {
             pieces = Pieces::new(round < LOOKS);
             let heard = self.hear(&all, &mut pieces, paper).await?;
-            if let Heard::Left = heard {
+            is_left = matches!(heard, Heard::Left);
+            if is_left {
                 break;
             }
             let Some(wanted) = pieces.wanted() else { break };
@@ -160,7 +178,7 @@ impl Talk<'_> {
             let now = if round + 1 == LOOKS { "\nAnswer now, without LOOK." } else { "" };
             all.push(("user", format!("{found}{now}")));
         }
-        if !pieces.wrong.is_empty() {
+        if !pieces.wrong.is_empty() && !is_left {
             self.mends(&mut all, &mut pieces).await;
         }
         for piece in pieces.rest() {
@@ -168,6 +186,9 @@ impl Talk<'_> {
         }
         paper.end();
         let (said, lines) = pieces.all();
+        if is_left && said.trim().is_empty() {
+            return Ok(());
+        }
         if said.trim().is_empty() {
             return Err(format!("{}: it had nothing to say. Ask again", self.about.place));
         }
@@ -178,7 +199,7 @@ impl Talk<'_> {
     }
 
     async fn hear(&self, all: &[(&str, String)], pieces: &mut Pieces, paper: &mut Paper) -> Res<Heard> {
-        let heard = line::ask(self.ctx, &self.about, all, |words| {
+        let heard = line::ask(self.ctx, &self.about, all, TOKENS, |words| {
             for piece in pieces.feed(words, &self.known) {
                 paper.put(&piece);
             }
@@ -200,7 +221,7 @@ impl Talk<'_> {
         all.push(("user", format!("These lines don't work on Flyback:\n{}\nWrite only the right ones instead, each begins with \"$ \". Nothing else. If there is none write NONE.", wrong.join("\n"))));
         let mut new = Pieces::new(false);
         let mut heard = Vec::new();
-        let done = line::ask(self.ctx, &self.about, all, |words| heard.extend(new.feed(words, &self.known))).await;
+        let done = line::ask(self.ctx, &self.about, all, FEW * 4, |words| heard.extend(new.feed(words, &self.known))).await;
         heard.extend(new.end(&self.known));
         heard.extend(new.rest());
         let lines = heard.into_iter().filter(|p| done.is_ok() && matches!(p, Piece::Line(_))).collect();
@@ -211,4 +232,57 @@ impl Talk<'_> {
 /// Each line as a screen can have it.
 fn clean(text: &str) -> String {
     text.split('\n').map(flyback_classic::text::clean).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, fs, path::Path, println};
+
+    /// A device as it may stand in a living room.
+    fn about() -> About {
+        let all = |names: &str| names.split(' ').map(String::from).collect();
+        About {
+            version: "Flyback 0.3.0 \"Meridian\"".into(),
+            folder: "/home".into(),
+            tops: all("apps games home music pictures saves system tmp usb net"),
+            sticks: all("HOLIDAY"),
+            shares: all("nas"),
+            programs: all("c64 amiga nes snes neogeo pc mac player viewer ringlet radio weather vectrex"),
+            settings: all("volume mono effect tick keyboard overlay show-mode status saver autoexec bluetooth wifi modem-sound drive-sound"),
+            ..About::default()
+        }
+    }
+
+    /// For whoever changes his words: without anything it prints what he is told (`STAN=de`: in German), with `STAN_SAID=FILE` what of the answers in there could be
+    /// used. Between two answers stands a line `=== question`.
+    #[test]
+    #[ignore = "by hand"]
+    fn measure() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/manual");
+        let names = fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md"));
+        let mut books: Vec<Book> = names.map(|p| (&*String::leak(p.file_stem().unwrap().to_str().unwrap().into()), &*String::leak(fs::read_to_string(&p).unwrap()))).collect();
+        books.sort();
+        if let Ok(wanted) = env::var("STAN_LOOK") {
+            return println!("{}", look::up(&wanted, &books));
+        }
+        let Ok(said) = env::var("STAN_SAID") else {
+            return println!("{}", words::system(&about(), &books, env::var("STAN").is_ok_and(|s| s == "de")));
+        };
+        let (known, mut count) = (Known::new(&about()), [0; 4]);
+        for part in fs::read_to_string(said).unwrap().split("=== ").filter(|p| !p.trim().is_empty()) {
+            let (question, answer) = part.split_once('\n').unwrap();
+            let mut pieces = Pieces::new(true);
+            pieces.feed(answer, &known);
+            pieces.end(&known);
+            let (words, lines) = pieces.all();
+            count[0] += 1;
+            count[1] += lines.len();
+            count[2] += pieces.wrong.len();
+            count[3] += usize::from(pieces.wanted().is_some());
+            println!("=== {question}: {} lines, {} wrong, {} letters{}", lines.len(), pieces.wrong.len(), words.len(), pieces.wanted().map_or(String::new(), |w| format!(", looks up {w}")));
+            pieces.wrong.iter().for_each(|(line, why)| println!("    {line}: {why}"));
+        }
+        println!("{} answers, {} lines that can be used, {} that can't, {} look something up", count[0], count[1], count[2], count[3]);
+    }
 }

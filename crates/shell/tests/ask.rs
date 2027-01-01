@@ -142,7 +142,7 @@ fn escape_stops_an_answer() {
         for _ in 0..200 {
             d.turn();
         }
-        assert!(!d.shell.is_busy(), "{asked}: {}", d.last());
+        assert!(!d.shell.is_busy() && !d.last().contains("nothing to say"), "{asked}: {}", d.last());
         assert!(!d.shell.is_reading());
     }
     // One that never ends does, by itself.
@@ -167,8 +167,9 @@ fn lines_that_do_not_work_are_mended() {
     let said = run(&mut d, "ask stubborn one");
     assert_eq!(said, "One of those again.\n(A command of his doesn't work here and was left out.)\nThen play.");
     assert_eq!(typed(&d), "");
-    let said = run(&mut d, "ask look it up");
-    assert_eq!(said, "Found it in the drawer.\n  cp a b");
+    for asked in ["ask look it up", "ask look once more"] {
+        assert_eq!(run(&mut d, asked), "Found it in the drawer.\n  cp a b");
+    }
 }
 
 #[test]

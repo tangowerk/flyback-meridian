@@ -19,7 +19,9 @@ HEARD = []
 def answer(talk):
     """The words, in pieces, or what else happens."""
     asked = [m["content"] for m in talk if m["role"] == "user"]
-    last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "")
+    if "Don't answer yet" in asked[-1]:
+        return "LOOK help cp, manual disks" if "look" in asked[-1].split("\n")[0] else "NONE"
+    last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "").split("\n\nYou have looked")[0]
     if last.startswith("These lines don't work"):
         return "$ brew install x" if "stubborn" in first else "$ get tetris"
     for word, says in {
@@ -35,8 +37,9 @@ def answer(talk):
         if word in first:
             return says
     if "look" in first:
-        found = next((a for a in asked if a.startswith("[")), None)
-        return "LOOK help cp, manual disks" if not found else "Found it in the drawer.\n$ cp a b" if "[help cp]\ncp [" in found else "Nothing in the drawer."
+        if "once more" in first and not last.startswith("["):
+            return "LOOK help mv"
+        return "Found it in the drawer.\n$ cp a b" if "[help cp]\ncp [" in "".join(asked) and "F9" in "".join(asked) else "Nothing in the drawer."
     return DECENT
 
 
@@ -96,6 +99,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         if body["model"] not in ("old-set-7b", "other-set-30b"):
             return self.says(404, json.dumps({"error": {"message": f"model {body['model']} not found"}}))
         question = body["messages"][-1]["content"]
+        is_first = "Don't answer yet" in question
+        question = "" if is_first else question
         if "silent" in question:
             time.sleep(600)
         if "error" in question:

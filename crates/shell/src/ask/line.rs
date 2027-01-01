@@ -13,8 +13,6 @@ use flyback_web::{Answer, Reader, models as names, question};
 /// A large model may have to be loaded from a disk first.
 const FIRST_US: u64 = 180 * SECOND;
 const THEN_US: u64 = 60 * SECOND;
-/// Words of an answer, by and large.
-const TOKENS: usize = 900;
 /// Of an answer that isn't a talk.
 const MOST: usize = 256 << 10;
 
@@ -37,8 +35,8 @@ fn left(ctx: &Ctx) -> bool {
     ctx.port.borrow().escape == Some(true)
 }
 
-/// Puts a question. What is said comes as it is said.
-pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], mut says: impl FnMut(&str)) -> Res<Heard> {
+/// Puts a question. What is said comes as it is said. `tokens`: words of it, by and large.
+pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], tokens: usize, mut says: impl FnMut(&str)) -> Res<Heard> {
     let talk: Vec<(&str, &str)> = talk.iter().map(|(who, words)| (*who, words.as_str())).collect();
     let mut model = about.model.clone();
     if model.is_empty() {
@@ -46,7 +44,7 @@ pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], mut says: im
     }
     for plain in [false, true] {
         ctx.status("Stan thinks".into());
-        let body = question(&model, &talk, TOKENS, plain);
+        let body = question(&model, &talk, tokens, plain);
         let mut cable = open(ctx, about, TO_TALK).await?;
         cable.send(format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
         let (mut http, mut answer, mut body, mut words) = (Reader::default(), Answer::default(), Vec::new(), String::new());
