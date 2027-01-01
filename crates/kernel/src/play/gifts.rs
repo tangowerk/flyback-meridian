@@ -15,12 +15,17 @@ use flyback_home::{Gift, Given, Kind, Waiting};
 const CALM_US: u64 = 10_000_000;
 /// No disk of ours takes more in one file.
 const LARGEST: u64 = u32::MAX as u64;
+/// So long an app that is in front again waits for an answer that somebody has to give in the shell.
+const PATIENCE_US: u64 = if cfg!(feature = "test-keys") { 15_000_000 } else { 180_000_000 };
 
 struct Open {
     id: u32,
     system: System,
     file: String,
     waiting: Waiting,
+    /// How long it was in front since then, as of when.
+    waited: u64,
+    looked: u64,
 }
 
 #[derive(Default)]
@@ -36,15 +41,23 @@ pub(super) struct Gifts {
 }
 
 impl Gifts {
-    fn poll(&mut self, is_open: impl Fn(u32) -> bool) {
-        let Some(given) = self.open.as_ref().and_then(|o| o.waiting.poll()) else { return };
+    /// `front`: it runs, and everybody sees it.
+    fn poll(&mut self, front: Option<u32>, is_open: impl Fn(u32) -> bool) {
+        let Some(open) = &mut self.open else { return };
+        let now = time::micros();
+        let past = now.saturating_sub(core::mem::replace(&mut open.looked, now));
+        open.waited += if front == Some(open.id) { past } else { 0 };
+        let late = || (open.waited > PATIENCE_US).then(|| Given::No("nobody has answered".to_string()));
+        let Some(given) = open.waiting.poll().or_else(late) else { return };
         let Some(open) = self.open.take() else { return };
         self.news = None;
+        // Who is in front already isn't brought there, or the next way to the shell would end in the app.
+        let back = Some(open.id).filter(|id| front != Some(*id));
         let told = match given {
             Given::Kept { path, started } => {
                 println!("{} is {path} now{}", open.file, if started { ", and started" } else { "" });
                 if !started {
-                    self.back = Some(open.id);
+                    self.back = back;
                 }
                 Told::Given { path, started }
             }
@@ -53,7 +66,7 @@ impl Gifts {
                 let now = time::micros();
                 self.calm.retain(|(system, until)| *system != open.system && *until > now);
                 self.calm.push((open.system, now + CALM_US));
-                self.back = Some(open.id);
+                self.back = back;
                 Told::Failed(why)
             }
         };
@@ -75,9 +88,10 @@ impl Gifts {
 
 impl Play {
     pub(super) fn poll_gifts(&mut self) {
-        let Self { gifts, parked, id, stage, .. } = self;
+        let Self { gifts, parked, id, stage, frozen, .. } = self;
         let is_here = !matches!(stage, Stage::Idle);
-        gifts.poll(|one| is_here && *id == one || parked.iter().any(|p| p.id == one));
+        let front = Some(*id).filter(|_| is_here && !*frozen);
+        gifts.poll(front, |one| is_here && *id == one || parked.iter().any(|p| p.id == one));
     }
 
     /// For the shell, once.
@@ -134,7 +148,7 @@ impl Play {
         let from: String = from.chars().filter(|c| !c.is_control() && *c != '"').take(emu::MOST_FROM).collect();
         let (gift, waiting) = Gift::new(self.memory.caller.title.clone(), format!("{folder}/{}", entry.name), from.trim().to_string());
         println!("{} hands over {}", gift.title, gift.path);
-        self.gifts.open = Some(Open { id: self.id, system: self.system, file: file.clone(), waiting });
+        self.gifts.open = Some(Open { id: self.id, system: self.system, file: file.clone(), waiting, waited: 0, looked: now });
         self.gifts.news = Some(gift);
         Poll::Pending
     }

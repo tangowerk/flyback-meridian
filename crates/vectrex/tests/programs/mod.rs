@@ -361,6 +361,34 @@ each:   ldd ,u++
         bra main
 ";
 
+/// Has memory of its own, as programs need that keep what their player has drawn. It counts its pictures there, those in which a light pen sees its two lines,
+/// and where these begin is there, too.
+const MEMORY: &str = "
+        fcb 'g, $20, 'G, 'C, 'E, $20, $80, 0
+        org $0010
+        ldx #$2000      ; what is in it is chance
+clear:  clr ,x+
+        cmpx #$2800
+        bne clear
+        ldd #$1414
+        std $2400
+main:   lda #2          ; nothing seen yet
+        sta flags
+        ldd $2400
+        jsr place
+        ldd #$0028
+        jsr line
+        lda flags       ; before port A is used again: that forgets it
+        bita #2
+        beq none
+        inc $2000
+none:   inc $27FF
+        ldd #$2800
+        jsr line
+        jsr wait
+        bra main
+";
+
 /// So many pieces: a square that grows and shrinks, and a line through it that turns.
 pub fn film(pieces: usize) -> Vec<u8> {
     (0..pieces).flat_map(|i| {
@@ -403,6 +431,10 @@ pub fn probe() -> Vec<u8> {
 
 pub fn film_player() -> Vec<u8> {
     cart(FILM, 0x80)
+}
+
+pub fn memory() -> Vec<u8> {
+    cart(MEMORY, 0x80)
 }
 
 pub fn heavy() -> Vec<u8> {

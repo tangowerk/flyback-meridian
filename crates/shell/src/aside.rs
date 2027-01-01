@@ -439,7 +439,7 @@ pub(crate) fn clean(port: &mut Port) -> (Vec<String>, Vec<Want>) {
     port.deserted = false;
     port.optional = false;
     (port.code, port.line) = (None, None);
-    (port.reading, port.leaving, port.open) = (false, false, false);
+    (port.reading, port.leaving, port.away, port.open) = (false, false, false, false);
     port.stage = None;
     port.title = None;
     port.bells.clear();

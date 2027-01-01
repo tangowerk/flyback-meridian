@@ -12,7 +12,9 @@ mod pane;
 use crate::{
     call::{self, Call, Did},
     commands::{is_script, others},
-    expand, page, parse, path,
+    expand,
+    meant::Perhaps,
+    page, parse, path,
     streams::{Files, Hex},
     text,
     work::{Ctx, Found, Out, Res, pause, says},
@@ -134,6 +136,7 @@ pub struct Commander {
     clicked: Option<(u64, usize, usize)>,
     /// The button of the mouse is held since it was on this row of this pane, and marks (or not) what it goes over.
     drag: Option<(usize, usize, bool)>,
+    perhaps: Perhaps<Key>,
     /// A line for the shell, after which it comes back.
     line: Option<String>,
     ends: bool,
@@ -213,6 +216,7 @@ impl Commander {
             used: 0,
             clicked: None,
             drag: None,
+            perhaps: Perhaps::default(),
             line: None,
             ends: false,
             stops: false,
@@ -261,6 +265,10 @@ impl Commander {
                 (self.plan, self.changed) = (plan, true);
                 let rows = plan.files();
                 self.panes.iter_mut().for_each(|p| p.follow(rows));
+            }
+            if let Some(key) = self.perhaps.due(None, self.now()) {
+                (self.used, self.changed) = (self.now(), true);
+                self.answer(key).await;
             }
             while !self.ends && self.is_ready() {
                 let Some(did) = self.next() else { break };
@@ -457,10 +465,16 @@ impl Commander {
         match did {
             Did::Mouse(mouse) => self.mouse(mouse).await,
             Did::Key(key, held) => {
-                if self.dialog.is_some() {
+                let now = self.now();
+                if let Some(key) = self.perhaps.due(Some(key), now) {
                     self.answer(key).await;
-                } else {
+                }
+                // What is typed into a line may repeat.
+                let answers = self.dialog.as_ref().is_some_and(|d| key == Key::Enter || d.field.is_none() && matches!(key, Key::Char(_)));
+                if self.dialog.is_none() {
                     self.key(key, held).await;
+                } else if !answers || self.perhaps.counts(key, held.how, now) {
+                    self.answer(key).await;
                 }
             }
         }

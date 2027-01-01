@@ -113,6 +113,10 @@ fn without_name(why: &str) -> String {
     why.strip_prefix("get: ").unwrap_or(why).into()
 }
 
+fn too_late(gift: &Gift) -> String {
+    format!("{} doesn't wait for an answer any more: {} stays there", gift.title, flyback_classic::text::clean(crate::path::name(&gift.path)))
+}
+
 async fn take_gift(ctx: &Ctx, path: &str) -> Option<Gift> {
     let whole = ctx.whole(path);
     ctx.now(move |w| w.door().gift.take_if(|g| crate::path::same(&g.path, &whole))).await
@@ -124,7 +128,8 @@ async fn handed(ctx: &Ctx, path: &str) -> Res<Option<Option<Handed>>> {
     let name: String = flyback_classic::text::clean(crate::path::name(&gift.path)).chars().take(80).collect();
     let from = if gift.from.is_empty() { String::new() } else { format!(", it says from \"{}\"", gift.from) };
     let words = format!("{} has loaded {name}{from}. Shall Flyback put it where files like it are?", gift.title);
-    let at = if ctx.sure { 2 } else { ctx.ask_later(words, &["Yes, and start it", "Yes", "No"], SUDDEN_US).await };
+    let at = if ctx.sure { Some(2) } else { ctx.ask_while(words, &["Yes, and start it", "Yes", "No"], SUDDEN_US, || gift.is_awaited()).await };
+    let Some(at) = at else { return Err(too_late(&gift)) };
     if at > 1 {
         gift.end(Given::No("the person said no".into()));
         return Ok(None);
@@ -268,6 +273,10 @@ impl Errand {
                 Some(Want::Flyback(bytes)) => {
                     let Some(Say { tells, state, ask, step }) = Say::whole(&bytes) else { return Err(self.nonsense()) };
                     self.apply(tells, state)?;
+                    // Somebody was away for too long, in the middle of its questions.
+                    if let Some(h) = self.handed.as_ref().filter(|h| h.placed.is_none() && !h.gift.is_awaited()) {
+                        return Err(too_late(&h.gift));
+                    }
                     let Step::Works { us } = step else {
                         self.waits = true;
                         return Ok(step);
@@ -605,8 +614,12 @@ impl Errand {
         let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
         let Some(answer) = self.asks("A link", &words, &answers).await else { return Ok(()) };
         found.open(&ctx, answer).await?;
-        ctx.port.borrow_mut().leaving = false;
+        {
+            let port = &mut *ctx.port.borrow_mut();
+            (port.leaving, port.away) = (false, true);
+        }
         pause().await;
+        ctx.port.borrow_mut().away = false;
         Ok(())
     }
 

@@ -24,7 +24,7 @@ list='ringlet 1.0 small
 player 1.0 small
 viewer 1.0 small
 neogeo 1.0
-vectrex 1.0 small
+vectrex 1.1 small
 snes 1.0 small
 c64 1.0 small
 amiga 1.0 small
