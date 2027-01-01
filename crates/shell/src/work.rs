@@ -142,6 +142,8 @@ pub struct Port {
     pub enough: Option<usize>,
     /// Nobody wants to know the lines from before any more.
     pub forgets: bool,
+    /// The line that runs had a secret in it: no history has it.
+    pub hides: bool,
     pub line: Option<String>,
     ask: Option<Ask>,
     pub out: Vec<Out>,

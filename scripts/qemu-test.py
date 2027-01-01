@@ -7202,7 +7202,8 @@ def one_gigabyte(_, wait, port):
     ask("start|/apps/ringlet", 'Ok("done")')
     assert wait("Ringlet comes from a file, version 1.0"), "not the file"
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
-    for file, what, want in (("probe.xm", "player/song/number", "1"), ("large.bmp", "viewer/width", "1200")):
+    # a.mod is the first song of that folder. Until the player has read the folder it says 1.
+    for file, what, want in (("probe.xm", "player/song/number", "2"), ("large.bmp", "viewer/width", "1200")):
         ask(f"start|/{file}", 'Ok("done")')
         until_said(f"read|/{what}", f'Ok("{len(want)} \\"{want}')
         ask("end|", 'Ok("done")')

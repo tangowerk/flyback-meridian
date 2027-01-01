@@ -189,7 +189,14 @@ async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
 /// What opens it: nothing for an open one.
 async fn password(ctx: &Ctx, name: &str) -> Res<String> {
     let near = look(ctx).await?;
-    let one = near.iter().find(|n| n.name == name).ok_or_else(|| format!("wifi: {name} isn't here. wifi scan shows the networks around"))?;
+    let Some(one) = near.iter().find(|n| n.name == name) else {
+        // Elsewhere the password comes behind the name, and then it would stand in the history.
+        ctx.port.borrow_mut().hides = true;
+        return Err(match near.iter().find(|n| name.strip_prefix(&*n.name).is_some_and(|rest| rest.starts_with(' '))) {
+            Some(n) => format!("wifi: wifi join {} is enough, it asks for the password. This line isn't kept in the history", n.name),
+            None => format!("wifi: {name} isn't here. wifi scan shows the networks around"),
+        });
+    };
     if !one.is_ours {
         return Err(format!("wifi: {name}: {}, which Flyback can't do. WPA2 and open ones work", one.lock));
     }
