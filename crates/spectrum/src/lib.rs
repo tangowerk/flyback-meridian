@@ -84,6 +84,13 @@ pub struct Recorder {
 }
 kept!(Recorder { plays level looked b row quiet looks ends });
 
+impl Recorder {
+    /// Pictures since a program has last listened to the tape.
+    pub fn quiet(&self) -> u8 {
+        self.quiet
+    }
+}
+
 impl Default for Recorder {
     fn default() -> Self {
         Self { plays: false, level: false, looked: 0, b: 0, row: 0, quiet: LEFT, looks: 0, ends: 0 }

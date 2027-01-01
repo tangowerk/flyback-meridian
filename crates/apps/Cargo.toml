@@ -74,6 +74,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "spectrum"
+test = false
+bench = false
+
+[[bin]]
 name = "viewer"
 test = false
 bench = false
@@ -117,6 +122,9 @@ panic = "abort"
 opt-level = 3
 
 [profile.release.package.flyback-a2600]
+opt-level = 3
+
+[profile.release.package.flyback-spectrum]
 opt-level = 3
 
 [profile.release.package.flyback-snes]

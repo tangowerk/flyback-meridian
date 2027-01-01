@@ -73,6 +73,7 @@ pub mod rewind;
 mod ringlet;
 mod rom;
 mod snes;
+mod spectrum;
 pub mod state;
 mod vectrex;
 mod viewer;
@@ -391,6 +392,7 @@ impl Core {
     pub const VECTREX: Core = Core { load: |game, roms, _| Ok(Box::new(vectrex::Vectrex::load(game, roms)?)), changes_in: |_| None };
     pub const SNES: Core = Core { load: |game, _, changes| Ok(Box::new(snes::Snes::load(game, changes)?)), changes_in: snes::changes_in };
     pub const A2600: Core = Core { load: |game, _, _| Ok(Box::new(a2600::A2600::load(game)?)), changes_in: |_| None };
+    pub const SPECTRUM: Core = Core { load: |game, roms, _| Ok(Box::new(spectrum::Spectrum::load(game, roms)?)), changes_in: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None };
 }
@@ -424,6 +426,7 @@ pub fn all(system: System) -> Option<Core> {
         System::Vectrex => Some(Core::VECTREX),
         System::Snes => Some(Core::SNES),
         System::A2600 => Some(Core::A2600),
+        System::Spectrum => Some(Core::SPECTRUM),
         system => built_in(system),
     }
 }

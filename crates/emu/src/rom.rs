@@ -3,7 +3,8 @@
 use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 
 use crate::{Rom, System, sum};
-use flyback_systems::has_ending;
+use flyback_systems::{has_ending, is_zip};
+use flyback_zip::{Entries, TAIL, Unpack, find};
 
 /// The ROMs there are, of all systems.
 #[derive(Clone, Default)]
@@ -45,9 +46,14 @@ impl Roms {
 
     /// What `game` still needs, for the menu to name.
     pub fn missing(&self, system: System, game: &str) -> Vec<&'static Rom> {
-        system.roms().iter().filter(|r| r.needed_by(game) && self.get(r).is_none()).collect()
+        system.roms().iter().filter(|r| !r.extra && r.needed_by(game) && self.get(r).is_none()).collect()
     }
 }
+
+/// The largest .zip that is looked into: a set of MAME's for one machine has every ROM that there was for it.
+const ZIP: usize = 1 << 20;
+/// Most files of one that are unpacked.
+const MOST: usize = 100;
 
 /// A file that isn't one of the ROMs.
 struct Other {
@@ -75,20 +81,57 @@ impl Search {
     pub fn choose<T>(&mut self, files: impl Iterator<Item = (String, usize, T)>) -> Vec<(String, T)> {
         let mut chosen = Vec::new();
         for (name, size, file) in files.filter(|(n, ..)| !n.starts_with('.') && !has_ending(n, "txt")) {
-            if self.needs.iter().any(|r| r.size == size) {
+            if self.needs.iter().any(|r| r.size == size) || is_zip(&name) && size <= ZIP {
                 chosen.push((name, file));
             } else {
                 self.others.push(Other { name, size, read: None });
             }
         }
-        chosen.sort_by_key(|(name, _)| !self.needs.iter().any(|r| r.is_file(name)));
+        chosen.sort_by_key(|(name, _)| (is_zip(name), !self.needs.iter().any(|r| r.is_file(name))));
         chosen
     }
 
     pub fn offer(&mut self, name: String, data: &[u8]) {
+        if is_zip(&name) {
+            let files = self.unpack(data);
+            // First those that are known by what is in them: a set has many versions, and any of them may have a usual name.
+            for (name, data) in files.iter().filter(|(_, d)| self.needs.iter().any(|r| r.sum == sum(d))).chain(&files) {
+                self.roms.add(name, data);
+            }
+            return;
+        }
         if !self.roms.add(&name, data) {
             self.others.push(Other { name, size: data.len(), read: Some(kickstart(data)) });
         }
+    }
+
+    /// All of a .zip that is as large as one of the ROMs. What is damaged isn't there.
+    fn unpack(&self, zip: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let mut all = Vec::new();
+        let Ok(list) = find(&zip[zip.len().saturating_sub(TAIL)..], zip.len() as u64) else { return all };
+        let Some(names) = zip.get(list.at as usize..).and_then(|z| z.get(..list.len)) else { return all };
+        let mut entries = Entries::new(&list);
+        let files = loop {
+            match entries.step(names) {
+                Ok(Some(files)) => break files,
+                Ok(None) => {}
+                Err(_) => return all,
+            }
+        };
+        for file in files.iter().filter(|f| self.needs.iter().any(|r| r.size == f.size as usize)).take(MOST) {
+            let Ok(mut out) = Unpack::new(file, file.size as usize) else { continue };
+            let is_whole = loop {
+                match out.step(zip) {
+                    Ok(false) => {}
+                    Ok(true) => break true,
+                    Err(_) => break false,
+                }
+            };
+            if is_whole {
+                all.push((file.name.clone(), out.finish()));
+            }
+        }
+        all
     }
 
     fn missing(&self) -> impl Iterator<Item = &'static Rom> {
@@ -102,7 +145,7 @@ impl Search {
     /// The ROMs, or what a person has to do.
     pub fn finish(self) -> Result<Roms, String> {
         let folder = self.system.folder();
-        for rom in self.missing() {
+        for rom in self.missing().filter(|r| !r.extra) {
             // Of ROMs that may be changed only the name tells that a file is meant to be one.
             let meant = |o: &&Other| if rom.changed { rom.is_file(&o.name) } else { true };
             let Some(other) = self.others.iter().filter(meant).min_by_key(|o| (!rom.is_file(&o.name), o.read.is_none(), core::cmp::Reverse(o.size))) else { continue };
@@ -115,7 +158,7 @@ impl Search {
             return Err(format!("wrong ROM: roms/{folder}/{} {is}. Needed: {}, {} bytes, for example as {}", other.name, rom.name, rom.size, rom.file()));
         }
         // Most people see this first when they try a game that came with Flyback.
-        let all: Vec<&Rom> = self.missing().collect();
+        let all: Vec<&Rom> = self.missing().filter(|r| !r.extra).collect();
         match all[..] {
             [] => Ok(self.roms),
             [r] => Err(format!("the {} isn't included with Flyback: copy it to /roms/{folder}/{} ({} bytes)", r.name, r.file(), r.size)),
@@ -197,6 +240,42 @@ mod tests {
         let (found, _) = search(System::C64, "a.prg", &[("original", real[1].clone()), ("KERNAL.ROM", vec![7; 0x2000]), ("basic.rom", vec![8; 0x2000]), ("chargen", vec![9; 0x1000])]);
         assert_eq!(found.unwrap().get(c64(1)).unwrap()[0], 7);
         assert_eq!(search(System::C64, "a.prg", &[("kernal.rom", real[0].clone()), ("chargen", vec![9; 0x1000])]).0.err().unwrap(), "the KERNAL isn't included with Flyback: copy it to /roms/c64/kernal.rom (8192 bytes)");
+    }
+
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let (mut zip, mut out) = (flyback_zip::write::Zip::new(), Vec::new());
+        for (name, data) in files {
+            out.extend(zip.begin(name, false, [0x21, 0]).unwrap());
+            out.extend(zip.add(data));
+            out.extend(zip.end().unwrap());
+        }
+        out.extend(zip.finish().unwrap());
+        out
+    }
+
+    #[test]
+    fn sets_of_several_in_a_zip() {
+        let r = |i: usize| &System::Spectrum.roms()[i];
+        let real: Vec<_> = (0..4).map(|i| with_sum(r(i).size, r(i).sum)).collect();
+        // The right one behind another that has its usual name, and the halves of the other machine in a second one.
+        let small = zip(&[("48.rom", &[7; 0x4000]), ("readme.txt", b"no ROM"), ("whatever.bin", &real[0])]);
+        let large = zip(&[("sub/zx128_0.rom", &real[2]), ("zx128_1.rom", &real[3])]);
+        let (found, _) = search(System::Spectrum, "a.tap", &[("spectrum.zip", small.clone()), ("spec128.zip", large.clone())]);
+        let found = found.unwrap();
+        assert!([0, 2, 3].iter().all(|i| found.get(r(*i)) == Some(&real[*i])) && found.get(r(1)).is_none());
+        // A file goes before a .zip, and what only the 128K needs isn't missed.
+        let (found, _) = search(System::Spectrum, "a.tap", &[("spectrum.zip", small.clone()), ("48.rom", vec![9; 0x4000])]);
+        assert_eq!(found.unwrap().get(r(0)).unwrap()[0], 9);
+        // Another version counts by its name in there, too.
+        assert_eq!(search(System::Spectrum, "", &[("a.zip", zip(&[("48.rom", &[7; 0x4000])]))]).0.unwrap().get(r(0)).unwrap()[0], 7);
+        assert_eq!(search(System::Spectrum, "a.tap", &[("spec128.zip", large)]).0.err().unwrap(), "the 48K ROM isn't included with Flyback: copy it to /roms/spectrum/48.rom (16384 bytes)");
+        // Damaged ones have nothing in them.
+        for i in (0..small.len()).step_by(7) {
+            let mut bad = small.clone();
+            bad[i] ^= 0x55;
+            let _ = search(System::Spectrum, "a.tap", &[("a.zip", bad)]);
+            let _ = search(System::Spectrum, "a.tap", &[("a.zip", small[..i].to_vec())]);
+        }
     }
 
     #[test]

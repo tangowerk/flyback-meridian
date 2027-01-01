@@ -109,6 +109,8 @@ fn nobody_on_the_bus_is_the_picture() {
             m.cpu.a
         }).collect();
         let begin = seen.iter().position(|b| *b == 0x11).expect("the first byte");
+        // In clock 14338 of a 48K and 14364 of a 128K, as the tables have it.
+        assert_eq!(first(model) + 1 - 10 + begin as i32 + 10, if model == Model::K48 { 14_338 } else { 14_364 });
         let all: Vec<u8> = (0..8).map(|i| seen[(begin + i) % 8]).collect();
         assert_eq!(all[..4], [0x11, 0x22, 0x33, 0x44], "{model:?} {seen:x?}");
         assert!(seen.iter().filter(|b| **b == 0xFF).count() >= 3, "{seen:x?}");

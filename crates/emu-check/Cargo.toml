@@ -13,6 +13,7 @@ chacha20 = "0.10"
 flyback-emu = { path = "../emu", features = ["probe"] }
 flyback-a500 = { path = "../a500" }
 flyback-home = { path = "../home" }
+flyback-spectrum = { path = "../spectrum" }
 flyback-systems = { path = "../systems" }
 sunset-chacha = { path = "../../vendor/sunset/chacha" }
 flyback-tune = { path = "../tune", features = ["make"] }

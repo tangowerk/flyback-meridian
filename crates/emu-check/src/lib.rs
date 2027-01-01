@@ -41,6 +41,7 @@ fn nes_of_its_own() -> Vec<u8> {
 /// Shows both controllers, counts its starts and pictures in the memory with the battery.
 pub const NES_PROBE: &[u8] = include_bytes!("../nes/probe.nes");
 pub const NES_LAG: &[u8] = include_bytes!("../nes/lag.nes");
+pub use flyback_spectrum::{Model, made as spectrum};
 pub const A2600_PROBE: &[u8] = include_bytes!("../../a2600/programs/probe.bin");
 pub const A2600_HEAVY: &[u8] = include_bytes!("../../a2600/programs/heavy.bin");
 
@@ -68,7 +69,7 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 10] = [
+pub const SCENARIOS: [Scenario; 11] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
@@ -79,6 +80,7 @@ pub const SCENARIOS: [Scenario; 10] = [
     ("nes", nes),
     ("snes", snes_scenes),
     ("a2600", a2600),
+    ("spectrum", zx),
 ];
 
 /// The hash in expected.txt.
@@ -109,7 +111,7 @@ fn letters() -> Vec<u8> {
 /// Our free ROMs under the names of the real ones.
 pub fn roms() -> Roms {
     let mut roms = Roms::default();
-    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS), ("vectrex.rom", VECTREX_ROM)] {
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS), ("vectrex.rom", VECTREX_ROM), ("48.rom", &spectrum::rom(Model::K48)), ("128.rom", &spectrum::rom(Model::K128))] {
         assert!(roms.add(name, data), "{name}");
     }
     roms.put(&System::Amiga.roms()[0], &amiga::rom());
@@ -155,6 +157,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::Snes => vec![("probe.sfc", snes::probe(false)), ("probe.smc", snes::probe(true)), ("laced.sfc", snes::laced()), ("ground.sfc", snes::ground()), ("heavy.sfc", snes::heavy()), ("second.sfc", snes::second()), ("drawn.sfc", snes::drawn())],
         // The second one is for 50 Hz and has paddles.
         System::A2600 => vec![("probe.a26", A2600_PROBE.to_vec()), ("paddles.bin", include_bytes!("../../a2600/programs/paddles.bin").to_vec()), ("heavy.a26", A2600_HEAVY.to_vec())],
+        // Without a file, too. The tapes are loaded first, the second one by a loader of its own.
+        System::Spectrum => vec![("", Vec::new()), ("probe.tap", spectrum::tap(spectrum::PROBE)), ("fast (128K).tzx", spectrum::fast_tape(spectrum::PROBE)), ("probe.sna", spectrum::sna(spectrum::PROBE)), ("heavy.z80", spectrum::z80(Model::K128, spectrum::HEAVY))],
         System::Story => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
         _ => Vec::new(),
@@ -316,6 +320,11 @@ fn nes() -> u64 {
 /// Everything there is in each line, paddles, and the picture that the joystick moves.
 fn a2600() -> u64 {
     [("heavy.a26", A2600_HEAVY), ("probe.a26", A2600_PROBE), ("probe (Europe).a26", A2600_PROBE)].iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::A2600, name, data, 60, false))
+}
+
+/// Both machines, tapes of both kinds, and as much as there can be.
+fn zx() -> u64 {
+    samples(System::Spectrum).iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::Spectrum, name, data, 60, false))
 }
 
 fn snes_scenes() -> u64 {

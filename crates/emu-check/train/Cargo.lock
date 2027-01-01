@@ -117,6 +117,7 @@ dependencies = [
  "flyback-ringlet",
  "flyback-scene",
  "flyback-snes",
+ "flyback-spectrum",
  "flyback-systems",
  "flyback-term",
  "flyback-tty",
@@ -139,6 +140,7 @@ dependencies = [
  "flyback-a500",
  "flyback-emu",
  "flyback-home",
+ "flyback-spectrum",
  "flyback-systems",
  "flyback-tune",
  "sunset-chacha",
@@ -272,6 +274,16 @@ dependencies = [
 [[package]]
 name = "flyback-snes"
 version = "0.3.0"
+
+[[package]]
+name = "flyback-spectrum"
+version = "0.3.0"
+dependencies = [
+ "flyback-ay",
+ "flyback-z80",
+ "flyback-zip",
+ "libm",
+]
 
 [[package]]
 name = "flyback-synth"

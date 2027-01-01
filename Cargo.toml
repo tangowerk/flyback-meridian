@@ -23,6 +23,9 @@ opt-level = 3
 [profile.dev.package.flyback-a500]
 opt-level = 3
 
+[profile.dev.package.flyback-spectrum]
+opt-level = 3
+
 [profile.dev.package.flyback-a2600]
 opt-level = 3
 

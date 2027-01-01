@@ -48,6 +48,9 @@ inks:   ld (hl), a
         djnz inks
         ei
 wait:   halt
+        xor a                   ; any key: the first colour is another one
+        in a, (0xfe)
+        ld (0x5800), a
         ld a, #0xbf             ; the half row with Enter
         in a, (0xfe)
         rra
