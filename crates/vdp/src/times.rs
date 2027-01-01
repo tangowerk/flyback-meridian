@@ -73,7 +73,7 @@ const fn kind(columns: usize, slots: u16, at: [u16; 7], tail: u16, gap: [u16; 2]
     let mut slot = 0;
     while slot < 211 {
         // While the beam flies back the wide lines have a slower clock: 60 clocks more for 16 slots.
-        let more = if !wide { 4 } else if slot <= 6 || (slot >= 203 && slot < 210) { 4 } else if slot == 201 || slot == 202 { 2 } else { 0 };
+        let more = if !wide || slot <= 6 || (slot >= 203 && slot < 210) { 4 } else if slot == 201 || slot == 202 { 2 } else { 0 };
         clocks[slot + 1] = clocks[slot] + 16 + more;
         slot += 1;
     }

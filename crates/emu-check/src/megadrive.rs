@@ -10,7 +10,7 @@ const START: u32 = 0x200;
 fn header(name: &str, region: &[u8; 3]) -> Vec<u8> {
     let mut rom = vec![0; START as usize];
     // Any exception that nobody expects ends in the same loop.
-    rom.chunks_exact_mut(4).take(64).for_each(|v| v.copy_from_slice(&START.to_be_bytes()));
+    rom.as_chunks_mut::<4>().0.iter_mut().take(64).for_each(|v| v.copy_from_slice(&START.to_be_bytes()));
     rom[..4].copy_from_slice(&0x00FF_FF00u32.to_be_bytes());
     rom[0x100..0x200].fill(b' ');
     let mut put = |at: usize, text: &[u8]| rom[at..at + text.len()].copy_from_slice(text);
@@ -147,7 +147,7 @@ pub fn probe(region: &[u8; 3], laced: bool) -> Vec<u8> {
         let is_bar = (left..left + 32).contains(&x) && (2..26).contains(&y) && y % 6 != 1;
         // Of four rows two are in front: nothing in front is in shadow.
         let front = if y < 14 || x < wide / 2 { 0x8000 } else { 0 };
-        c.words(&[if is_bar { front | (y - 2) / 6 << 13 | (x - left) / 2 } else { 0 }]);
+        c.words(&[if is_bar { front | ((y - 2) / 6) << 13 | ((x - left) / 2) } else { 0 }]);
     }
     c.to(To::Tiles(0xE000));
     (0..32 * 64).for_each(|i| c.words(&[if i / 64 < 14 || i % 64 < wide / 2 { 0x8010 } else { 0x10 }]));
@@ -247,7 +247,7 @@ pub fn heavy(region: &[u8; 3]) -> Vec<u8> {
     (0..40u16).for_each(|i| c.words(&[i * 7]));
     c.to(To::Tiles(0xF800));
     for i in 0..80u16 {
-        c.words(&[128 + i / 10 * 28, 0x0F00 | (i + 1) % 80, i << 13 | i * 16, 128 + i % 10 * 32]);
+        c.words(&[128 + i / 10 * 28, 0x0F00 | ((i + 1) % 80), (i << 13) | (i * 16), 128 + i % 10 * 32]);
     }
     c.small(&[
         0xF3, 0x31, 0x00, 0x20, // di; ld sp,2000h
@@ -276,7 +276,7 @@ pub fn heavy(region: &[u8; 3]) -> Vec<u8> {
             for (register, v) in [(0xB0, 0x2C), (0xB4, 0xF7), (0xA4, 0x22 + i), (0xA0, 0x69)] {
                 c.sound(half, register + i, v);
             }
-            c.sound(0, 0x28, 0xF0 | 4 * half as u8 | i);
+            c.sound(0, 0x28, 0xF0 | (4 * half as u8) | i);
         }
     }
     // The Z80 begins anew: move.w #0,$a11200, some nops, move.w #$100,$a11200 would take the sound with it, so it only goes on.

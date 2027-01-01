@@ -31,15 +31,15 @@ impl Mix {
     pub fn sum(&mut self, fm: [i32; 2], small: i32) -> [i16; 2] {
         let mut out = [0; 2];
         for (side, out) in out.iter_mut().enumerate() {
-            let v = (fm[side] * LOUD).saturating_add((small * SMALL >> 12) * LOUD);
+            let v = (fm[side] * LOUD).saturating_add(((small * SMALL) >> 12) * LOUD);
             if !self.begun {
                 self.mean[side] = v << 16;
             }
             // 20 Hz.
-            self.mean[side] = (self.mean[side] as i64 + (((v as i64) << 16) - self.mean[side] as i64 >> 9)).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            self.mean[side] = (self.mean[side] as i64 + ((((v as i64) << 16) - self.mean[side] as i64) >> 9)).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
             let v = v - (self.mean[side] >> 16);
             // 1 - exp(-2 pi 3390 / 53267), of 65536.
-            self.low[side] = (self.low[side] as i64 + ((v as i64 * 256 - self.low[side] as i64) * 21_600 >> 16)).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            self.low[side] = (self.low[side] as i64 + (((v as i64 * 256 - self.low[side] as i64) * 21_600) >> 16)).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
             *out = if self.dull { self.low[side] >> 8 } else { v }.clamp(-32768, 32767) as i16;
         }
         self.begun = true;

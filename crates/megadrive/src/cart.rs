@@ -58,7 +58,7 @@ fn plain(file: &[u8]) -> Vec<u8> {
     // Of a copier: 512 bytes, then blocks of 16 KB with all odd bytes first.
     if file.len() % 0x4000 == 512 && !has_header(file) {
         let mut out = vec![0; file.len() - 512];
-        for (to, from) in out.chunks_exact_mut(0x4000).zip(file[512..].chunks_exact(0x4000)) {
+        for (to, from) in out.as_chunks_mut::<0x4000>().0.iter_mut().zip(file[512..].as_chunks::<0x4000>().0) {
             let (odd, even) = from.split_at(0x2000);
             to.as_chunks_mut::<2>().0.iter_mut().zip(even.iter().zip(odd)).for_each(|(w, (e, o))| *w = [*e, *o]);
         }
@@ -152,7 +152,7 @@ impl Cart {
             return v;
         }
         let at = at as usize >> 1 & 0x1F_FFFF;
-        let at = self.banks[at / BANK & 7] as usize * BANK + at % BANK;
+        let at = self.banks[(at / BANK) & 7] as usize * BANK + at % BANK;
         self.rom.get(at).copied().unwrap_or(0xFFFF)
     }
 

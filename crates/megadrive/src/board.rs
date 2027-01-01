@@ -26,6 +26,8 @@ const STEP: u32 = 240;
 
 /// The memory is refreshed after so many clocks, and that takes so many.
 const REFRESH: u64 = 128 * MAIN;
+/// The longest transfer there is, 64 K words while the picture is shown, takes some 3700 lines: nothing is further behind.
+const BEHIND: u64 = 5000 * LINE;
 const REFRESHES: u64 = 2 * MAIN;
 
 /// The sound: its processor, its two chips and its memory.
@@ -83,10 +85,11 @@ impl Keep for Board {
         *z80 = Z80::from_bytes(&bytes);
         if matches!(k, Keeper::In { .. }) {
             vdp.renew();
+            taken.iter_mut().for_each(|t| *t = (*t).min(1 << 61));
         }
         // Nobody is far ahead or behind, or it would take long to catch up. What is added to times never goes over.
-        let near = |t: u64| t <= *now + 4 * LINE && t + 400 * LINE >= *now;
-        k.refuse_if(*now > 1 << 60 || !near(*small_now) || !near(*heard) || *refresh > *now + REFRESH || !(vdp.wakes() + 400 * LINE >= *now && vdp.wakes() <= *now + 4 * LINE));
+        let near = |t: u64| t <= *now + 4 * LINE && t + BEHIND >= *now;
+        k.refuse_if(*now > 1 << 60 || !near(*small_now) || !near(*heard) || *refresh > *now + REFRESH || !(vdp.wakes() + BEHIND >= *now && vdp.wakes() <= *now + 4 * LINE));
     }
 }
 
@@ -391,7 +394,7 @@ impl Bus for Board {
     fn acknowledge(&mut self, level: u8) -> u8 {
         self.now += 4 * MAIN;
         self.vdp.acknowledge();
-        24 + level
+        24 + (level & 7)
     }
 
     fn reset(&mut self) {
@@ -487,7 +490,7 @@ impl flyback_z80::Bus for Small<'_> {
                     0..0x40_0000 => self.cart.write(at & 0xFF_FFFE, v as u16 * 0x101, lanes),
                     0xE0_0000.. => {
                         let word = &mut self.ram[at as usize >> 1 & 0x7FFF];
-                        *word = *word & !lanes | v as u16 * 0x101 & lanes;
+                        *word = *word & !lanes | (v as u16 * 0x101) & lanes;
                     }
                     _ => {}
                 }

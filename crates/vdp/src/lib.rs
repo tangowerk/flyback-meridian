@@ -191,6 +191,8 @@ impl Vdp {
 
     /// After a state was loaded: what follows from it.
     pub fn renew(&mut self) {
+        // Of a damaged state: nothing that is added to them goes over.
+        [&mut self.began, &mut self.called_at, &mut self.over_at, &mut self.late].into_iter().for_each(|t| *t = (*t).min(1 << 61));
         (0..64).for_each(|i| self.set_colours(i));
         self.slot = self.slot.min(self.kind().slots);
         self.next = self.time_of_next();

@@ -86,6 +86,24 @@ lacks = "ST018, light guns, five controllers."
 draws = { size = [256, 224], how = "chosen", colours = 200, levels = [32, 32, 32], dither = 0.03 }
 
 [[machine]]
+id = "megadrive"
+name = "Mega Drive"
+year = 1988
+kind = "console"
+status = "plays"
+fresh = true
+maker = "Sega"
+cpu = "68000, 7.67 MHz, and a Z80"
+picture = "320 × 224, 61 of 512 colours"
+hz = "59.92 or 49.70 Hz"
+exact = "dot"
+files = "MD, GEN, SMD, BIN"
+rom = "none"
+note = "Genesis in America. Three regions, interlace, controllers with six buttons, banks, batteries and EEPROMs."
+lacks = "Mega-CD, 32X, light guns, more than two controllers."
+draws = { size = [320, 224], how = "chosen", colours = 61, levels = [8, 8, 8], dither = 0.12 }
+
+[[machine]]
 id = "atari2600"
 name = "Atari 2600"
 year = 1977
@@ -286,19 +304,6 @@ note = "TurboGrafx-16 in America."
 have = "6502, a relative"
 new = "its video chips, its sound, the CD"
 draws = { size = [256, 224], how = "free", levels = [8, 8, 8], dither = 0.12 }
-
-[[machine]]
-id = "megadrive"
-name = "Mega Drive"
-year = 1988
-kind = "console"
-status = "wanted"
-cpu = "68000, 7.67 MHz, and a Z80"
-picture = "320 × 224, 61 of 512 colours"
-note = "Genesis in America."
-have = "68000, Z80, related FM sound"
-new = "its video chip, YM2612"
-draws = { size = [320, 224], how = "chosen", colours = 61, levels = [8, 8, 8], dither = 0.12 }
 
 [[machine]]
 id = "cd32"
@@ -726,9 +731,8 @@ kind = "console"
 status = "measure"
 cpu = "68000, 12.5 MHz; two SH-2, 23 MHz"
 picture = "320 × 224, 32768 colours with the 32X"
-note = "Needs the Mega Drive first."
 have = "68000, Z80"
-new = "the Mega Drive first, SH-2, the CD"
+new = "SH-2, the CD"
 draws = { size = [320, 224], how = "free", levels = [32, 32, 32], dither = 0.03 }
 
 [[machine]]

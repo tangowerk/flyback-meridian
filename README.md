@@ -12,7 +12,7 @@ Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam
 ## Features
 
 - **Bare metal.** Kernel, drivers, emulators and apps are written from scratch, for speed and efficiency.
-- **Ten machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Atari 2600¹, ZX Spectrum¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Table of all machines](https://tangowerk.github.io/flyback-meridian/), also those that may follow. [Adding games](https://tangowerk.github.io/flyback-meridian/manual/adding-games.html)
+- **Eleven machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Mega Drive¹, Atari 2600¹, ZX Spectrum¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Table of all machines](https://tangowerk.github.io/flyback-meridian/), also those that may follow. [Adding games](https://tangowerk.github.io/flyback-meridian/manual/adding-games.html)
 - **The original signal, PAL and NTSC.** Over SCART, each game runs at the native speed of its machine, and the tube follows: same lines, same refresh rate, in sync picture by picture. 50.12 Hz for a PAL C64, 60.10 Hz for an American NES. Nothing is converted, so nothing judders.
 - **Cycle accuracy** for the C64, Amiga, NES, Vectrex, Atari 2600¹ and ZX Spectrum¹. [How exact each machine is](https://tangowerk.github.io/flyback-meridian/manual/how-exact-it-is.html)
 - **States and rewind.** Games save themselves every minute and continue where you stopped. Most can be rewound. [States and rewind](https://tangowerk.github.io/flyback-meridian/manual/states-and-rewind.html)

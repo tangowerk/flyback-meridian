@@ -244,6 +244,7 @@ fn hint(source: &Source, kind: &str) -> Option<System> {
         _ if kind.starts_with("mac") => "mac",
         _ if kind.starts_with("vect") => "vectrex",
         _ if kind.contains("spectrum") => "spectrum",
+        _ if kind.contains("genesis") || kind.starts_with("megadri") => "megadrive",
         _ if kind.starts_with("atari") && kind.contains("2600") => "a2600",
         _ => kind.split_whitespace().next()?,
     };

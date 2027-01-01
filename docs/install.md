@@ -10,7 +10,7 @@ The short way is in the [README](../README.md#install).
 - **Network**: gigabit ethernet with DHCP, or [Wi-Fi](network.md#without-a-cable) once Flyback runs. Without any network games can be put on the card in a PC.
 - **A USB keyboard**, at least to let a PC in and for DOS games: German, US, British, French, Italian or Spanish. For all else a wireless remote with a USB receiver will do, too (one was tested, 1915:1025), or a controller: which ones is in
   [controller.md](controller.md). Guide, or Start and Back together, is the menu key. Two controllers are two players, whichever kinds they are.
-- **System ROMs** for the C64, the Amiga, the ZX Spectrum, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES, a Super Nintendo and an Atari 2600 need nothing.
+- **System ROMs** for the C64, the Amiga, the ZX Spectrum, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES, a Super Nintendo, a Mega Drive and an Atari 2600 need nothing.
 
 ## The card
 

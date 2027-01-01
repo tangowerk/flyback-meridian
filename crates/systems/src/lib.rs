@@ -1102,7 +1102,7 @@ pub fn app_of(path: &str) -> Option<&str> {
 }
 
 /// Endings that anything has: a file with one is only a game's in the folder of a system that can load it.
-const OF_ANYTHING: [&str; 2] = ["dat", "bin"];
+const OF_ANYTHING: [&str; 3] = ["dat", "bin", "md"];
 
 pub fn is_zip(name: &str) -> bool {
     has_ending(name, "zip")
@@ -1198,7 +1198,7 @@ mod tests {
             assert_eq!(System::of_path(path), Some(System::C64), "{path}");
         }
         assert_eq!(System::of_path("/games/c64/readme.txt"), None);
-        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
+        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/games/megadrive/a.bin", Some(System::MegaDrive)), ("/usb/A/games/megadrive/b.zip/a.MD", Some(System::MegaDrive)), ("/home/readme.md", None), ("/a.gen", Some(System::MegaDrive)), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
             assert_eq!(System::of_path(path), system, "{path}");
         }
     }

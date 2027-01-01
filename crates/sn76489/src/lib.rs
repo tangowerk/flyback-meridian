@@ -52,7 +52,7 @@ impl Sn76489 {
         if v & 0x80 != 0 {
             self.at = v >> 4 & 7;
         }
-        let (i, low) = (self.at as usize >> 1, v as u16 & 15);
+        let (i, low) = (self.at as usize >> 1 & 3, v as u16 & 15);
         if self.at & 1 != 0 {
             self.quiet[i] = low as u8;
         } else if i == 3 {

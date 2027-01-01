@@ -70,7 +70,7 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 11] = [
+pub const SCENARIOS: [Scenario; 12] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
@@ -82,6 +82,7 @@ pub const SCENARIOS: [Scenario; 11] = [
     ("snes", snes_scenes),
     ("a2600", a2600),
     ("spectrum", zx),
+    ("megadrive", mega),
 ];
 
 /// The hash in expected.txt.
@@ -327,6 +328,10 @@ fn a2600() -> u64 {
 /// Both machines, tapes of both kinds, and as much as there can be.
 fn zx() -> u64 {
     samples(System::Spectrum).iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::Spectrum, name, data, 60, false))
+}
+
+fn mega() -> u64 {
+    samples(System::MegaDrive).iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::MegaDrive, name, data, 60, false))
 }
 
 fn snes_scenes() -> u64 {

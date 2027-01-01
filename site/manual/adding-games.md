@@ -8,6 +8,7 @@ A game is a file in the folder of its machine. Flyback finds it there by itself.
 | Amiga | ADF, SCP, IPF, HDF | `/games/amiga` | `/roms/amiga` |
 | NES | NES | `/games/nes` | none |
 | Super Nintendo {next} | SFC, SMC | `/games/snes` | none |
+| Mega Drive {next} | MD, GEN, SMD, BIN | `/games/megadrive` | none |
 | Atari 2600 {next} | A26, BIN | `/games/a2600` | none |
 | ZX Spectrum {next} | TAP, TZX, Z80, SNA | `/games/spectrum` | `/roms/spectrum` |
 | Neo Geo | a `.zip` for each game | `/games/neogeo` | `/roms/neogeo` |

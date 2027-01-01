@@ -12,7 +12,7 @@ pub(crate) fn spread(dots: u32, what: u16) -> u64 {
     if what & 0x800 != 0 {
         x = x.swap_bytes();
     }
-    x | (what as u64 >> 13) * 0x1010_1010_1010_1010
+    x | ((what as u64 >> 13) * 0x1010_1010_1010_1010)
 }
 
 /// All bits of each byte whose dot isn't transparent.

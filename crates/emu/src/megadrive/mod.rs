@@ -78,7 +78,7 @@ fn between(a: u32, b: u32) -> u32 {
     }
     [16, 8, 0].into_iter().fold(0, |all, shift| {
         let (a, b) = (a >> shift & 0xFF, b >> shift & 0xFF);
-        all | (a.max(b) - (a.abs_diff(b) * 75 >> 8)) << shift
+        all | (a.max(b) - ((a.abs_diff(b) * 75) >> 8)) << shift
     })
 }
 
