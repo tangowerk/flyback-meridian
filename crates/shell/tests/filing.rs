@@ -21,6 +21,22 @@ struct Device {
     leaves: bool,
 }
 
+/// As the kernel does it with the first start after an update from 0.3.0.
+#[test]
+fn from_an_older_one() {
+    let old = format!("{BEGIN}\nvolume 30\nmode start 480i60\n{END}\n{OWN}");
+    let mut it = Device::start(Settings::default(), None);
+    it.d.world.put(FILE, Kind::File, old.as_bytes());
+    let settings = it.menu().settings;
+    it.filing.renew(settings);
+    it.turns(200);
+    assert!(matches!(&it.said[..], [Said { written: true, words: None, fault: None }]), "{:?}", it.said);
+    assert_eq!(it.d.world.data(FILE), old.replace("mode start", "mode -s"));
+    let now = it.d.world.data(FILE);
+    let mut it = Device::start(Settings::default(), Some(now.as_bytes()));
+    assert!(it.menu().settings.start == Some("480i60") && !it.d.last().contains("mode"), "{}", it.d.last());
+}
+
 impl Device {
     /// Starts with these settings on the card, and runs the file if there is one.
     fn start(card: Settings, file: Option<&[u8]>) -> Self {

@@ -16,22 +16,24 @@ For an Amiga game:
 ```sh
 option drives 2
 reset
-disk 2 2            # the second disk into the second drive
-disk none 2         # and out again
+disk -d 2 2         # the second disk into the second drive
+disk -d 2 -e        # and out again
 ```
 
 ### An empty disk
 
+The options are new {next}. [Until then](the-shell) name or size stand behind the file.
+
 ```sh
-mkdisk /games/c64/save.d64 SAVES        # for the C64
-mkdisk /games/amiga/save.adf Games      # for the Amiga
-mkdisk /games/amiga/os/work.hdf 20M     # a hard disk for the Amiga
-mkdisk /games/mac/disk.img 500M         # a hard disk for the Macintosh
+mkdisk -n SAVES /games/c64/save.d64        # for the C64
+mkdisk -n Games /games/amiga/save.adf      # for the Amiga
+mkdisk -s 20M /games/amiga/os/work.hdf     # a hard disk for the Amiga
+mkdisk -s 500M /games/mac/disk.img         # a hard disk for the Macintosh
 ```
 
 ### What a game writes
 
-It is kept with the states of the game. The file of the disk stays as it was, so you can always begin anew. `reset new` does that: it takes the disks as they are in their files.
+It is kept with the states of the game. The file of the disk stays as it was, so you can always begin anew. `reset -n` does that {next}, before it was `reset new`: it takes the disks as they are in their files.
 
 Images of hard disks are the exception. They are written.
 

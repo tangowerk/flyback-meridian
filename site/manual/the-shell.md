@@ -50,6 +50,28 @@ Most commands that you know from Unix are there: `grep`, `sed`, `awk`, `sort`, `
 
 If you type something wrong, the command says what, and how it is used.
 
+### Ways to type that have changed
+
+With the next release some of Flyback's own commands are typed as on Unix {next}. This manual has the new way already. Until then, type the old one:
+
+| Up to 0.3.0 | From then on |
+|---|---|
+| `format 1 exfat NAME` | `format -t exfat -n NAME 1` |
+| `mkdisk save.adf Games` | `mkdisk -n Games save.adf` |
+| `mkdisk work.hdf 20M` | `mkdisk -s 20M work.hdf` |
+| `home /usb/NAME`, `home card` | `home set /usb/NAME`, `home set card` |
+| `mode start 576i50` | `mode -s 576i50` |
+| `disk 2 2`, `disk none 2` | `disk -d 2 2`, `disk -d 2 -e` |
+| `reset new` | `reset -n` |
+| `button a fire auto 3` | `button -r 3 a fire` |
+| `allow weather no` | `allow set weather no` |
+| `tftp nas get file` | `tftp get nas file` |
+| `ssh hosts remove NAME` | `ssh forget NAME` |
+| `ls \| sort size` | `ls \| sort -k size` |
+| `head 5`, `tail 5` | `head -n 5`, `tail -n 5` |
+
+Whoever types the old way later is told the new one. Look through your own scripts, too.
+
 ### The status line
 
 The line below the text shows the folder you are in, what plays, and the time {next}. Until then the clock is in the menu bar. `set status off` switches it off.

@@ -74,7 +74,7 @@ A program sees and changes without a question
 - its own folder, `/home/tools/NAME`: that is `$HOME` for it, and it is made when something is first written there,
 - files in `/tmp` that it has made itself, and the names (not the contents) in the folder one is in.
 
-For everything else the shell asks once (Enter alone says "Not now"), and Flyback keeps the answer for this one program; a new version of the file asks again. `allow` shows what was said, `allow hello yes`, `no` or `ask` changes it. Where
+For everything else the shell asks once (Enter alone says "Not now"), and Flyback keeps the answer for this one program; a new version of the file asks again. `allow` shows what was said, `allow set hello yes`, `no` or `ask` changes it. Where
 nobody can be asked, in a line that comes over SSH or at the start, it doesn't get the file and says so. Not even then does it write into Flyback's own files (`/system`), `/apps`, `/saves`,
 `/home/bin`, `/home/autoexec.sh` or what the Pi starts from; keys and passwords it never reads.
 
@@ -94,7 +94,7 @@ close(line);
 
 `poll` and `select` wait for it and the keyboard at the same time. Up to six at once.
 
-The first call of a program is a question to the person: may it use the internet? The answer is kept as for files, `allow hello internet yes` says it before. A computer at home (`nas`, `192.168.1.5`)
+The first call of a program is a question to the person: may it use the internet? The answer is kept as for files, `allow set hello internet yes` says it before. A computer at home (`nas`, `192.168.1.5`)
 has to stand on the command line besides, and mail (ports 25, 465, 587) is for none. Which program was turned down, and why, the shell says by itself.
 
 ## The terminal

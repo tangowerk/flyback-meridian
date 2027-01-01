@@ -13,7 +13,7 @@ use core::task::Poll;
 use flyback_home::{Format, Divide, Ink, Media};
 
 const ERASE: &[&str] = &["Not now", "Go on"];
-/// What the small partition is called that `format N system` makes, see crates/storage.
+/// What the small partition is called that `format -t system` makes, see crates/storage.
 const SYSTEM: &str = "FLYBACK-SYS";
 /// Its name up to 0.2.0.
 const OLD_SYSTEM: &str = "BEAM-SYSTEM";
@@ -52,9 +52,12 @@ fn which<'a>(all: &'a [Media], word: &str) -> Res<&'a Media> {
     }
 }
 
-pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
+pub async fn format(ctx: &Ctx, disk: Option<String>, kind: Option<String>, name: Option<String>) -> Res<Input> {
     let all = ctx.now(|w| w.media()).await;
-    let Some(word) = words.first() else {
+    let Some(word) = disk else {
+        if kind.is_some() || name.is_some() {
+            return Err(format!("format: which disk? format alone shows them. {}", how_to("format")));
+        }
         if all.is_empty() {
             return Ok(crate::commands::say("Nothing is plugged in that could be formatted."));
         }
@@ -62,17 +65,16 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
         lines.push(format!("format {} erases that one and makes it new. It asks before.", all[0].number));
         return Ok(crate::commands::say_all(lines));
     };
-    let media = which(&all, word)?.clone();
+    let media = which(&all, &word)?.clone();
     if ctx.sure {
         return Err("format: only a person can do that, not a script".into());
     }
-    let divide = match words.get(1).map(|w| w.to_ascii_lowercase()).as_deref() {
+    let divide = match kind.map(|w| w.to_ascii_lowercase()).as_deref() {
         None | Some("fat32") => Divide::Fat32,
         Some("exfat") => Divide::Exfat,
         Some("system") => Divide::System,
         _ => return Err(format!("format: fat32, exfat or system? {}", how_to("format"))),
     };
-    let name = words.get(2);
     // What people call it is the large one of two.
     let names = || media.volumes.iter().map(|v| v.name.as_str()).filter(|n| !n.is_empty());
     let old = names().find(|n| !n.starts_with(SYSTEM) && !n.starts_with(OLD_SYSTEM)).or(names().next());
@@ -82,7 +84,7 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
     };
     // The old name if there is one that fits.
     let label = match name {
-        Some(name) => label(name).await,
+        Some(name) => label(&name).await,
         None => match label(old.unwrap_or("FLYBACK")).await {
             Err(_) if old.is_some() => label("FLYBACK").await,
             done => done,
@@ -135,7 +137,7 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
         for small in ctx.now(move |w| w.beside(&name)).await.0 {
             let small = shown(&small);
             lines.push(format!("{small} is the small one for the system, FAT32"));
-            lines.push(format!("Next: home {all} for games and states. After the restart: bootdisk {small}"));
+            lines.push(format!("Next: home set {all} for games and states. After the restart: bootdisk {small}"));
         }
     }
     Ok(crate::commands::say_all(lines))

@@ -174,8 +174,18 @@ impl Command {
                 rest.extend(words.map(|w| Word { quoted: w.quoted || w.text.starts_with('-'), ..w }));
                 break;
             }
-            if w.text.starts_with("--") {
-                return Err(format!("{}: there is no {}, only options with one letter. {}", self.name, w.text, self.how_to()));
+            if let Some(long) = w.text.strip_prefix("--") {
+                let (long, given) = long.split_once('=').map_or((long, None), |(l, v)| (l, Some(v)));
+                let known = LONG.iter().find(|l| l.0 == long && l.2.split(' ').any(|c| c == self.name));
+                let letter = known.ok_or_else(|| format!("{}: there is no --{long}. {}", self.name, self.how_to()))?.1;
+                let value = match (has(letter) == Some(true), given) {
+                    (false, None) => String::new(),
+                    (false, Some(_)) => return Err(format!("{}: --{long} takes no value. {}", self.name, self.how_to())),
+                    (true, Some(given)) => given.into(),
+                    (true, None) => words.next().ok_or_else(|| format!("{}: --{long} what? {}", self.name, self.how_to()))?.text,
+                };
+                all.push((letter, value));
+                continue;
             }
             let mut letters = w.text[1..].chars();
             while let Some(c) = letters.next() {
@@ -221,6 +231,8 @@ const SAME: &[(&str, &str)] = &[
     ("vim", "vi"),
     ("play start launch frotz", "run"),
     ("fg", "go"),
+    ("jobs", "open"),
+    ("growfs", "grow"),
     ("tracert", "traceroute"),
     ("host", "nslookup"),
     ("ifconfig ipconfig route", "ip"),
@@ -248,10 +260,109 @@ pub const NEARLY: &[(&str, &str)] = &[
     ("smbclient cifs samba smb nas net", "mount"),
     ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("pause", "freeze"),
-    ("jobs", "open"),
+    ("bg", "go"),
+    ("resize2fs", "grow"),
     ("config", "set"),
     ("stty width", "columns"),
     ("calc dc", "bc"),
+];
+
+/// Ways to type a command up to 0.3.0, and the one that there is now: a word that stood at this place among those that aren't options. Empty: any word,
+/// `!` in front: any but these. It only counts when the command has failed, so a file called `size` is still one.
+const OLD: &[(&str, usize, &str, &str)] = &[
+    ("format", 1, "", "format -t exfat -n NAME 1"),
+    ("mkdisk", 1, "", "mkdisk -n NAME FILE, or with a size mkdisk -s 20M FILE"),
+    ("home", 0, "!set note", "home set /usb/NAME, or home set card"),
+    ("reset", 0, "new", "reset -n"),
+    ("disk", 0, "none", "disk -e, for the second drive disk -d 2 -e"),
+    ("disk", 1, "", "disk -d 2 1"),
+    ("button", ANYWHERE, "auto", "button -r 3 a fire"),
+    ("mode", 0, "start", "mode -s 576i50"),
+    ("allow", 0, "!set list", "allow set APP internet yes"),
+    ("tftp", 1, "get put", "tftp get NAME FILE"),
+    ("ssh", 0, "hosts", "ssh forget NAME"),
+    ("wifi", 0, "forget", "wifi remove NAME"),
+    ("bluetooth", 0, "forget", "bluetooth remove 1"),
+    ("sort", 0, "name", "sort -k name"),
+    ("sort", 0, "size", "sort -k size"),
+    ("sort", 0, "time", "sort -k time"),
+    ("head", 0, "0", "head -n 5"),
+    ("tail", 0, "0", "tail -n 5"),
+];
+const ANYWHERE: usize = usize::MAX;
+
+/// Whether a line is typed as it was before, and how it is now.
+pub fn old(words: &[Word]) -> Option<&'static str> {
+    let name = &words.first()?.text;
+    let known = OLD.iter().find(|o| path::same(o.0, name)).and_then(|_| find(name))?;
+    let (_, words) = known.take(words[1..].to_vec()).ok()?;
+    let fits = |word: &Word, old: &str| match old {
+        "" => true,
+        // Any number.
+        "0" => word.text.bytes().all(|b| b.is_ascii_digit()),
+        _ => match old.strip_prefix('!') {
+            Some(now) => !now.split(' ').any(|n| path::same(n, &word.text)),
+            None => old.split(' ').any(|n| path::same(n, &word.text)),
+        },
+    };
+    let is = |o: &&(&str, usize, &str, &str)| path::same(o.0, name) && if o.1 == ANYWHERE { words.iter().any(|w| fits(w, o.2)) } else { words.get(o.1).is_some_and(|w| fits(w, o.2)) };
+    OLD.iter().find(is).map(|o| o.3)
+}
+
+/// Long names of options as others have them, each for the commands where it is this letter.
+const LONG: &[(&str, char, &str)] = &[
+    ("all", 'a', "ls du"),
+    ("append", 'a', "tee"),
+    ("brief", 'b', "file"),
+    ("bytes", 'c', "head tail wc"),
+    ("check", 'c', "md5sum sha256sum"),
+    ("count", 'c', "grep uniq"),
+    ("date", 'd', "date"),
+    ("decode", 'd', "base64"),
+    ("decompress", 'd', "gzip"),
+    ("delimiter", 'd', "cut"),
+    ("directory", 'd', "ls"),
+    ("drive", 'd', "disk"),
+    ("eject", 'e', "disk"),
+    ("extended-regexp", 'E', "grep"),
+    ("fields", 'f', "cut"),
+    ("fixed-strings", 'F', "grep"),
+    ("follow", 'f', "tail"),
+    ("force", 'f', "cp mv rm zip unzip gzip gunzip mkdisk hdimage get"),
+    ("human-readable", 'h', "ls du df free"),
+    ("ignore-case", 'i', "grep uniq"),
+    ("interactive", 'i', "cp mv rm"),
+    ("invert-match", 'v', "grep"),
+    ("keep", 'k', "gzip gunzip mount ip"),
+    ("key", 'k', "sort"),
+    ("line-number", 'n', "grep"),
+    ("lines", 'l', "wc"),
+    ("lines", 'n', "head tail"),
+    ("list", 'l', "unzip get ask"),
+    ("max-depth", 'd', "du"),
+    ("name", 'n', "format mkdisk"),
+    ("new", 'n', "reset"),
+    ("no-clobber", 'n', "cp mv"),
+    ("number", 'n', "cat get"),
+    ("numeric-sort", 'n', "sort"),
+    ("only-matching", 'o', "grep"),
+    ("output", 'o', "curl sort get"),
+    ("parents", 'p', "mkdir"),
+    ("quiet", 'q', "head tail grep"),
+    ("recursive", 'R', "ls"),
+    ("recursive", 'r', "cp rm grep"),
+    ("reference", 'r', "date"),
+    ("reverse", 'r', "ls sort"),
+    ("size", 's', "mkdisk hdimage"),
+    ("start", 's', "mode"),
+    ("stdout", 'c', "gzip gunzip"),
+    ("summarize", 's', "du"),
+    ("type", 't', "format"),
+    ("unique", 'u', "sort"),
+    ("update", 'u', "cp mv"),
+    ("user", 'u', "mount"),
+    ("utc", 'u', "date"),
+    ("word-regexp", 'w', "grep"),
 ];
 
 /// The command of this name, large or small letters.
@@ -351,9 +462,9 @@ const FILES: &[Command] = &[
     row("touch", "touch [-c] file ...", "make an empty file, if there is none")
         .options("-c  makes none")
         .examples("touch new.txt\ntouch a b c"),
-    row("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf, img")
-        .options("-f  replaces without asking")
-        .examples("mkdisk save.adf Games\nmkdisk mac.img 500M")
+    row("mkdisk", "mkdisk [-f] [-n name | -s size] file", "an empty disk: d64, adf, hdf, img")
+        .options("-f  replaces without asking\n-n name  formats a d64 or adf, with this name\n-s size  how large a hdf or img is, 256k to 2000M")
+        .examples("mkdisk -n Games save.adf\nmkdisk -s 500M mac.img")
         .more(&["With a name it is formatted. Without one it is as out of the box: programs format it.", "hdf: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it, once: format drive dh0: name Work", "img: the same for the Macintosh, in /games/mac beside the image of its system's CD. It starts from the CD, whose Drive Setup or HD SC Setup prepares the disk."]),
     row("hdimage", "hdimage [-f] [-s size] [-d dos.img] [-r program] folder|file.zip [file.img]", "a hard disk for the PC, from the folder of a DOS game")
         .options("-f  replaces without asking\n-s size  how large, as 100M; else as needed\n-d dos.img  where DOS comes from\n-r program  what starts the game")
@@ -396,12 +507,13 @@ const FILES: &[Command] = &[
     row("sync", "sync [name ...]", "wait until all that was written is really stored").how(FINDS)
         .examples("sync\nsync /usb/STICK && echo done")
         .more(&["Alone it is for the card, all sticks and all storage in the network. A stick may still be pulled out only after eject."]),
-    row("format", "format [disk [fat32|exfat|system] [name]]", "erase a USB disk and make it new")
-        .examples("format  # shows them, with numbers\nformat 1 system T7  # for Flyback without a card")
+    row("format", "format [-t fat32|exfat|system] [-n name] [disk]", "erase a USB disk and make it new")
+        .options("-t fat32|exfat|system  how it is made, else fat32\n-n name  what it is called")
+        .examples("format  # shows them, with numbers\nformat -t system -n T7 1  # for Flyback without a card")
         .more(&["It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Flyback can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "system: two partitions. A small one with FAT32, FLYBACK-SYS, that Flyback can start from, and all the rest with exFAT, which gets the name, for games and states. Another computer then has nothing to write where the system is.", "What has a game open can't be formatted, nor the card that Flyback starts from."]),
-    row("home", "home [/usb/NAME|card|note]", "keep games and states on a USB disk")
-        .examples("home /usb/T7\nhome card  # back to the card")
-        .more(&["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Flyback. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Flyback starts from.", "With its start Flyback looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home alone tells how it is, also whether Flyback could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),
+    row("home", "home [set /usb/NAME|card] [note]", "keep games and states on a USB disk").words("set note")
+        .examples("home set /usb/T7\nhome set card  # back to the card")
+        .more(&["home set /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Flyback. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Flyback starts from.", "With its start Flyback looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home alone tells how it is, also whether Flyback could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),
     row("bootdisk", "bootdisk [/usb/NAME]", "make a USB disk that Flyback starts from without a card")
         .examples("bootdisk\nbootdisk /usb/STICK")
         .more(&["It copies the system (firmware, kernel, settings, apps) from what Flyback was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A disk with FAT32 can be both, the home and what Flyback starts from. One with exFAT stays the home, and a small stick beside it has the system, or a small partition on it: format with the word system makes both.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Flyback runs from the disk it doesn't touch the card."]),
@@ -440,20 +552,24 @@ const GAMES: &[Command] = &[
         .options("-a name  this app opens such links from now on, ask: nobody does")
         .examples("open https://example.org  # asks which app, once\nopen -a flash")
         .more(&["Which app opens a link is asked once for each kind, and kept: allow shows it. Flyback opens gopher and gemini itself.", "An app that takes words gets those behind its name: run name words."]),
-    row("reset", "reset [new]", "the running game or app from the beginning").words("new").how(NO_FILES).examples("reset\nreset new")
-        .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
+    row("reset", "reset [-n]", "the running game or app from the beginning").how(NO_FILES)
+        .options("-n  with new disks, as they are in their files")
+        .examples("reset\nreset -n")
+        .more(&["Its disks stay as the game left them. reset -n takes them as they are in their files: what the game wrote on them is gone."]),
     row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),
     row("rewind", "rewind", "back by 10 seconds").how(NO_FILES),
     row("port", "port [1|2]", "the port of the first joystick, or which player it is").words("1 2").how(NO_FILES).examples("port\nport 1"),
-    row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
+    row("disk", "disk [-d drive] [number | -e]", "change the disk of a game that has several").how(NO_FILES)
+        .options("-d drive  the second one is 2, else the first\n-e  takes the disk out: nothing is in it then")
+        .examples("disk 2\ndisk -d 2 -e  # nothing in the second drive"),
     row("option", "option [-a] [name [value]]", "settings of the running game or app alone").how(NO_FILES)
         .options("-a  for all games of its system that don't say something else")
         .examples("option floppy fast\noption -a run-ahead 1")
         .more(&["option alone shows them all. Where a system has several machines, option machine 2 sets all that makes it the second one."]),
-    row("button", "button [-a] [name [action] [auto n] ...] | reset", "what the buttons of the controllers do in this game").how(NO_FILES).words("up down left right a b x y lb rb lt rt select start l3 r3 reset")
-        .options("-a  in all games of its system that don't say something else")
-        .examples("button b up\nbutton a fire auto 3 x key-2c")
-        .more(&["button alone shows them all, and in the last line what there is to choose from. key-2c is a key of the keyboard by its number: this one is the space bar.", "auto 3 presses it by itself, at every third picture. reset: as if nobody had said anything."]),
+    row("button", "button [-a] [-r n] [name [action] ...] | reset", "what the buttons of the controllers do in this game").how(NO_FILES).words("up down left right a b x y lb rb lt rt select start l3 r3 reset")
+        .options("-a  in all games of its system that don't say something else\n-r n  repeats: pressed by itself at every n-th picture, 2 to 60")
+        .examples("button b up x key-2c\nbutton -r 3 a fire")
+        .more(&["button alone shows them all, and in the last line what there is to choose from. key-2c is a key of the keyboard by its number: this one is the space bar.", "reset: as if nobody had said anything."]),
 ];
 
 const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
@@ -463,17 +579,17 @@ const NETWORK: &[Command] = &[
         .options("-k  with set and dhcp: keeps it at once, without a trial")
         .examples("ip set 192.168.1.50/24 192.168.1.1\nip get address")
         .more(&["ip shows how it stands: address, mask, gateway, servers for names, where it is from, and the cable. ip get says one of them for scripts: address mask gateway names from left link mac name.", "ip set gives it a fixed address, ip dhcp takes the one from the network again, ip renew asks there anew. ip set alone asks for all of it. Without a gateway it stays as it is, none means there is none.", "A new address is on trial for 2 minutes: ip keep keeps it, ip back ends it, and if nobody says anything the one before comes back by itself, also with a restart. So nobody is locked out who comes by SSH.", "What is kept stands in /system/network on the card. Without that file the address comes from the network."]),
-    row("wifi", "wifi [on|off|scan|join [name]|remove name]", "the network without a cable").words("on off scan join remove").how(NO_FILES)
+    row("wifi", "wifi [list|on|off|scan] | join [name] | remove name", "the network without a cable").words("list on off scan join remove").how(NO_FILES)
         .examples("wifi scan\nwifi join Lighthouse")
         .more(&["scan shows the networks around: how strong, how they are closed, and their names. join goes to one and asks for its password, which isn't shown; without a name it asks which one. From then on Flyback goes there by itself as long as wifi is on.", "wifi shows in which network it is and which ones it knows, the last one first. remove forgets one, with its password. off switches the radio off, as it is from the start.", "The cable goes first. As long as it is plugged in Wi-Fi rests, as Bluetooth has the same antenna: scan and join work all the same, and Flyback goes into the network when the cable is pulled out. ip shows the address, with either.", "Networks with WPA2 work, and open ones, which anybody can listen to. Those with WPA3 alone don't, nor those where each person has an account.", "The radio's chip wants three files of its maker in /system/firmware, which Flyback's image has and updates don't bring (docs/network.md says where they are): cyfmac43455-sdio-minimal.bin, brcmfmac43455-sdio.txt and cyfmac43455-sdio.clm_blob.", "Names and passwords are on the card in /system/wifi, which the shell doesn't show."]),
     row("ask", "ask [question] | new|why|next|on|off | setup [address|model|key|search]", "asks Stan, who knows Flyback and repairs TV sets").how(FRONT | NO_FILES).words("new why next on off setup")
         .options("-l  which models the computer has that finds his words")
         .examples("ask how do I copy a disk\nask why")
         .more(&["ask with a question gets one answer, ask alone is a talk: Escape leaves it, Escape or Ctrl+C also stops an answer. He remembers what was said, until ask new.", "ask why asks him about the last command and what it said.", "Ask him to do something, and he does it at once if nothing is lost by it: starts games, writes new files, makes folders, copies, sets. Ask how something is done, and the command only comes into the line: Enter runs it, Escape takes it away. A line with ! is from Flyback: what would be lost, or how a setting was.", "Flyback asks before anything is deleted or replaced, goes into the network, restarts, or runs by itself at a start, and before what it can't judge. Once he has read a file it also asks before something leaves this device and before an app or a script starts. Escape or Ctrl+C stops him, ask next goes on after 12 steps.", "A language model finds his words, on a computer at home that speaks OpenAI's interface (llama.cpp, Ollama, vLLM). ask setup asks for its address, a key and the model. It gets the question, the talk, the last command for ask why, what he looks at, and the names of sticks, drives and apps.", "ask setup address 192.168.1.20:8000, ask setup model and ask setup key change one of them. The key is typed or pasted and isn't shown; cat key.txt | ask setup key takes it from a file. ask off sends him home.", "ask setup search 192.168.1.20:8888 lets him search the web: a SearXNG of yours at home that gives JSON. Flyback shows what he looks for and which pages he reads, and asks first if he has read a file of yours before. ask setup search off ends that.", "The talk is in /home/.stan. Address and key are in /system/stan, which the shell doesn't show. Only a computer at home is asked, as nothing on the way is secret."]),
-    row("ssh", "ssh [-p port] user@name [command] | pair|on|off|remove n|hosts|key", "go to a computer, or let PCs in").how(FRONT).words("pair on off remove hosts key")
+    row("ssh", "ssh [-p port] user@name [command] | list|pair|on|off|remove n|hosts|forget name|key", "go to a computer, or let PCs in").how(FRONT).words("list pair on off remove hosts forget key")
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")
-        .more(&["A terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts: computers that are known, ssh hosts remove name.", "ssh pair lets a PC in here, ssh remove 1 never again, ssh off nobody."]),
+        .more(&["A terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts: computers that are known, ssh forget name: not any more, as if their key had changed.", "ssh pair lets a PC in here, ssh remove 1 never again, ssh off nobody."]),
     row("scp", "scp [-r] [-P port] [-q] from ... to", "copies files to another computer and back").how(FINDS)
         .options("-r  folders with all that is in them\n-P port  if it isn't 22\n-q  says nothing")
         .examples("scp kim@pc:music/song.mod /home\nscp -r /home/pictures kim@pc:")
@@ -482,11 +598,11 @@ const NETWORK: &[Command] = &[
         .options(CALLS)
         .examples("telnet bbs.example 6400\ntelnet -t petscii bbs.example")
         .more(&["A terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in.", "The telephone and the modems are heard while it calls, any key ends that. set modem-sound off is for good, all is for ssh, too."]),
-    row("dial", "dial [name] | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call").how(FRONT).words("add remove")
+    row("dial", "dial [name] | list | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call").how(FRONT).words("list add remove")
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     row("receive", "receive", "show the picture of a PC in the network").how(NO_FILES),
-    row("allow", "allow [app [internet|files] yes|no|ask]", "what apps, games and programs may do").words("weather radio").examples("allow\nallow weather no")
+    row("allow", "allow [list] | set app [internet|files] yes|no|ask", "what apps, games and programs may do").words("list set").examples("allow\nallow set weather no")
         .more(&["A game is asked about once, when its modem dials the first time. A device at home is only called if its address is in the list of dial."]),
     row("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers").how(NO_FILES)
         .options("-c n  so often, 0: until Ctrl+C\n-i seconds  between two\n-s bytes  how large\n-t n  over so many routers at most\n-W seconds  how long to wait")
@@ -500,7 +616,7 @@ const NETWORK: &[Command] = &[
         .examples("dig example.org mx\ndig +short example.org"),
     row("curl", "curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...", "what a web server has, into the pipe or a file")
         .options("-o file  into this one\n-O  into one with the name in the address\n-L  goes on if the server leads elsewhere\n-s  says nothing, not even errors\n-S  but errors, with -s\n-I  only the head\n-i  the head, too\n-f  a no of the server (404) is an error\n-d data  sends a form; @file, @- the pipe\n-H line  \"Name: value\", for the server\n-X word  PUT, DELETE ...\n-m seconds  no longer than this")
-        .examples("curl -LO https://example.org/a.zip\ncurl -s http://nas/list.txt | head 5")
+        .examples("curl -LO https://example.org/a.zip\ncurl -s http://nas/list.txt | head -n 5")
         .more(&["http, https and ftp. The codes are those of curl elsewhere: 6 no such name, 7 nobody there, 18 the end is missing, 22 the server said no (-f), 35 no https with it, 60 a wrong certificate."]).how(NO_FILES),
     row("wget", "wget [-O file] [-P folder] [-q] address ...", "a file from a web server")
         .options("-O file  into this one, - is the pipe\n-P folder  to there\n-H line  \"Name: value\", for the server\n-q  says nothing")
@@ -522,8 +638,8 @@ const NETWORK: &[Command] = &[
         .options("-p group  only the words: its articles, or the one with this number\n-g word  only the words: groups with this in the name\n-s server  another one for now\n-t  that one with TLS")
         .examples("news\nnews -s news.example.org -p comp.sys.raspberry-pi | head")
         .more(&["news alone asks for a server, then for groups. Enter opens, left goes back, n is the next new one, r answers, F1 shows what else there is.", "Server, name and user are in /home/news.txt, what you have read is in /home/.newsrc. A password is asked for each time and never written down."]),
-    row("tftp", "tftp name get|put file [as]", "one file from or to a small server").words("get put")
-        .examples("tftp nas get boot.img\ntftp nas put notes.txt")
+    row("tftp", "tftp get|put name file [as]", "one file from or to a small server").words("get put")
+        .examples("tftp get nas boot.img\ntftp put nas notes.txt")
         .more(&["No names, no lists, no encryption: network devices are fed like this. Only put needs a file that is there, get asks before it replaces one here.", "Packets that got lost are sent again, for about 20 seconds."]),
     row("art", "art [-d] [-o] [-p] [file | address]", "a picture made of letters, another one each time")
         .options("-d  the one of the day\n-o  one of Flyback's own, without the network\n-p  letters without colours, as in a pipe")
@@ -557,15 +673,17 @@ const DEVICE: &[Command] = &[
         .options("-p  only what you have changed, as lines for a script\n-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-E  functions have the trap for ERR, too\n-a  exports all that gets a value\n-o word  errexit nounset xtrace noglob errtrace allexport or pipefail\n--  new $1 $2 ...")
         .examples("set volume 40\nset -p > settings.sh")
         .more(&["set alone shows all settings, each as one would type it, declare the values of the shell. +e is the opposite of -e.", "What you set here or in the menu stays, and gets into the menu's part of /home/autoexec.sh. Your own lines below that part win.", "Some have parts, which stand behind them with their names: tick beep volume 40 pitch 800, effect tube glow 30, set saver clock after 5. One of them is enough, and their order doesn't matter.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
-    row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers and keyboards without a cable").words("on off pair remove")
+    row("bluetooth", "bluetooth [list|on|off|pair|remove n]", "controllers and keyboards without a cable").words("list on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
         .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Flyback shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
         .words("sound pads bluetooth usb network stan system diagnostics lag restart off letters mode geometry shape effects images terminal saver games open apps save load disks settings controller reset")
        .examples("menu\nmenu sound"),
-    row("mode", "mode [name] | start [name|none]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).words("start").examples("mode 288p50\nmode start 576i50")
-        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back.", "mode start: the one that comes with the power; none: whichever did before.", "geometry says where the picture is in each of them."]),
+    row("mode", "mode [-s] [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES)
+        .options("-s  the one that comes with the power; none: whichever did before")
+        .examples("mode 288p50\nmode -s 576i50")
+        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back.", "geometry says where the picture is in each of them."]),
     row("geometry", "geometry [mode] [x|y|width|height [number] ...]", "place and size of the picture, for each mode").words("x y width height")
         .examples("geometry x 2 y -1\ngeometry width -1.2")
         .more(&["geometry alone shows all four, geometry x only this one. x is so many steps to the right, y so many down, with a minus to the left and up. width and height are percent more than the standard's size, or less.", "The numbers count from the standard's place, not from where the picture is: x 2 twice is the same as once. 0 is none.", "Another size is on trial for 15 seconds: it stays only if somebody says so at the screen, with Enter or A. The hardware has steps, so the nearest one is taken. If a picture can't be lower, make it narrower first.", "Each mode has its own, and it holds for games, too. With a mode in front it is for that one: geometry 288p50 y 1. menu geometry shows the page, with an image for it."]),
@@ -660,14 +778,14 @@ const TEXTS: &[Command] = &[
         .more(&["$NF: the last field. /x/ { ... }: lines with x; $2 > 5 { ... }.", "NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... print > \"file\", print | \"sort\", \"date\" | getline x, system(\"ls\")."]),
     row("head", "head [-n lines | -c bytes] [-q | -v] [file ...]", "only the first lines").how(FILTER)
         .options("-n lines  so many, else 10; -3: all but the last 3\n-c bytes  so many bytes\n-q -v  without names of files, or always with")
-        .examples("head -n 5 a.txt\nls -t | head 1"),
+        .examples("head -n 5 a.txt\nls -t | head -n 1"),
     row("tail", "tail [-f] [-n lines | -n +line] [-q | -v] [file ...]", "only the last lines, or all from one on").how(FILTER)
         .options("-n lines  so many, else 10; +5: from the fifth on\n-c bytes  so many bytes\n-f  also what comes later, until Ctrl+C\n-q -v  without names of files, or always with")
         .examples("tail -n 5 a.txt\ntail -f log.txt"),
     row("from", "from line|$address [file]", "from a line or address on").how(FILTER).examples("from 100 a.txt\nhex /c64/memory | from $0400"),
-    row("sort", "sort [-r] [-n | -h | -V] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
+    row("sort", "sort [-r] [-n | -h | -V] [-f] [-u] [-t :] [-k 2,3|name|size|time] [-o file] [file]", "in order").how(FILTER | ANSWERS)
         .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field; -k 2,2n -k 1.4: two keys, a number and from the fourth letter on\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b  blanks in front count for nothing\n-s  the same ones stay as they came\n-z  taken")
-        .examples("sort -n numbers.txt\nls -l | sort size"),
+        .examples("sort -n numbers.txt\nls -l | sort -k size"),
     row("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once").how(FILTER)
         .options("-c  how often each was there\n-d  only those that were there several times\n-u  only those that were there once\n-i  large and small letters are the same")
         .examples("sort a.txt | uniq\nsort a.txt | uniq -c"),
@@ -872,6 +990,42 @@ mod tests {
         }
     }
 
+    /// Who types as it was up to 0.3.0 hears how it is now, and that is taken. What is typed in the new way never does.
+    #[test]
+    fn old_ways() {
+        let now = |line: &str| old(&parse::tokens(line).iter().map(|t| word(&t.text)).collect::<Vec<_>>());
+        for (line, new) in [
+            ("format 1 exfat", "format -t exfat -n NAME 1"), ("format 1 system T7", "format -t exfat -n NAME 1"), ("mkdisk a.hdf 20M", "mkdisk -n NAME FILE, or with a size mkdisk -s 20M FILE"), ("home /usb/T7", "home set /usb/NAME, or home set card"),
+            ("home card", "home set /usb/NAME, or home set card"), ("RESET new", "reset -n"), ("disk none 2", "disk -e, for the second drive disk -d 2 -e"), ("disk 1 2", "disk -d 2 1"), ("button -a b up a fire auto 3", "button -r 3 a fire"),
+            ("mode start 288p50", "mode -s 576i50"), ("allow weather no", "allow set APP internet yes"), ("tftp nas get a", "tftp get NAME FILE"), ("ssh hosts remove a", "ssh forget NAME"), ("sort size", "sort -k size"), ("head 20 a", "head -n 5"),
+        ] {
+            assert_eq!(now(line), Some(new), "{line}");
+        }
+        for line in ["format -t exfat -n NAME 1", "mkdisk -s 20M a.hdf", "home", "home set card", "home note", "reset -n", "disk 2", "disk -d 2 1", "disk -d 2 -e", "button -r 3 a fire", "mode -s 576i50", "mode 288p50", "allow", "allow list", "allow set a yes", "tftp get nas a", "ssh forget a", "sort -k size", "head -n 5 a", "head -5", "head a", "ls 5"] {
+            assert_eq!(now(line), None, "{line}");
+        }
+        for (name, _, _, new) in OLD {
+            assert!(new.starts_with(name) && find(name).is_some(), "{new}");
+        }
+    }
+
+    #[test]
+    fn long_names() {
+        for (long, letter, commands) in LONG {
+            for c in commands.split(' ') {
+                assert!(find(c).and_then(|c| c.option(&format!("-{letter}"))).is_some(), "{c} --{long}");
+            }
+        }
+        let take = |line: &str| {
+            let mut words = line.split(' ').map(word);
+            find(&words.next().unwrap().text).unwrap().take(words.collect())
+        };
+        assert_eq!(take("sort --key=size --reverse --output a b").unwrap().0, [('k', "size".into()), ('r', "".into()), ('o', "a".into())]);
+        for (line, why) in [("rm --force=1 a", "--force takes no value"), ("sort --key", "--key what?"), ("ls --force", "there is no --force"), ("ls --", "")] {
+            assert!(if why.is_empty() { take(line).is_ok() } else { take(line).is_err_and(|e| e.contains(why)) }, "{line}");
+        }
+    }
+
     /// Tab knows every page of the menu.
     #[test]
     fn pages_of_the_menu() {
@@ -943,7 +1097,7 @@ mod tests {
         }
         for (line, why) in [
             ("ls -lQ", "ls: there is no -Q. Use: ls "),
-            ("ls --all", "ls: there is no --all, only options with one letter. Use: ls "),
+            ("ls --nothing", "ls: there is no --nothing. Use: ls "),
             ("grep -m", "grep: -m what? Use: grep "),
             ("cd -x", "cd: there is no -x. Use: cd "),
         ] {

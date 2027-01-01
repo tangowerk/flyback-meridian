@@ -109,7 +109,7 @@ fn into_the_pipe() {
     assert_eq!(run(&mut d, &format!("curl {at}/hello.txt")), "hello");
     let said = asked.lock().unwrap().pop().unwrap();
     assert!(said.starts_with(&format!("GET /hello.txt HTTP/1.1\r\nHost: 192.168.7.9:{port}\r\nUser-Agent: flyback/")) && said.ends_with("Connection: close\r\n\r\n"), "{said}");
-    assert_eq!(run(&mut d, &format!("curl -s 192.168.7.9:{port}/chunked | tail 1")), "two");
+    assert_eq!(run(&mut d, &format!("curl -s 192.168.7.9:{port}/chunked | tail -n 1")), "two");
     assert_eq!(run(&mut d, &format!("curl -s {at}/open {at}/hello.txt")), "until the end\nhello");
     assert_eq!(run(&mut d, &format!("curl -s {at}/large.bin | wc -c")), "3000000");
     assert_eq!(run(&mut d, &format!("curl -s {at}/large.bin | head -c 10 | wc -c")), "10");

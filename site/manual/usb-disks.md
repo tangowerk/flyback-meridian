@@ -19,7 +19,7 @@ It says when everything is stored. *USB disks* in the menu *Flyback* does the sa
 
 ```sh
 format              # which disks there are, with numbers
-format 1 exfat Holiday
+format -t exfat -n Holiday 1
 ```
 
 !!! warning
@@ -32,10 +32,10 @@ FAT32 is read by everything, but has no files of 4 GB and more. exFAT has them.
 A large disk can be the home of Flyback. Games, ROMs, states, music and pictures are there then, and no longer on the card:
 
 ```sh
-home /usb/T7
+home set /usb/T7
 ```
 
-Flyback copies everything, compares every file and restarts. On the card all stays as it was, and `home card` goes back.
+Flyback copies everything, compares every file and restarts. On the card all stays as it was, and `home set card` goes back {next}. [Until then](the-shell) it is `home /usb/T7` and `home card`.
 
 ![The home on the card, or on a USB disk: the same folders, once here and once there](draw:home)
 
@@ -43,10 +43,10 @@ If the disk isn't plugged in at a start, Flyback waits for it for 8 seconds, and
 
 ### Start without a card
 
-The system fits on a disk, too. `format 1 system T7` erases a disk and makes two partitions: a small one for the system and a large one for everything else. Then:
+The system fits on a disk, too. `format -t system -n T7 1` erases a disk and makes two partitions: a small one for the system and a large one for everything else. Then:
 
 ```sh
-home /usb/T7
+home set /usb/T7
 bootdisk /usb/FLYBACK-SYS
 ```
 

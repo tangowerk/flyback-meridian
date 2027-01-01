@@ -46,13 +46,15 @@ pub struct Autoexec {
     data: Vec<u8>,
     /// There are only the menu's settings in it.
     quiet: bool,
+    /// The menu's part has lines of an older Flyback, which are written anew before it runs.
+    pub renews: bool,
     /// To be said when the self test is over.
     word: Option<&'static str>,
 }
 
 impl Autoexec {
     pub fn new(origin: Origin) -> Self {
-        Self { step: Step::Look, origin, began: time::micros(), data: Vec::new(), quiet: false, word: None }
+        Self { step: Step::Look, origin, began: time::micros(), data: Vec::new(), quiet: false, renews: false, word: None }
     }
 
     /// It is going to run, or does.
@@ -65,9 +67,9 @@ impl Autoexec {
         (self.step, self.word) = (then, Some(word));
     }
 
-    /// Call in every turn. `is_on`: the switch. `ready`: the self test is over. True: the shell has to come to the screen.
+    /// Call in every turn. `is_on`: the switch. `ready`: the self test is over. `filed`: nothing is being written into it. True: the shell has to come to the screen.
     #[expect(clippy::too_many_arguments, reason = "all that decides about it")]
-    pub fn poll(&mut self, now: u64, is_on: bool, ready: bool, plays: bool, shift: bool, shelf: &mut Shelf, shell: &mut Shell) -> bool {
+    pub fn poll(&mut self, now: u64, is_on: bool, ready: bool, filed: bool, plays: bool, shift: bool, shelf: &mut Shelf, shell: &mut Shell) -> bool {
         if ready && let Some(word) = self.word.take() {
             shell.tell(word);
         }
@@ -89,7 +91,8 @@ impl Autoexec {
                 if n > 0 && self.data.len() <= part::LARGEST {
                     return false;
                 }
-                self.quiet = part::is_alone(&core::mem::take(&mut self.data));
+                let data = core::mem::take(&mut self.data);
+                (self.quiet, self.renews) = (part::is_alone(&data), self.origin != Origin::Trial && part::is_old(&data));
                 match self.origin {
                     Origin::Trial if self.quiet => self.step = Step::Over,
                     Origin::Trial => self.skip(Step::Over, "autoexec.sh doesn't run while a new kernel is on trial. The next start runs it"),
@@ -105,6 +108,7 @@ impl Autoexec {
                     Poll::Ready(_) => self.skip(Step::Clean, "autoexec.sh is left out this time: the last start ended before it was through. . /home/autoexec.sh runs it"),
                 },
             },
+            Step::Wait if !filed => {}
             // Somebody was faster.
             Step::Wait if plays => self.step = Step::Over,
             Step::Wait if shift && self.quiet => self.step = Step::Clean,

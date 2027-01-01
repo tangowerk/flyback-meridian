@@ -380,7 +380,7 @@ pub async fn telnet(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, dialled: O
 /// `None`: the words are those of the old command, for whoever comes in. `dialled` as with `telnet`.
 pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option<Input>, last: bool, dialled: Option<&str>) -> Res<Option<Input>> {
     let mut words = Words::of("ssh", flags, words)?;
-    if matches!(words.words.front().map(String::as_str), None | Some("pair" | "on" | "off" | "remove" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
+    if matches!(words.words.front().map(String::as_str), None | Some("list" | "pair" | "on" | "off" | "remove" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
         return Ok(None);
     }
     let mut target = words.target(22, Kind::Xterm)?;

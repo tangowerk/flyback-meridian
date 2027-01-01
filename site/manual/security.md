@@ -16,8 +16,8 @@ There are no passwords for the device itself.
 Every emulator and every app has only its own memory. An app can't open a connection: it asks Flyback, and Flyback asks you, once. Apps never reach the devices in your home.
 
 ```sh
-allow               # what each app may do
-allow weather no    # change it
+allow                  # what each app may do
+allow set weather no   # change it; up to 0.3.0: allow weather no
 ```
 
 ### What lies on the card

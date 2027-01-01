@@ -37,12 +37,12 @@ fn anything_4() {
 fn anything(seed: u64) {
     const LINES: &[&str] = &[
         "ls", "ls /games/c64", "ls /c64/states", "cat ~/notes.txt", "volume", "set", "rm -r ~/saves", "rm x", "cp /games ~/g", "mv ~/g ~/h", "run /games/c64/gal", "stop", "go", "clear",
-        "help", "cd /games", "cd ..", "ls | sort | head 2", "hex /c64/memory | from $0400 | head 30", "echo a > ~/x", "cat ~/x >> ~/y", "/c64/video/border = 3", "hex /c64/memory", "\"", "a > ", "= 3",
+        "help", "cd /games", "cd ..", "ls | sort | head -n 2", "hex /c64/memory | from $0400 | head -n 30", "echo a > ~/x", "cat ~/x >> ~/y", "/c64/video/border = 3", "hex /c64/memory", "\"", "a > ", "= 3",
         "for f in *; do echo $f; done", "while true; do x=$((x + 1)); done", "for i in $(seq 300); do echo $i; done", "ls | while read a; do echo \"$a\"; done | grep s", "read x; echo $x", "sleep 1",
         "f() { local a=$1; echo $a; f $a; }; f 1", "run gal; echo back", "if [ -e ~/x ]; then rm ~/x; fi", "cd /games && ls || pwd", "{ ls; foo; } > ~/all 2>&1", "volume=$((volume + 1))",
         "edit ~/notes.txt", "edit ~/new.sh", "edit /games/list.txt", "edit /c64/disk/scores.seq", "edit /games", "edit ~/new.sh; echo left",
         "vi ~/notes.txt", "vi ~/new.sh", "vi /games/list.txt", "vi ~/vi.txt; echo left", "dw", "3ddp", "ci(x", ":%s/a/b/g", ":w ~/copy", "/a", "vjd", "u.",
-        "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head 3", "du /", "history", "ping 192.0.2.1", "nc -l 80", "dig a.example mx", "echo a | nc -u 192.0.2.1 7", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
+        "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head -n 3", "du /", "history", "ping 192.0.2.1", "nc -l 80", "dig a.example mx", "echo a | nc -u 192.0.2.1 7", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
         "grep -rn a ~", "ls -l | sed 's/a/b/g;$d'", "cat ~/notes.txt | awk '{ n[$1]++ } END { for (k in n) print k, n[k] }'", "awk 'BEGIN { while (1) x++ }'", "find ~ -type f | xargs wc -l", "find ~ -name 'x*' -exec cat {} +",
         "diff ~/notes.txt ~/x", "sort -u -k 2 ~/notes.txt | paste - ~/notes.txt | tac | rev | nl | fold -w 20", "columns 40", "columns",
         "[[ $x == a* && ! -e ~/x ]] && echo a", "[[ a", "((x++))", "(( 1 / 0 ))", "sh ~/x", "echo 'sh ~/r; echo $x' > ~/r; sh ~/r", "ls | sh", "sh", "alias ll='ls -l'; ll", "alias ls='ls -a'", "unalias ls", "mktemp",
@@ -174,7 +174,7 @@ fn time_of_a_turn() {
         w.put(&format!("/games/many/Game number {i} (1987).d64"), Kind::Game, b"");
     }
     let mut d = Desk::new(w, "/home", 80);
-    for line in ["pwd", "cat long", "cat empty", "sort long | tail 3", "grep o long | wc", "ls /games/many", "ls /games/many | grep 9", "ls /games/many | sort | head 3", "cat /games/many/G", "clear", "{ seq 20000; } | wc", "{ cat long; } | grep x | wc"] {
+    for line in ["pwd", "cat long", "cat empty", "sort long | tail -n 3", "grep o long | wc", "ls /games/many", "ls /games/many | grep 9", "ls /games/many | sort | head -n 3", "cat /games/many/G", "clear", "{ seq 20000; } | wc", "{ cat long; } | grep x | wc"] {
         d.shell.text(line);
         (0..30).for_each(|_| d.turn());
         d.shell.text("\n");

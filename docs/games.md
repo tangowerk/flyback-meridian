@@ -115,7 +115,7 @@ game leaves no time for it, the screen says so, and it stays off until the next 
 ## Settings
 
 Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
-and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
+and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk -d 2 2` puts the second disk into the second one, `disk -d 2 -e` takes it out.
 
 ## Sound of the drives
 
@@ -158,7 +158,7 @@ An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings..
 In an Amiga the keys with the window are the Amiga keys, but for Flyback's own hotkeys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.
 
-A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
+A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk -s 20M work.hdf` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
 
@@ -198,7 +198,7 @@ A Quadra 800, the fastest Macintosh with a processor of the 68k family: 68040 wi
 `apps/mac.app`, and needs a Pi with 2 GB or more. Its ROM (1 MB, the one that begins with `F1ACAD13`) goes into `roms/mac`; neither that nor a system is included. System 7.1 to Mac OS 8.1 run on this machine.
 
 What is started is the image of its hard disk in `games/mac`: one of a whole disk, not of a single volume. The images of CDs beside it, up to four, are on the desktop as soon as that is there; so a game's CD goes into the same
-folder. To put a system on an empty image (`mkdisk /games/mac/disk.img 500M` makes one), have the system's CD as the first by its name beside it: as long as nothing is on the disk it starts from the CD. There *Drive Setup* or
+folder. To put a system on an empty image (`mkdisk -s 500M /games/mac/disk.img` makes one), have the system's CD as the first by its name beside it: as long as nothing is on the disk it starts from the CD. There *Drive Setup* or
 *HD SC Setup* prepares the disk. With the setting `start` at `cd` it does so later, too. The image of a CD can also be started by itself, if it has a system; the CD of a game says which disk to start instead. What the machine writes is written to the image, and states bring back the disk of their time as
 with a PC. With `memory` at `64m` there may be no state once programs have filled more than about 35 MB; `32m`, the usual one, always has one.
 

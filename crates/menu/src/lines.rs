@@ -81,7 +81,7 @@ impl Settings {
             all.push(format!("zone {}", self.zone));
         }
         if let Some(name) = self.start {
-            all.push(format!("mode start {name}"));
+            all.push(format!("mode -s {name}"));
         }
         // Those that others begin with come first, as there.
         let presets = Mode::PRESETS.into_iter().filter(|(_, m)| m.is_scart());
@@ -129,7 +129,7 @@ mod tests {
         let mode = |name| Mode::from_name(name).unwrap();
         s.set_place(mode("288p50"), Place { x: 2, y: -1, wide: -12, high: 0 });
         s.set_shape(mode("288p50"), Shape { left: 8, bow: -3, ..Shape::default() });
-        let tail = ["tick beep pitch 800", "set saver after 5", "# typed once, as this file wouldn't run any more: autoexec off", "zone +5:30", "mode start 576i50", "geometry 288p50 x 2 y -1", "geometry 288p50 width -1.2", "shape 288p50 left 8 bow -3"];
+        let tail = ["tick beep pitch 800", "set saver after 5", "# typed once, as this file wouldn't run any more: autoexec off", "zone +5:30", "mode -s 576i50", "geometry 288p50 x 2 y -1", "geometry 288p50 width -1.2", "shape 288p50 left 8 bow -3"];
         let effects = ["effect tube glow 30", "effect monitor"];
         assert_eq!(s.lines(true), [&["volume 65", "keyboard US"][..], &effects, &tail].concat());
         let far = effects.map(|l| format!("# only over HDMI: {l}"));

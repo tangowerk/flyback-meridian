@@ -23,6 +23,8 @@ pub struct Spot {
     /// The first word after the command, if this isn't it, and the second one.
     about: String,
     next: String,
+    /// The one in front of this.
+    last: String,
     /// Words between them.
     before: usize,
 }
@@ -60,7 +62,8 @@ pub fn spot(before: &str) -> Option<Spot> {
     };
     let word = |i: usize| earlier.get(stage + i).map_or(String::new(), |t| t.text.to_lowercase());
     let (about, next) = (word(1), word(2));
-    Some(Spot { start, text, command, about, next, before: earlier.len().saturating_sub(stage + 1) })
+    let last = if earlier.len() > stage + 1 { word(earlier.len() - stage - 1) } else { String::new() };
+    Some(Spot { start, text, command, about, next, last, before: earlier.len().saturating_sub(stage + 1) })
 }
 
 impl Spot {
@@ -87,8 +90,8 @@ impl Spot {
     fn wants_storage(&self) -> Option<&'static str> {
         match self.command.as_str() {
             _ if self.text.contains('/') => None,
-            "eject" | "home" | "bootdisk" => Some("/usb"),
-            "format" if self.before == 0 => Some("/usb"),
+            "eject" | "bootdisk" | "format" => Some("/usb"),
+            "home" if self.before == 1 && self.about == "set" => Some("/usb"),
             "umount" => Some(crate::share::NET),
             _ => None,
         }
@@ -102,6 +105,7 @@ impl Spot {
             ("set", 1..) => Some(Names::Words { of: self.about.clone(), first: self.next.clone(), before: self.before - 1 }),
             ("dial", 0) => Some(Names::Dial),
             ("mode" | "geometry" | "shape", 0) => Some(Names::Modes),
+            ("mode", 1) if self.about == "-s" => Some(Names::Modes),
             ("dial", 1) if self.about == "remove" => Some(Names::Dial),
             (name, before) if table::find(name).is_none() && settings.iter().any(|s| path::same(s, name)) => Some(Names::Words { of: name.into(), first: self.about.clone(), before }),
             _ => None,
@@ -133,7 +137,21 @@ impl Spot {
             all.extend(names.chain(["--help"]).filter(|n| n.starts_with('-') && path::behind(n, &self.text).is_some()).map(|n| Candidate { text: n.into(), open: false }));
             return all;
         }
-        if let Some(known) = known.filter(|c| !self.wants_open() && !c.takes_files() && self.command != "set") {
+        // What an option can be: `-t fat32|exfat`. A value of another kind is nobody's guess, unless files may stand here.
+        let values = known.and_then(|k| k.shown().find(|o| o.0.split(' ').any(|n| n.starts_with('-') && n == self.last))?.0.split(' ').next_back()).filter(|v| v.contains('|'));
+        let second = match (self.command.as_str(), self.about.as_str()) {
+            _ if values.is_some() => values.unwrap_or_default(),
+            _ if self.before != 1 => "",
+            ("home", "set") => "card",
+            ("allow", "set") => "weather|radio",
+            ("mode", "-s") => "none",
+            _ => "",
+        };
+        all.extend(second.split('|').filter(|w| !w.is_empty() && path::behind(w, &self.text).is_some()).map(|w| Candidate { text: w.into(), open: false }));
+        if values.is_some() {
+            return all;
+        }
+        if let Some(known) = known.filter(|c| !self.wants_open() && self.wants_storage().is_none() && !c.takes_files() && self.command != "set") {
             // Of several names with a value each, and a mode before them.
             let is_name = || matches!(known.name, "geometry" | "shape") && self.before % 2 == !known.words.split(' ').any(|w| path::same(w, &self.about)) as usize;
             let fitting = known.words.split(' ').filter(|w| !w.is_empty() && (self.before == 0 || is_name()) && path::behind(w, &self.text).is_some());
@@ -253,7 +271,7 @@ mod tests {
         assert_eq!(all("sort --h"), ["sort --help "]);
         assert_eq!(all("help whil"), ["help while "]);
         for (line, whole) in [
-            ("help vo", "help volume "), ("bluetooth rem", "bluetooth remove "), ("help net", "help network "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("geometry wi", "geometry width "), ("geometry x 2 h", "geometry x 2 height "), ("geometry 576i50 h", "geometry 576i50 height "), ("shape pin", "shape pincushion "), ("stop \"my g", "stop \"My Games\" "),
+            ("help vo", "help volume "), ("format -t ex", "format -t exfat "), ("mode --", "mode --help "), ("home s", "home set "), ("home set ca", "home set card "), ("allow set we", "allow set weather "), ("tftp pu", "tftp put "), ("mode -s no", "mode -s none "), ("dial l", "dial list "), ("bluetooth rem", "bluetooth remove "), ("help net", "help network "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("geometry wi", "geometry width "), ("geometry x 2 h", "geometry x 2 height "), ("geometry 576i50 h", "geometry 576i50 height "), ("shape pin", "shape pincushion "), ("stop \"my g", "stop \"My Games\" "),
         ] {
             assert_eq!(all(line), [whole], "{line}");
         }

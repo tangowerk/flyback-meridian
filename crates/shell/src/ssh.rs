@@ -51,13 +51,13 @@ fn rows(lines: Vec<Line>) -> Input {
 
 pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     match words {
-        [] => (),
+        [] | ["list"] => (),
         ["pair"] => return pair(ctx).await,
         ["on" | "off"] => {
             let off = words == ["off"];
             ctx.now(move |w| (w.door().off, w.door().changed) = (off, true)).await;
         }
-        ["remove" | "forget", who] => {
+        ["remove", who] => {
             let who = String::from(*who);
             let gone = ctx.now(move |w| {
                 let door = w.door();
@@ -75,7 +75,7 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             }
             return Ok(rows(whole(ctx, hosts.into_iter().map(|(name, print)| [text::span(Ink::Normal, format!("{name}  ")), text::span(Ink::Dim, print)].into()).collect(), 2)));
         }
-        ["hosts", "remove" | "forget", name] => {
+        ["forget", name] => {
             let who = String::from(*name);
             let gone = ctx.now(move |w| {
                 let door = w.door();

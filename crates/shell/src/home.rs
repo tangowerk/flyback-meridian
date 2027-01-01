@@ -33,19 +33,26 @@ const DEEP: usize = 40;
 
 fn said(at: &Where) -> Vec<String> {
     let lines: &[String] = &match at {
-        Where::Card => [String::from("Games and states are on the card."), "home /usb/NAME copies them to a disk and uses that from then on. It asks before.".into()],
+        Where::Card => [String::from("Games and states are on the card."), "home set /usb/NAME copies them to a disk and uses that from then on. It asks before.".into()],
         Where::Looks(name) => [format!("Flyback is still looking for its home, the disk {name}."), "Without it this start uses the card.".into()],
         Where::Missed(name, false) => [format!("Flyback's home is the disk {name}, but it wasn't there at the start."), "This time it is the card, and what you save stays there. Plug the disk in and restart.".into()],
         Where::Missed(name, true) => [format!("Flyback's home is /usb/{name}, but it came too late."), "This time it is the card, and what you save stays there. It counts again after a restart.".into()],
-        Where::Disk(name) => [format!("Flyback's home is /usb/{name}: its games, roms, saves, music, pictures, home and programs."), "Those of the card are in /card, as they were. home card goes back to them.".into()],
+        Where::Disk(name) => [format!("Flyback's home is /usb/{name}: its games, roms, saves, music, pictures, home and programs."), "Those of the card are in /card, as they were. home set card goes back to them.".into()],
         Where::Gone(name) => [format!("Flyback's home, the disk {name}, was pulled out."), "Nothing can be saved until it is back. The card's own folders are in /card.".into()],
     };
     lines.to_vec()
 }
 
-pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
+pub async fn home(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     let at = ctx.now(|w| w.home()).await;
     let from_usb = ctx.now(|w| w.is_from_usb()).await;
+    let word = match *words {
+        [] => None,
+        [word] if word.eq_ignore_ascii_case("note") => return note(ctx, &at).await,
+        ["set", word] => Some(word),
+        ["set"] => return Err(format!("home: set which one? {}", crate::table::how_to("home"))),
+        _ => return Err(format!("home: {}: what about it? {}", words.join(" "), crate::table::how_to("home"))),
+    };
     let Some(word) = word else {
         let mut lines = said(&at);
         match &at {
@@ -57,16 +64,13 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         }
         return Ok(say_all(lines));
     };
-    if word.eq_ignore_ascii_case("note") {
-        return note(ctx, &at).await;
-    }
     if ctx.sure {
         return Err("home: only a person can do that, not a script".into());
     }
     if word.eq_ignore_ascii_case("card") {
         return back(ctx, at).await;
     }
-    let name = disk(ctx, "home", &word).await?.name;
+    let name = disk(ctx, "home", word).await?.name;
     match &at {
         // Unless a PC has copied everything here: see `found_again`.
         Where::Disk(n) if *n == name && ctx.look(&path::join("/", DISKS)).await?.is_none() => return Ok(say_all(said(&at))),
@@ -216,7 +220,7 @@ async fn back(ctx: &Ctx, at: Where) -> Res<Input> {
     if !matches!(at, Where::Gone(_) | Where::Looks(_)) {
         hold(ctx).await?;
     }
-    let question = format!("Back to the games and states on the card, as they are there? Those on {name} stay on it and aren't copied; home /usb/{name} takes them again. Flyback restarts.");
+    let question = format!("Back to the games and states on the card, as they are there? Those on {name} stay on it and aren't copied; home set /usb/{name} takes them again. Flyback restarts.");
     if ctx.ask(question, &["Not now", "Go back"]).await != 1 {
         return Ok(none());
     }

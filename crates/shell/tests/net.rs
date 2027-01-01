@@ -223,7 +223,7 @@ fn echoes() {
     assert!(run(&mut d, &net, "ping -c 1 -t 1 198.51.100.7").contains("1: 192.0.2.1 says: too many routers on the way"));
     assert!(run(&mut d, &net, "ping -c 0x far.example").contains("takes a number"));
     // Through a pipe, and only as much as is wanted.
-    assert_eq!(run(&mut d, &net, "ping -c 0 198.51.100.7 | grep ttl | head 1 | cut -d , -f 2"), " ttl 57");
+    assert_eq!(run(&mut d, &net, "ping -c 0 198.51.100.7 | grep ttl | head -n 1 | cut -d , -f 2"), " ttl 57");
 }
 
 #[test]

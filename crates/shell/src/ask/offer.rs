@@ -108,6 +108,7 @@ impl Known {
             Some(known) if matches!(known.name, "geometry" | "shape") && self.is_no_mode(&words) => Err(format!("{} begins with a mode or with what is to change: {}", known.name, known.usage)),
             Some(known) if known.name == "cp" && nested(&words).is_some() => Err(nested(&words).unwrap_or_default()),
             Some(known) if matches!(known.name, "cp" | "mv") && let Some(place) = self.bare(&words) => Err(format!("that makes a file called {}: the place is {place}", path::name(&place))),
+            Some(_) if let Some(new) = table::old(&words) => Err(format!("that is now {new}")),
             Some(known) => match known.take(words.split_off(1))?.0.iter().find(|f| known.is_rash(f.0)) {
                 // Before something is lost Flyback asks, whoever had the idea.
                 Some(rash) => Err(format!("{} without -{}, so that Flyback asks first", known.name, rash.0)),
@@ -177,7 +178,7 @@ mod tests {
             assert_eq!(known.check(line), Ok(()), "{line}");
         }
         for (line, why) in [
-            ("apt install x", "no such command"), ("ls --human", "options with one letter"), ("ls -Q", "there is no -Q"), ("cp a /usb/STICK", "are called SANDISK"), ("ls /mnt/usb", "no /mnt"), ("ls /net/nas", "are called attic"), ("geometry 0", "begins with a mode"), ("geometry 240p", "begins with a mode"), ("cat a > /Users/x", "no /Users"), ("sudo rm a", "only one user"),
+            ("apt install x", "no such command"), ("ls --human", "there is no --human"), ("format 1 exfat A", "that is now format -t"), ("reset new", "that is now reset -n"), ("ls -Q", "there is no -Q"), ("cp a /usb/STICK", "are called SANDISK"), ("ls /mnt/usb", "no /mnt"), ("ls /net/nas", "are called attic"), ("geometry 0", "begins with a mode"), ("geometry 240p", "begins with a mode"), ("cat a > /Users/x", "no /Users"), ("sudo rm a", "only one user"),
             ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("cp -r /usb/SANDISK/games /games", "cp -r /usb/SANDISK/games /"), ("cp -r /net/attic/a/SNES /games/snes", "/SNES /games, and"), ("cp /home/a.txt SANDISK", "the place is /usb/SANDISK"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
         ] {
             let said = known.check(line);

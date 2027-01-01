@@ -277,9 +277,9 @@ fn a_zip_for_others() {
     assert!(d.shell.is_busy());
     d.shell.text("k");
     d.settle();
-    assert_eq!(d.run("unzip -l all.zip | tail 1"), "  683k  2 files");
+    assert_eq!(d.run("unzip -l all.zip | tail -n 1"), "  683k  2 files");
     assert_eq!(d.run("zip -vf all.zip notes.txt"), "notes.txt");
-    assert_eq!(d.run("unzip -l all.zip | tail 1 | cut -c 9-"), "1 file");
+    assert_eq!(d.run("unzip -l all.zip | tail -n 1 | cut -c 9-"), "1 file");
     d.run("zip - notes.txt | cat > b.zip");
     assert!(bytes(&d, "/home/b.zip") == bytes(&d, "/home/all.zip"));
     assert_eq!(d.run("zip all.zip; echo $?"), "zip: which .zip, and what into it? Use: zip [-v] [-f] file.zip file|folder ...\n2");

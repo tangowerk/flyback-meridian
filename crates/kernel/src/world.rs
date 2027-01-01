@@ -848,7 +848,7 @@ impl World for Turn<'_> {
             return Err(Fault::Other("it is write protected".into()));
         }
         if media.volumes.iter().any(|v| self.shelf.home().is_on(&v.name)) {
-            return Err(Fault::Other("it is Flyback's home. home card goes back to the card first".into()));
+            return Err(Fault::Other("it is Flyback's home. home set card goes back to the card first".into()));
         }
         if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
             return Err(Fault::Other("a game or an app from it is open: stop that first".into()));
