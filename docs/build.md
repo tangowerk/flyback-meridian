@@ -84,4 +84,5 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `flyback mcp` for the PC |
 | `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `flyback record` for the PC |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
+| `site` | the [page of all machines](https://tangowerk.github.io/flyback-meridian/): `site/make.py DIR` builds it from `machines.toml`, `.github/workflows/site.yml` publishes it |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |

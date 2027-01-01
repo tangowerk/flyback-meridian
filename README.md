@@ -11,7 +11,7 @@ Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam
 
 ## Features
 
-- **Eight machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Games](docs/games.md)
+- **Eight machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Table of all machines](https://tangowerk.github.io/flyback-meridian/), also those that may follow. [Games](docs/games.md)
 - **The original signal.** Over SCART, games have the lines and the refresh rate of their machine, for example 50.12 Hz for the C64.
 - **Cycle accuracy** for the C64, Amiga, NES and Vectrex. [How exact each machine is](docs/games.md)
 - **States and rewind.** Games save themselves every minute and continue where you stopped. Most can be rewound.

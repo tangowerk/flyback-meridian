@@ -159,7 +159,7 @@ year = 1976
 kind = "console"
 status = "wanted"
 cpu = "F8, 1.79 MHz"
-picture = "102 × 58, 4 colours in a line"
+picture = "about 102 × 58, 4 colours in a line"
 new = "F8, video, sound"
 draws = { size = [102, 58], palette = "channelf", cell = [102, 1], in_cell = 4, dither = 0.2, contrast = 1.2 }
 
@@ -195,7 +195,7 @@ year = 1979
 kind = "console"
 status = "wanted"
 cpu = "CP1610, 0.89 MHz"
-picture = "160 × 96, 16 colours"
+picture = "159 × 96, 16 colours"
 have = "AY sound"
 new = "CP1610, STIC"
 draws = { size = [160, 96], palette = "intellivision", cell = [8, 8], in_cell = 2, dither = 0.1 }
@@ -395,7 +395,7 @@ draws = { size = [256, 192], palette = "tms9918", cell = [8, 1], in_cell = 2, di
 [[machine]]
 id = "cga"
 name = "PC with CGA, Tandy 1000"
-year = 1984
+year = 1981
 kind = "computer"
 status = "wanted"
 cpu = "8088, 4.77 MHz"
@@ -425,7 +425,7 @@ year = 1983
 kind = "computer"
 status = "wanted"
 cpu = "Z80, 3.58 MHz"
-picture = "256 × 212, 256 colours"
+picture = "256 × 192, 15 colours; MSX2 256 × 212, 256 colours"
 have = "Z80, AY sound"
 new = "TMS9918, V9938, mappers"
 draws = { size = [256, 212], how = "free", levels = [8, 8, 4], dither = 0.17 }
@@ -470,7 +470,7 @@ draws = { size = [160, 200], palette = "ted", cell = [4, 8], in_cell = 4, shared
 [[machine]]
 id = "cpc"
 name = "Amstrad CPC"
-year = 1985
+year = 1984
 kind = "computer"
 status = "wanted"
 cpu = "Z80, 4 MHz"
@@ -612,7 +612,7 @@ year = 1985
 kind = "arcade"
 status = "wanted"
 cpu = "68000, 10 MHz, and a Z80"
-picture = "320 × 224, 4096 colours"
+picture = "320 × 224"
 have = "68000, Z80"
 new = "its video chips, YM2151"
 draws = { size = [320, 224], how = "free", levels = [32, 32, 32], dither = 0.03 }
@@ -689,7 +689,7 @@ year = 1989
 kind = "computer"
 status = "measure"
 cpu = "386, 16 MHz"
-picture = "320 × 240, 32768 colours"
+picture = "320 × 200, 32768 colours, and more"
 have = "486"
 new = "its graphics and sound, the CD"
 draws = { size = [320, 240], how = "free", levels = [32, 32, 32], dither = 0.03 }
