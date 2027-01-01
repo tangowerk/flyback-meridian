@@ -643,7 +643,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # All that come with a kernel. One of them is there, an older one.
-        all_of_it = {f"{name}.app" for name in ("a2600", "commands", "https", "mac", "megadrive", "neogeo", "pc", "radio", "snes", "spectrum", "vectrex", "weather", "badapple", *LEFT)}
+        all_of_it = {f"{name}.app" for name in ("a2600", "commands", "https", "mac", "md", "neogeo", "pc", "radio", "snes", "spectrum", "vectrex", "weather", "badapple", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -5171,15 +5171,15 @@ def test_spectrum():
             check_card(SPECTRUM_CARD)
 
 
-MEGADRIVE_CARD = ROOT / "target/test-megadrive-card.img"
+MD_CARD = ROOT / "target/test-md-card.img"
 
 
-def megadrive(turn, qmp_path, wait, port):
+def md(turn, qmp_path, wait, port):
     """A console with a battery in its cartridge, two controllers, keys, both regions, and a picture of two fields."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     _, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    probe, laced = "/games/megadrive/Probe.md", "/games/megadrive/Laced.bin"
+    probe, laced = "/games/md/Probe.md", "/games/md/Laced.bin"
     # What the program has read, from ff0004h on: both controllers, and how often it was started, which its battery keeps.
     shown = f"peek|/md/memory|{0xFF0004}"
 
@@ -5197,7 +5197,7 @@ def megadrive(turn, qmp_path, wait, port):
 
     has = lambda first=0, second=0, start=0: lambda text: text[:8] == f"{first:04x}{second:04x}" and text[10:12] == f"{start:02x}"
     if turn == 0:
-        ask(f"start|{probe}", 'Err(Other("megadrive.app is missing: update Flyback again, or copy it into /apps"))')
+        ask(f"start|{probe}", 'Err(Other("md.app is missing: update Flyback again, or copy it into /apps"))')
         return
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -5208,11 +5208,11 @@ def megadrive(turn, qmp_path, wait, port):
         sees("and once more", has(start=2))
         quiet(asker(wait, port)[0])
         return
-    ask("start|/games/megadrive/Nothing.gen", 'Err(Other("too short for a cartridge"))')
+    ask("start|/games/md/Nothing.gen", 'Err(Other("too short for a cartridge"))')
     ask(f"start|{probe}", 'Ok("done")')
     sees("the probe", has())
-    screenshot(qmp_path, "qemu-megadrive")
-    _, size, _, data = (ROOT / "target/qemu-megadrive.ppm").read_bytes().split(b"\n", 3)
+    screenshot(qmp_path, "qemu-md")
+    _, size, _, data = (ROOT / "target/qemu-md.ppm").read_bytes().split(b"\n", 3)
     colours = {bytes(data[i:i + 3]) for i in range(0, len(data) - 2, 3)}
     assert {b"\xff\0\0", b"\0\xff\0", b"\0\0\xff", b"\xff\xff\xff"} <= colours, f"{size}: {len(colours)} colours"
     press("^a")
@@ -5234,23 +5234,23 @@ def megadrive(turn, qmp_path, wait, port):
     quiet(asker(wait, port)[0])
 
 
-def test_megadrive():
+def test_md():
     """With cartridges of our own, which crates/emu-check writes."""
-    make_card(MEGADRIVE_CARD)
+    make_card(MD_CARD)
     with tempfile.TemporaryDirectory() as tmp:
-        (games := pathlib.Path(tmp, "games/megadrive")).mkdir(parents=True)
+        (games := pathlib.Path(tmp, "games/md")).mkdir(parents=True)
         subprocess.run([ROOT / "target/release/examples/programs", games], check=True)
         (games / "probe.md").rename(games / "Probe.md")
         (games / "laced.md").rename(games / "Laced.bin")
         (games / "Nothing.gen").write_bytes(b"nothing")
         for turn in range(3):
             if turn == 0:
-                subprocess.run(["mcopy", "-s", "-i", f"{MEGADRIVE_CARD}@@1048576", games.parent, "::"], check=True)
+                subprocess.run(["mcopy", "-s", "-i", f"{MD_CARD}@@1048576", games.parent, "::"], check=True)
             elif turn == 1:
-                bring_app(MEGADRIVE_CARD, "megadrive")
-            log = run(f"megadrive {turn}", "systems", "ready", functools.partial(megadrive, turn), ("-drive", f"if=sd,format=raw,file={MEGADRIVE_CARD}"))
+                bring_app(MD_CARD, "md")
+            log = run(f"md {turn}", "systems", "ready", functools.partial(md, turn), ("-drive", f"if=sd,format=raw,file={MD_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
-            check_card(MEGADRIVE_CARD)
+            check_card(MD_CARD)
 
 
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
@@ -7434,7 +7434,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | a2600.app, commands.app, https.app, mac.app, megadrive.app, snes.app, spectrum.app, vectrex.app are missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | a2600.app, commands.app, https.app, mac.app, md.app, snes.app, spectrum.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four large rooms in 2 GB: the fifth one takes that of the one that was used longest ago. Ringlet has a small one and keeps it.
     for n in range(1, 6):
@@ -7591,7 +7591,7 @@ def other_flybacks(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Flyback: update Flyback"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Flyback: update Flyback | strange.app has another app in it | viewer.app is no app'
-        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, megadrive.app, neogeo.app, nes.app, pc.app, player.app, snes.app, spectrum.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
+        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, md.app, neogeo.app, nes.app, pc.app, player.app, snes.app, spectrum.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
     # Each says why it doesn't run.
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Err(Other("ringlet.app is for a newer Flyback: update Flyback')
@@ -7617,8 +7617,8 @@ def without_files(_, wait, port):
     """The same card without the files: whatever somebody starts says what is missing."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    assert wait("apps: a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, megadrive.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, megadrive.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: ')
+    assert wait("apps: a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, md.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, md.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: ')
     for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/apps/ringlet", "ringlet"), ("/a.png", "viewer"), ("/a.mod", "player"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Flyback again, or copy it into /apps')
     quiet(answered)
@@ -10978,7 +10978,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_megadrive, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_md, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -10996,7 +10996,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "menu_part", "tidy", "ssh", "tools", "shell", "story", "stan", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "a2600", "spectrum", "megadrive", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "a2600", "spectrum", "md", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -11011,7 +11011,7 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
 else:
     commands = ["commands"] if {"autoexec", "classics", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
-for name in {"vectrex", "a2600", "spectrum", "megadrive"} & set(sys.argv[1:]):
+for name in {"vectrex", "a2600", "spectrum", "md"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", name], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)

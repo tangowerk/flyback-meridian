@@ -10,7 +10,7 @@ Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Mega 
 | `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
 | `games/nes` | NES | none |
 | `games/snes` | SFC, SMC | none |
-| `games/megadrive` | MD, GEN, SMD, BIN | none |
+| `games/md` | MD, GEN, SMD, BIN | none |
 | `games/a2600` | A26, BIN | none |
 | `games/spectrum` | TAP, TZX, Z80, SNA | `roms/spectrum`: `48.rom`, and `128.rom` for games of the 128K |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
@@ -209,7 +209,7 @@ The key with the window is Command (but for Flyback's own hotkeys), as is the ri
 
 ## The Mega Drive
 
-Called Genesis in America. It is a file of its own, `apps/megadrive.app` on the card: the image has it, and updates bring it. It needs no ROM. Games go into `games/megadrive`, as MD, GEN, SMD or BIN files; other things end in MD and BIN, too, so files with these are only games in that folder.
+Called Genesis in America. It is a file of its own, `apps/md.app` on the card: the image has it, and updates bring it. It needs no ROM. Games go into `games/md`, as MD, GEN, SMD or BIN files; other things end in MD and BIN, too, so files with these are only games in that folder.
 
 The signal over SCART has the console's own lines and rate: 59.92 pictures a second for Japan and America, 49.70 for Europe. Games change between 320 and 256 dots, some of them within a picture. Both are as wide on the TV set as they were, with the same border, and the signal stays as it is. Games with twice the lines (interlace) get two fields, [as the Amiga's](#the-picture).
 

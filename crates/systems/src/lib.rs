@@ -818,7 +818,7 @@ systems! {
     MegaDrive: About {
         name: "MD",
         title: "Mega Drive",
-        folder: "megadrive",
+        folder: "md",
         app: false,
         alone: false,
         makes_code: false,
@@ -1154,7 +1154,7 @@ mod tests {
         for (i, s) in System::ALL.iter().enumerate() {
             assert_eq!(*s as usize, i);
             assert!((1..=8).contains(&s.name().len()) && s.name().bytes().all(|b| b.is_ascii_alphanumeric()));
-            assert!(s.folder().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && (s.folder().eq_ignore_ascii_case(s.name()) || (9..=12).contains(&s.folder().len())));
+            assert!(s.folder().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && s.folder().eq_ignore_ascii_case(s.name()));
             // What the shell has in its root.
             assert!(!["apps", "games", "music", "open", "pictures", "roms", "saves", "programs", "home"].contains(&s.folder()));
             assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
@@ -1176,7 +1176,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "megadrive" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "md" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
@@ -1198,7 +1198,7 @@ mod tests {
             assert_eq!(System::of_path(path), Some(System::C64), "{path}");
         }
         assert_eq!(System::of_path("/games/c64/readme.txt"), None);
-        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/games/megadrive/a.bin", Some(System::MegaDrive)), ("/usb/A/games/megadrive/b.zip/a.MD", Some(System::MegaDrive)), ("/home/readme.md", None), ("/a.gen", Some(System::MegaDrive)), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
+        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/games/md/a.bin", Some(System::MegaDrive)), ("/usb/A/games/md/b.zip/a.MD", Some(System::MegaDrive)), ("/home/readme.md", None), ("/a.gen", Some(System::MegaDrive)), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
             assert_eq!(System::of_path(path), system, "{path}");
         }
     }

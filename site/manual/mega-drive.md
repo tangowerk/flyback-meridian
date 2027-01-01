@@ -4,7 +4,7 @@ The Mega Drive {next}, called Genesis in America, runs at the rate it had: 49.70
 
 ### What it needs
 
-Games are MD, GEN, SMD or BIN files in `/games/megadrive`, also in a .zip. The console itself needs no ROM.
+Games are MD, GEN, SMD or BIN files in `/games/md`, also in a .zip. The console itself needs no ROM.
 
 ### Keys
 

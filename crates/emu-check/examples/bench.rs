@@ -22,8 +22,8 @@ fn main() {
     write("roms/spectrum/128.rom", &spectrum::rom(Model::K128));
     write("games/spectrum/heavy.z80", &spectrum::z80(Model::K128, spectrum::HEAVY));
     write("games/spectrum/probe.z80", &spectrum::z80(Model::K128, spectrum::PROBE));
-    write("games/megadrive/heavy.md", &megadrive::heavy(b"U  "));
-    write("games/megadrive/heavy50.md", &megadrive::heavy(b"E  "));
+    write("games/md/heavy.md", &megadrive::heavy(b"U  "));
+    write("games/md/heavy50.md", &megadrive::heavy(b"E  "));
     write("games/snes/heavy.sfc", &snes::heavy());
     write("games/snes/plain.sfc", &snes::probe(false));
     write("games/snes/ground.sfc", &snes::ground());

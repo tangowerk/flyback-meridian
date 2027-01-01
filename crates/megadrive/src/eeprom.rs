@@ -36,10 +36,13 @@ const fn kind(wires: Wires, address: u8, size: usize) -> Kind {
 /// Any other one whose header tells of such a memory.
 pub const USUAL: Kind = kind(SEGA, 0, 128);
 
+/// Its header tells of ordinary memory with a battery, but its program only ever moves the two wires.
+pub const MISTAKEN: &str = "T-50606";
+
 /// By a part of the number in the header. (Measured by 8bitwizard and Eke, spritesmind.net.)
-const KNOWN: [(&str, Kind); 17] = [
+const KNOWN: [(&str, Kind); 20] = [
     ("T-081326", kind(FIRST, 1, 256)), ("T-81033", kind(FIRST, 1, 256)), ("T-81406", kind(SPLIT, 1, 256)), ("T-081276", kind(SPLIT, 1, 256)), ("T-081586", kind(SPLIT, 1, 2048)), ("T-81576", kind(SPLIT, 2, 8192)),
-    ("T-81476", kind(SPLIT, 2, 8192)), ("T-12046", USUAL), ("T-12053", USUAL), ("T-50396", kind(ARTS, 0, 128)), ("T-50176", kind(ARTS, 0, 128)), ("MK-1215", USUAL), ("MK-1228", USUAL), ("G-5538", USUAL), ("PR-1993", USUAL), ("G-4060", USUAL),
+    ("T-81476", kind(SPLIT, 2, 8192)), ("T-12046", USUAL), ("T-12053", USUAL), ("T-50396", kind(ARTS, 0, 128)), ("T-50176", kind(ARTS, 0, 128)), ("T-50446", kind(ARTS, 0, 128)), ("T-50516", kind(ARTS, 0, 128)), (MISTAKEN, kind(ARTS, 0, 128)), ("MK-1215", USUAL), ("MK-1228", USUAL), ("G-5538", USUAL), ("PR-1993", USUAL), ("G-4060", USUAL),
     ("T-120096", kind(JOINED, 1, 1024)),
 ];
 

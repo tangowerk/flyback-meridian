@@ -10,7 +10,7 @@ use crate::eeprom::{self, Eeprom};
 /// More than any cartridge of its time has, for new ones with banks.
 pub const MOST: usize = 8 << 20;
 /// Numbers of cartridges with a battery that their header doesn't tell of. Not simply all without: some look for memory there to find copies.
-const SILENT: [&str; 11] = ["T-50086", "T-50166", "T-50216", "T-50286", "T-50446", "T-50516", "T-172036", "T-172046", "T-172176", "T-172186", "T-172196"];
+const SILENT: [&str; 9] = ["T-50086", "T-50166", "T-50216", "T-50286", "T-172036", "T-172046", "T-172176", "T-172186", "T-172196"];
 /// Words of a bank.
 const BANK: usize = 0x4_0000;
 
@@ -108,9 +108,11 @@ impl Cart {
         let sum = u16::from_be_bytes([data[0x18E], data[0x18F]]);
         let (extra, from, to) = (&data[0x1B0..0x1B4], long(0x1B4), long(0x1B8));
         let has = &extra[..2] == b"RA";
-        let kind = eeprom::find(&number, sum).filter(|_| !has || to.wrapping_sub(from) < 2);
+        let kind = eeprom::find(&number, sum).filter(|_| !has || to.wrapping_sub(from) < 2 || number.contains(eeprom::MISTAKEN));
         let kind = kind.or((has && extra[2] & 0xF8 == 0xE8 && to.wrapping_sub(from) < 2).then_some(eeprom::USUAL));
+        // No chip has less than 8 KB, whatever the header says: one game uses more than it tells of.
         let (from, to) = (from & 0xFF_FFFE, to | 1);
+        let to = if to > from { to.max(from.saturating_add(0x3FFF)) } else { to };
         let saves = (has && kind.is_none() && (0x20_0000..0x40_0000).contains(&from) && to > from && to - from < 0x1_0000).then(|| Saves {
             from,
             to,
@@ -157,14 +159,21 @@ impl Cart {
         self.rom.get(at).copied().unwrap_or(0xFFFF)
     }
 
+    /// Where in the memory with a battery an address is. Nothing but the ROM keeps it from answering everywhere above 2 MB, again and again: one game only ever uses it 30000h above the place in its header.
+    fn place(&self, at: u32) -> Option<(Saves, usize)> {
+        let saves = self.saves?;
+        let size = saves.to - saves.from + 1;
+        let is_again = size.is_power_of_two() && (self.rom.len() as u32 * 2..0x40_0000).contains(&at);
+        ((saves.from..=saves.to).contains(&at) || is_again).then(|| (saves, (at.wrapping_sub(saves.from) % size) as usize))
+    }
+
     #[cold]
     fn read_kept(&self, at: u32) -> Option<u16> {
         if let Some(wires) = &self.wires {
             let w = wires.kind.wires;
             return (at & if self.rom.get(w.read_at as usize / 2).is_some() { !1 } else { 0x38_0000 } == w.read_at).then(|| (wires.read() as u16 * 0x101) << w.out);
         }
-        let saves = self.saves.filter(|s| (s.from..=s.to).contains(&at))?;
-        let i = (at - saves.from) as usize;
+        let (_, i) = self.place(at)?;
         Some(u16::from_be_bytes([*self.ram.get(i)?, *self.ram.get(i + 1)?]))
     }
 
@@ -184,8 +193,7 @@ impl Cart {
             }
             return;
         }
-        let Some(saves) = self.saves.filter(|s| self.saves_on && (s.from..=s.to).contains(&at)) else { return };
-        let i = (at - saves.from) as usize;
+        let Some((saves, i)) = self.place(at).filter(|_| self.saves_on) else { return };
         for (i, lane, byte) in [(i, 0xFF00, (v >> 8) as u8), (i + 1, 0xFF, v as u8)] {
             if let Some(cell) = self.ram.get_mut(i).filter(|_| lanes & saves.lanes & lane != 0) {
                 self.written |= *cell != byte;
@@ -273,6 +281,22 @@ mod tests {
     }
 
     #[test]
+    fn a_small_memory_answers_everywhere_above_the_rom() {
+        let mut data = sample();
+        data[0x1B0..0x1BC].copy_from_slice(&[b'R', b'A', 0xF8, 0x40, 0, 0x20, 0, 1, 0, 0x20, 0x0F, 0xFF]);
+        let mut cart = Cart::new(&data).ok().unwrap();
+        cart.write(0x23_06D0, 0x5656, 0xFF);
+        assert_eq!([0x20_06D0, 0x23_06D0, 0x3F_C6D0, 0x23_06D2].map(|at| cart.read(at)), [0xFF56, 0xFF56, 0xFF56, 0xFFFF]);
+        assert!(cart.written && cart.battery().len() == 0x4000 && cart.battery()[0x6D1] == 0x56);
+        // Beside a larger ROM only where its header says.
+        data.resize(4 << 20, 0);
+        let mut cart = Cart::new(&data).ok().unwrap();
+        cart.set(0xA1_30F1, 1);
+        cart.write(0x23_06D0, 0x5656, 0xFF);
+        assert!(!cart.written && cart.read(0x23_06D0) == 0);
+    }
+
+    #[test]
     fn a_header_may_forget_its_battery() {
         let mut data = sample();
         data[0x180..0x18E].copy_from_slice(b"GM T-50086 -00");
@@ -282,6 +306,16 @@ mod tests {
         // A longer number is another one.
         data[0x180..0x18E].copy_from_slice(b"GM T-500861-00");
         assert!(Cart::new(&data).ok().unwrap().battery().is_empty());
+    }
+
+    #[test]
+    fn a_header_may_be_mistaken_about_its_memory() {
+        let mut data = sample();
+        data[0x1B0..0x1BC].copy_from_slice(&[b'R', b'A', 0xF8, 0x20, 0, 0x20, 0, 1, 0, 0x20, 0x3F, 0xFF]);
+        for (number, size) in [(b"GM T-50606 -00", 128), (b"GM T-50396 -01", 0x4000)] {
+            data[0x180..0x18E].copy_from_slice(number);
+            assert_eq!(Cart::new(&data).ok().unwrap().battery().len(), size);
+        }
     }
 
     #[test]

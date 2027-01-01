@@ -69,7 +69,7 @@ test = false
 bench = false
 
 [[bin]]
-name = "megadrive"
+name = "md"
 test = false
 bench = false
 
