@@ -22,6 +22,7 @@ const REGION: usize = 0;
 const CONTROLLER: usize = 1;
 const BORDER: usize = 2;
 const SOUND: usize = 3;
+const SPECKS: usize = 4;
 
 /// Dots of a line. One of 320 has two of them for each of its own and one of 256 two and a half: both are as wide as on the real one, and a program that changes between them changes nothing for the TV set.
 const WIDTH: usize = 2 * DOTS;
@@ -89,6 +90,7 @@ impl MegaDrive {
         let data = game.data();
         let mut core = Core::new(data, region).map_err(Error::Game)?;
         core.set_dull(option(SOUND) == 0);
+        core.set_dots(option(SPECKS) == 0);
         let id = sum(data);
         if let Some(changes) = changes {
             let kept = state::open(changes, BATTERY, id).map_err(|_| Error::Changes)?;

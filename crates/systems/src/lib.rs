@@ -834,6 +834,8 @@ systems! {
             Choice { name: "border", values: &["real", "black"], standard: 0 },
             // As of the first consoles, with their filter and the gap in their converter, or without both.
             Choice { name: "sound", values: &["first", "clean"], standard: 0 },
+            // Real: a colour that changes within the picture is seen there as a dot.
+            Choice { name: "dots", values: &["real", "off"], standard: 0 },
             RUN_AHEAD,
             INTERLACE,
         ],

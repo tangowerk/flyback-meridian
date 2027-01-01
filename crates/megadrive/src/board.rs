@@ -29,6 +29,12 @@ const REFRESH: u64 = 128 * MAIN;
 /// The longest transfer there is, 64 K words while the picture is shown, takes some 3700 lines: nothing is further behind.
 const BEHIND: u64 = 5000 * LINE;
 const REFRESHES: u64 = 2 * MAIN;
+/// What the processor reads it takes near the end of an access, and the chip of the picture shows how things are at that moment; what it writes is there as late.
+const TAKEN: u64 = 3 * MAIN;
+/// Nobody gives it a number for an interrupt: it makes one itself, as for a part of the older 6800. Such an access ends with that one's clock, which goes round every ten: it takes 9 clocks at least.
+/// (Measured by Mask of Destiny, spritesmind.net.) Where that clock stands when the console starts is different each time there; here it begins with the first clock.
+const ASKS: u64 = 9;
+const ROUND: u64 = 10;
 
 /// The sound: its processor, its two chips and its memory.
 #[derive(Clone)]
@@ -219,11 +225,11 @@ impl Board {
                 _ => self.last,
             },
             0xC0..=0xDF => {
-                let now = self.now;
+                let now = self.now + TAKEN;
                 match at & 0x1C {
                     0 => {
                         let (v, then) = self.vdp.read(now);
-                        self.now = self.now.max(then);
+                        self.now = then.max(now) - TAKEN;
                         v
                     }
                     4 => self.vdp.read_status(now) | self.last & 0xFC00,
@@ -295,9 +301,12 @@ impl Board {
                 _ => {}
             },
             0xC0..=0xDF => match at & 0x1C {
-                0 => self.now = self.vdp.write(self.now, v).max(self.now),
+                0 => {
+                    let now = self.now + TAKEN;
+                    self.now = self.vdp.write(now, v).max(now) - TAKEN;
+                }
                 4 => {
-                    self.vdp.control(self.now, v);
+                    self.vdp.control(self.now + TAKEN, v);
                     if self.vdp.wants_bus() {
                         self.give();
                     }
@@ -392,7 +401,7 @@ impl Bus for Board {
     }
 
     fn acknowledge(&mut self, level: u8) -> u8 {
-        self.now += 4 * MAIN;
+        self.now += asks(self.now);
         self.vdp.acknowledge();
         24 + (level & 7)
     }
@@ -403,6 +412,12 @@ impl Bus for Board {
         self.sound.z80.reset();
         self.sound.ym.reset();
     }
+}
+
+/// How long the processor asks for the number of an interrupt, if it begins now.
+fn asks(now: u64) -> u64 {
+    let clock = now / MAIN;
+    ((clock + ASKS).next_multiple_of(ROUND) - clock) * MAIN
 }
 
 fn hear(ym: &mut Ym2612, psg: &mut Sn76489, heard: &mut u64, mix: &mut Mix, out: &mut Vec<[i16; 2]>, to: u64) {
@@ -504,4 +519,15 @@ impl flyback_z80::Bus for Small<'_> {
     }
 
     fn output(&mut self, _: u16, _: u8) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interrupt_is_asked_for_in_step_with_the_slow_clock() {
+        let all: Vec<u64> = (0..20).map(|clock| asks(clock * MAIN) / MAIN).collect();
+        assert!(all.iter().enumerate().all(|(clock, n)| (9..19).contains(n) && (clock as u64 + n).is_multiple_of(10)), "{all:?}");
+    }
 }

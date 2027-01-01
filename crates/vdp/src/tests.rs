@@ -97,3 +97,27 @@ fn a_plane_is_scrolled_down_by_whole_lines_of_the_picture() {
         assert!(row.iter().all(|dot| *dot == if line < 4 { on } else { off }), "line {line}");
     }
 }
+
+#[test]
+fn a_new_address_isnt_counted_up_by_what_was_to_be_read_ahead() {
+    let (vdp, start) = chip(&[]);
+    // In the picture, where slots are rare: three words are read, then another address comes in two halves, sooner or later after them.
+    for pause in 0..60 {
+        let mut vdp = vdp.clone();
+        for (i, b) in vdp.vram.iter_mut().enumerate() {
+            *b = if i & 1 == 0 { 0 } else { i as u8 / 2 };
+        }
+        let mut now = start + 50 * LINE as u64;
+        for from in [0u16, 64] {
+            vdp.control(now, from);
+            vdp.control(now + 28, 0);
+            now += 56;
+            for i in 0..3 {
+                let (v, then) = vdp.read(now);
+                assert_eq!(v, from / 2 + i, "{pause}");
+                now = then.max(now) + 28;
+            }
+            now += pause * 7;
+        }
+    }
+}

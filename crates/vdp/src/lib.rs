@@ -135,6 +135,9 @@ pub struct Vdp {
     pub pictures: u32,
     pub over_at: u64,
 
+    /// Whether a colour is seen where the beam is while it is written, as the real one has it.
+    pub dots: bool,
+
     // All below follows from the rest, or is only looked at.
     /// Dots of both planes: colour, palette, and whether it is in front. 16 more on the left for the first column.
     planes: [[u8; 384]; 2],
@@ -157,7 +160,7 @@ impl Keep for Vdp {
     fn keep(&mut self, k: &mut Keeper) {
         let Self {
             vram, cram, vsram, regs, code, at, half, queue, first, waits, begun, ahead, is_ahead, wants, moves, copied, still, late, level_before, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, down, fetched, shown,
-            sprites, called_at, pictures, over_at, planes: _, colours: _, frame: _, wides: _, next: _,
+            sprites, called_at, pictures, over_at, planes: _, colours: _, frame: _, wides: _, next: _, dots: _,
         } = self;
         k.bytes(&mut vram[..]);
         for word in queue {
@@ -182,7 +185,7 @@ impl Vdp {
         let mut new = Self {
             vram: memory::empty(), cram: [0; 64], vsram: [0; 40], regs: [0; 32], code: 0, at: 0, half: false, queue: [Word::default(); 4], first: 0, waits: 0, begun: false, ahead: 0, is_ahead: false, wants: false, moves: Moves::Nothing, copied: 0, still: 0, late: 0, level_before: 0, pal,
             called: false, line_called: false, too_many: false, hit: false, second: false, lines_left: 0, line: 225, began: 0, slot: 0, event: 0, wide: false, scroll: [0; 2], down: [0; 2], fetched: 0, shown: -(LEFT as i16), sprites: sprites::Sprites::default(),
-            called_at: 0, pictures: 0, over_at: 0, planes: [[0; 384]; 2], colours: [0; 192], frame: vec![0; WIDTH * HEIGHT], wides: [false; HEIGHT], next: 0,
+            called_at: 0, pictures: 0, over_at: 0, planes: [[0; 384]; 2], colours: [0; 192], frame: vec![0; WIDTH * HEIGHT], wides: [false; HEIGHT], next: 0, dots: true,
         };
         new.renew();
         new
@@ -478,7 +481,8 @@ impl Vdp {
         if v & 0xC000 == 0x8000 {
             self.set_register(now, (v >> 8) as u8 & 0x1F, v as u8);
         } else {
-            self.half = true;
+            // What is still to be read ahead isn't any more: it would count this address up before its other half is there.
+            (self.half, self.wants) = (true, false);
         }
     }
 
