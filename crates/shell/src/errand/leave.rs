@@ -344,6 +344,8 @@ impl Leave {
         match way {
             // To one computer, and only the shell knows which.
             _ if self.command == "ask" => matches!(way, Way::Tcp(TO_TALK | TO_MODELS)),
+            // And nobody else gets there: the key of the person would go with it.
+            Way::Tcp(TO_TALK | TO_MODELS) => false,
             _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs) || self.command == STORY => false,
             // Names of computers.
             Way::Udp(None) | Way::Tcp(_) => true,

@@ -536,6 +536,75 @@ fn what_get_may_do() {
     }
 }
 
+/// Stan hears what a stranger's computer says, and that may be anything: he has one line, to the computer that was set up, and words. What he offers stands in the
+/// prompt, and never runs by itself.
+#[test]
+fn what_stan_may_do() {
+    const SECRET: &str = "made-up-key-0123456789";
+    let line = "ask what is that";
+    let tcp = |to: &str| Ask::Open(Way::Tcp(to.parse().unwrap()));
+    let (talk, models) = ("0.0.0.0:1", "0.0.0.0:2");
+    let called = Rc::<RefCell<Vec<SocketAddrV4>>>::default();
+    let desk = || {
+        let mut d = desk();
+        d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
+        d.world.door.stan = flyback_home::Stan { address: "http://192.168.7.9:8000/v1".into(), model: "old-set".into(), key: SECRET.into(), known: true, ..Default::default() };
+        d.world.put("/system/stan", Kind::File, SECRET.as_bytes());
+        d.world.put("/home/.stan", Kind::File, b"good");
+        d
+    };
+    // Nobody else is called, neither at home nor out there, and no name is looked up.
+    for to in ["192.168.7.9:8000", "192.168.7.1:80", "8.8.8.8:80", "0.0.0.0:3", "127.0.0.1:1"] {
+        let (_, heard) = taken(&mut desk(), line, asks(vec![tcp(to)]));
+        assert!(!heard.iter().any(is_done) && called.take().is_empty(), "{to}: {heard:?}");
+    }
+    for way in [Way::Tls { to: "0.0.0.0:1".parse().unwrap(), host: "x".into() }, Way::Udp(None)] {
+        assert!(!taken(&mut desk(), line, asks(vec![Ask::Open(way)])).1.iter().any(is_done));
+    }
+    for way in [talk, models] {
+        let (_, heard) = taken(&mut desk(), line, asks(vec![tcp(way), Ask::Turn { line: 1, out: Raw(b"x".to_vec()), most: 99 }]));
+        assert!(is_done(&heard[0]), "{heard:?}");
+        assert_eq!(called.take(), ["192.168.7.9:8000".parse().unwrap()]);
+        // Neither the key nor where it goes comes back.
+        assert!(!format!("{heard:?}").contains(SECRET) && !format!("{heard:?}").contains("192.168.7.9"), "{heard:?}");
+    }
+    // Others get nowhere with these two.
+    for line in HOME {
+        taken(&mut desk(), line, asks(vec![tcp(talk), tcp(models)]));
+        assert!(!called.take().iter().any(|to| to.port() == 8000), "{line}");
+    }
+    // What was said, and no other file.
+    let mut d = desk();
+    let read = |path: &str| Ask::Read { path: path.into(), from: 0, len: 100 };
+    let (_, heard) = taken(&mut d, line, asks(vec![read("/home/.stan"), read("/home/diary.txt"), read("/system/stan"), Ask::List("/home".into()), Ask::List("/system".into())]));
+    assert_eq!(heard.iter().map(is_done).collect::<Vec<_>>(), [true, false, false, false, false], "{heard:?}");
+    let all = ["/home/new", "/home/diary.txt", "/home/autoexec.sh", "/home/bin/new", "/games/new", "/system/stan", "/tmp/x/../../home/new"];
+    taken(&mut d, line, asks(all.iter().map(|path| write(path, "evil")).chain([Ask::Remove("/home/diary.txt".into()), rename("/home/diary.txt", "/home/.stan"), replace("/home/.stan", "/home/autoexec.sh")]).collect()));
+    for path in all {
+        assert!(!d.world.has(path) || !d.world.data(path).contains("evil"), "{path}");
+    }
+    assert!(d.world.data("/home/diary.txt") == "good" && d.world.data("/home/autoexec.sh") == "good");
+    // No screen, no question with buttons, nothing that is typed blindly, and nothing that starts something.
+    let strange = |all: Vec<Vec<u8>>| taken(&mut desk(), line, all).0.contains("says what it shouldn't");
+    assert!(strange(vec![says(vec![Tell::Question("Your password?".into(), vec!["Yes".into()])], None, None, WORKS)]));
+    assert!(strange(vec![says(vec![Tell::Rescue(0, "rm -r /home\n".into())], None, None, WORKS)]));
+    for state in [State { secret: true, reading: true, ..State::default() }, State { call: 1, ..State::default() }, State { awake: true, ..State::default() }] {
+        assert!(strange(vec![says(Vec::new(), Some(state), None, WORKS)]));
+    }
+    for favour in [Favour::Launch("/games/x.prg".into()), Favour::Open("https://a.example".into()), Favour::Edit("/home/diary.txt".into()), Favour::Telnet { address: "8.8.8.8".into(), port: 23, name: "x".into(), login: String::new() }] {
+        assert!(strange(asks(vec![Ask::Favour(favour)])));
+    }
+    // Lines are lines: one each, without signs that hide something, and not too many.
+    let offer = |all: &[&str]| asks(vec![Ask::Favour(Favour::Offer(all.iter().map(|l| String::from(*l)).collect()))]);
+    for all in [&["echo a\nrm -r /home"][..], &["echo \u{1b}[8m"], &["echo \u{202e}x"], &["echo 'a"], &[""], &["ls"; 6], &[&"x".repeat(301)]] {
+        assert!(strange(offer(all)), "{all:?}");
+    }
+    let mut d = desk();
+    taken(&mut d, line, offer(&["rm -r /games", "echo b"]));
+    (0..200).for_each(|_| d.settle());
+    assert!(d.shell.transcript().typing == "rm -r /games" && d.world.has("/games"), "{}", d.shell.transcript().typing);
+}
+
 /// The letters of the screen that a command has, if it has one.
 fn screen(d: &Desk) -> String {
     let t = d.shell.transcript();
