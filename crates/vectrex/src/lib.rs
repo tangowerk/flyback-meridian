@@ -34,6 +34,8 @@ const RAM: usize = 0x400;
 /// What a cartridge can have: twice as much as the processor sees of it.
 pub const LARGEST: usize = 0x1_0000;
 const BANK: usize = 0x8000;
+/// Memory on a cartridge, for what its player makes: behind a ROM that ends where it begins.
+const MORE: core::ops::Range<u16> = 0x2000..0x2800;
 /// So long strokes are remembered.
 pub const REMEMBERED: u32 = CLOCK / 5;
 /// Two starts of the timer that are nearer than this don't begin two pictures.
@@ -59,6 +61,8 @@ pub struct Board {
     bios: Arc<[u8]>,
     cart: Arc<[u8]>,
     ram: [u8; RAM],
+    /// What is in [`MORE`]. Empty: the program has never written there, and the cartridge has none.
+    more: Vec<u8>,
     pub via: Via,
     pub psg: Psg,
     pub beam: Beam,
@@ -84,7 +88,7 @@ pub struct Board {
 
 impl Board {
     fn keep(&mut self, k: &mut Keeper, places: bool) {
-        let Self { bios: _, cart: _, ram, via, psg, beam, sound, trail, now, left, begins, known, starts, bus, waves, calls, hold: _, pots, film } = self;
+        let Self { bios: _, cart: _, ram, more, via, psg, beam, sound, trail, now, left, begins, known, starts, bus, waves, calls, hold: _, pots, film } = self;
         ram.keep(k);
         via.keep(k);
         psg.keep(k);
@@ -101,6 +105,13 @@ impl Board {
         pots.keep(k);
         k.refuse_if(*left != 0 || *known as usize > BEGINNINGS || !(0..1 << 16).contains(waves) || !beam.is_possible() || !psg.is_possible());
         if places { trail.keep_places(k) } else { trail.keep(k) }
+        // Nothing at all without one: those states are as they always were. What may come behind it is shorter.
+        let is_more = match k {
+            Keeper::Out(_) => !more.is_empty(),
+            Keeper::In { rest, .. } => rest.len() >= MORE.len(),
+        };
+        more.resize(if is_more { MORE.len() } else { 0 }, 0);
+        k.bytes(more);
         film.keep(k);
     }
 
@@ -196,7 +207,15 @@ impl Board {
         }
     }
 
+    /// A program that writes there has memory there: on a cartridge without any nobody would.
+    fn has_more(&self, at: u16) -> bool {
+        MORE.contains(&at) && (1..=MORE.start as usize).contains(&self.cart.len())
+    }
+
     fn peek_cart(&self, at: u16) -> u8 {
+        if let Some(v) = at.checked_sub(MORE.start).and_then(|i| self.more.get(i as usize)) {
+            return *v;
+        }
         if let Some(v) = (at as usize).checked_sub(film::WINDOW).and_then(|i| self.film.window.get(i)) {
             return *v;
         }
@@ -218,6 +237,9 @@ impl Board {
 
     /// Only memory takes something.
     pub fn poke(&mut self, at: u16, v: u8) {
+        if let Some(there) = at.checked_sub(MORE.start).and_then(|i| self.more.get_mut(i as usize)) {
+            *there = v;
+        }
         if (0xC800..0xE000).contains(&at) && at & 0x800 != 0 {
             self.ram[at as usize & (RAM - 1)] = v;
         }
@@ -270,6 +292,10 @@ impl Bus for Board {
         self.left += 1;
         self.bus = v;
         if at & 0xE000 != 0xC000 {
+            if self.has_more(at) {
+                self.more.resize(MORE.len(), 0);
+                self.more[(at - MORE.start) as usize] = v;
+            }
             if at == film::TURN && v == 2 && self.cart.len() <= BANK {
                 self.film.turn();
             }
@@ -322,7 +348,7 @@ impl Vectrex {
             return Err("a cartridge has 64 KB at most".to_string());
         }
         let board = Board {
-            bios: bios.into(), cart: cart.into(), ram: [0; RAM], via: Via::default(), psg: Psg::default(), beam: Beam::new(), sound: Sound::new(), trail: Trail::default(), now: 0, left: 0, begins: [0; BEGINNINGS], known: 0, starts: 0, bus: 0xFF, waves: 0, calls: false,
+            bios: bios.into(), cart: cart.into(), ram: [0; RAM], more: Vec::new(), via: Via::default(), psg: Psg::default(), beam: Beam::new(), sound: Sound::new(), trail: Trail::default(), now: 0, left: 0, begins: [0; BEGINNINGS], known: 0, starts: 0, bus: 0xFF, waves: 0, calls: false,
             hold: Hold::default(), pots: [0.0; 4], film: Film::default(),
         };
         let mut new = Self { cpu: Cpu::default(), board, over: 0 };
