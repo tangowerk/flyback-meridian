@@ -65,7 +65,7 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 8] = [
+pub const SCENARIOS: [Scenario; 9] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
@@ -74,6 +74,7 @@ pub const SCENARIOS: [Scenario; 8] = [
     ("disk", disk),
     ("chacha", cipher::run),
     ("nes", nes),
+    ("snes", snes_scenes),
 ];
 
 /// The hash in expected.txt.
@@ -257,7 +258,7 @@ fn emulator(system: System, name: &str, data: &[u8], frames: u32, write: bool) -
     e.set_drive_sound(0);
     let mut hash = Hash::default();
     let mut sound = Vec::new();
-    let mut line = [0; 384];
+    let mut line = vec![0; e.video().width.max(384)];
     let mut show = |e: &dyn Machine, hash: &mut Hash| {
         for y in 0..e.video().height {
             e.line(y, &mut line);
@@ -303,6 +304,11 @@ fn held(i: u32) -> Input {
 /// Everything on, with interrupts by lines and samples, on one console; the controllers and the memory of the cartridge on the other.
 fn nes() -> u64 {
     emulator(System::Nes, "heavy.nes", NES_HEAVY, 60, false) ^ emulator(System::Nes, "probe (Europe).nes", NES_PROBE, 60, false).rotate_left(1)
+}
+
+/// Everything that its chips for the picture can do, both halves of pictures, and the two largest chips of cartridges.
+fn snes_scenes() -> u64 {
+    [("heavy.sfc", snes::heavy()), ("laced.sfc", snes::laced()), ("second.sfc", snes::second()), ("drawn.sfc", snes::drawn())].iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::Snes, name, data, 60, false))
 }
 
 fn program() -> u64 {
