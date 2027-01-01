@@ -64,7 +64,13 @@ impl Play {
 
     /// In every turn while it runs.
     pub(super) fn follow_song(&mut self) {
-        let Some((now, switch, on)) = self.system.plays_on() else { return };
+        let Some((now, switch, on)) = self.system.plays_on() else {
+            // What played behind the shell before isn't here any more.
+            if self.song.now.is_some() || self.song.heard || self.song.hushed {
+                self.song = Song::default();
+            }
+            return;
+        };
         if !self.frozen {
             // In front its own keys do all of it.
             self.song = Song { heard: true, ..Song::default() };

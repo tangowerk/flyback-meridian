@@ -6126,6 +6126,17 @@ def player(again, qmp_path, wait, port):
     until_said("read|/player/song/paused", 'Ok("1 \\"0')
     press(*typed("go"), ENTER)
     until_said("playing|", 'Ok("None')
+    # Another program in front of the shell takes its place: behind the shell again, that one isn't a song.
+    press("=29+e3")
+    now(False)
+    ask("start|/games/nes/Probe.nes", 'Ok("done")')
+    until_said("guest|", 'Ok("Some(Guest { title: \\"Probe')
+    press("=29+e3")
+    time.sleep(3)
+    ask("playing|", 'Ok("None')
+    ask("kill||2", 'Ok("done")')
+    ask("bring|1", 'Ok("done")')
+    until_said("guest|", 'Ok("Some(Guest { title: \\"probe')
     press("=29")
     until_said("guest|", 'Ok("None')
     # Its state is still on its way to the card.
@@ -6140,6 +6151,8 @@ def test_player():
         subprocess.run([ROOT / "target/release/examples/player", "make", made], check=True)
         for name in ("itself.sid", "probe.sid", "probe.xm"):
             shutil.copy(made / name, songs)
+        (game := songs.parent / "nes/Probe.nes").parent.mkdir()
+        shutil.copy(ROOT / "crates/emu-check/nes/probe.nes", game)
         # As long as the real list, and the file in its middle.
         (music := pathlib.Path(tmp, "music")).mkdir()
         others = b"; /MUSICIANS/A/Abc.sid\r\n0123456789abcdef0123456789abcdef=1:02 0:03.456\r\n" * 33000
