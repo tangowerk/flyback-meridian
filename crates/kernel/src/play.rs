@@ -2552,7 +2552,7 @@ impl Play {
             picture.hold(mode, display);
         }
         keys.forget_typed();
-        self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
+        self.hands.begin(keys);
         self.drawing = Drawing::None;
         self.pace.start(display.count());
         audio.begin();
@@ -3909,6 +3909,9 @@ struct Hands {
     ahead: Vec<[Held; 2]>,
     /// An Alt that went together with another key is nobody else's until it is let go.
     alt: bool,
+    /// Buttons that were held already when the game got them: until they are let go they aren't its own. The keys have that from `Typed::forget`, the
+    /// mouse from `Clicks`.
+    stale: [u32; 2],
     sticks: [luneo_beam_usb::Buttons; 2],
     /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
@@ -3947,16 +3950,23 @@ pub fn by_place(held: luneo_beam_usb::Buttons) -> u32 {
 }
 
 impl Hands {
+    /// A game starts, or stands still: whatever is held now doesn't count until it is let go.
+    fn begin(&mut self, keys: &Keys) {
+        *self = Self { swapped: self.swapped, sticks: self.sticks, ..Self::default() };
+        for i in 0..2 {
+            let pad = keys.pad(i).map_or(luneo_beam_usb::Pad::default(), |look| look.pad);
+            self.sticks[i] = pad.left.directions(self.sticks[i]);
+            self.stale[i] = by_place(pad.buttons | self.sticks[i]);
+        }
+        keys.clicks();
+        keys.forget_rush();
+    }
+
     fn read(&mut self, keys: &Keys, paused: bool) {
         if paused {
             // What is held for the menu isn't meant for the game, nor what is typed for the bar over it.
             keys.forget_game();
-            (self.keys, self.down, self.pressed, self.held) = Default::default();
-            self.ahead.clear();
-            (self.mouse, self.clicks, self.tilt, self.pushed) = Default::default();
-            (0..2).for_each(|i| _ = keys.pad(i));
-            keys.clicks();
-            return;
+            return self.begin(keys);
         }
         keys.typed(|usage, down| self.keys.push(usage, down));
         self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0) && !keys.is_reset();
@@ -3964,7 +3974,7 @@ impl Hands {
         self.clicks.push(keys.clicks());
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
-                (self.down[i], self.pressed[i], self.sticks[i], self.tilt[i], self.pushed[i]) = Default::default();
+                (self.down[i], self.pressed[i], self.stale[i], self.sticks[i], self.tilt[i], self.pushed[i]) = Default::default();
                 continue;
             };
             self.tilt[i] = look.pad.right.without_dead_zone();
@@ -3973,9 +3983,12 @@ impl Hands {
             // From -127 to 127, both ways. Whoever uses the cross means that, however worn the stick is.
             let cross = { use luneo_beam_usb::Buttons as B; B::UP | B::DOWN | B::LEFT | B::RIGHT };
             let is_cross = look.pad.buttons & cross != luneo_beam_usb::Buttons::NONE;
-            self.pushed[i] = if is_cross { [0; 2] } else { [left.x, left.y.saturating_neg()].map(|v| (v / 258) as i8) };
-            // A press counts for the next picture, however short it was. Whoever lets go is seen at once.
             let down = by_place(look.pad.buttons | self.sticks[i]);
+            // One that was let go and pressed again since the last look is a new one.
+            self.stale[i] &= down & !by_place(look.pressed);
+            self.pushed[i] = if is_cross || self.stale[i] & by_place(cross) != 0 { [0; 2] } else { [left.x, left.y.saturating_neg()].map(|v| (v / 258) as i8) };
+            // A press counts for the next picture, however short it was. Whoever lets go is seen at once.
+            let down = down & !self.stale[i];
             self.pressed[i] |= down & !self.down[i];
             self.down[i] = down;
         }

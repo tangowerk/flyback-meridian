@@ -3366,6 +3366,13 @@ def classics(qmp_path, wait, port):
     # Programs from a list of one's own: as text, into their folder, and with the whole screen.
     web = fake_web.start()
     says(f"echo 'club http://10.0.2.2:{web.server_port}/programs.txt' >sources.txt; echo")
+    # The list may have been written by somebody else: that it leads into the network at home a person has to agree to, once.
+    says("get -l -s club small")
+    assert wait("The notes of get lead into the network at home"), "it goes there without a question"
+    press(*typed("get -s club small"), ENTER, "@2", "=51", ENTER, "@3")
+    screenshot(qmp_path, "qemu-at-home")
+    press(*typed("q"), "@0.5")
+    assert f"get 10.0.2.2:{web.server_port}\n" in (said := says("cat /system/visits")), said
     said = says("get -l -s club small")
     assert said.startswith("  1  http://10.0.2.2") and "Small, Pat, 1991, 4, CC BY 4.0" in said, said
     said = says("get -n 1 -s club two", 90)
@@ -5181,15 +5188,19 @@ def joysticks(qmp_path, wait, port):
     sees("C64 let go", "peek|/c64/memory|1536", port_2(0))
     # Two controllers: the first one in port 2, where most games want it, until the ports are swapped.
     both = lambda one, two: lambda text: (int(text[2:4], 16) & 31, int(text[:2], 16) & 31) == (31 ^ one, 31 ^ two)
-    press("^up", "^2:left+a")
+    # What is held over the menu or a reset counts once it was let go.
+    hold = lambda: press("^", "^2:", "@0.3", "^up", "^2:left+a")
+    hold()
     sees("two controllers", "peek|/c64/memory|1536", both(4 | 16, 1))
     swap = lambda: press("m", "@0.4", "J", "@0.2", "o", "@0.3", "m", "@0.5")
     swap()
+    hold()
     sees("the ports swapped", "peek|/c64/memory|1536", both(1, 4 | 16))
     # It stays so in this game, whatever happens to it.
     begun = wait.log().count("it has begun ")
     press("m5", "@0.3", "2")
     assert wait("it has begun ", begun + 1, timeout=30), "no reset"
+    hold()
     sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
     # By Ctrl+Alt+Del, too: once, however long it is held and Del is pressed, and only this machine. It can be undone.
     ask("write|/c64/memory|49152|here", 'Ok("done")')
@@ -5204,16 +5215,22 @@ def joysticks(qmp_path, wait, port):
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o", "@1")
+    hold()
     sees("swapped after a state", "peek|/c64/memory|1536", both(1, 4 | 16))
     swap()
+    hold()
     sees("and back", "peek|/c64/memory|1536", both(4 | 16, 1))
     swap()
+    hold()
     sees("swapped again", "peek|/c64/memory|1536", both(1, 4 | 16))
     # The same one started anew is a new game, and so is any other.
     ask("end|", 'Ok("done")')
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    sees("begun", "peek|/c64/memory|1536", both(0, 0), 60)
+    hold()
     sees("as usual", "peek|/c64/memory|1536", both(4 | 16, 1), 60)
     swap()
+    hold()
     sees("swapped before the next one", "peek|/c64/memory|1536", both(1, 4 | 16))
     press("^", "^2:", "@0.3")
     sees("both let go", "peek|/c64/memory|1536", both(0, 0))
@@ -5505,6 +5522,123 @@ def test_buttons():
         text = lambda name: subprocess.run(["mtype", "-i", card, f"::saves/PROBE/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         assert text(names["One"]) == "tone high\ndrive-sound as set\nrun-ahead as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
         assert text("PROBE.CFG") == "button-rb mouse-left\n", text("PROBE.CFG")
+
+
+HELD_CARD = ROOT / "target/test-held-card.img"
+
+
+def held(qmp_path, wait, port):
+    """What is held already when a game starts, is reset or has the screen again isn't meant for it: a key, a button of a controller or of the mouse counts once it was let
+    go. What is pressed afresh does at once, and what is held in a game stays."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+
+    def answer(line):
+        before = wait.log().count(f"WORLD {line} = ")
+        ask(line, "Ok(")
+        return re.findall(re.escape(f"WORLD {line} = ") + r'Ok\((?:"\d+ )?\\?"(.*?)\\?"', wait.log())[before]
+
+    def sees(what, **wanted):
+        """What the game sees, and still does a little later."""
+        now = lambda: {name: int(answer(f"read|/probe/video/{name}")) for name in ("key", "pad", "mouse")}
+        wanted = {"key": 0, "pad": 0, "mouse": 0} | wanted
+        end = time.monotonic() + 20
+        while (seen := now()) != wanted:
+            assert time.monotonic() < end, f"{what}: {seen}, not {wanted}"
+        time.sleep(0.3)
+        assert (seen := now()) == wanted, f"{what}, later: {seen}, not {wanted}"
+
+    def begins(what, how):
+        """Nothing gets to the game from its first picture on: it writes down key and pad of each of them."""
+        begun = wait.log().count("it has begun ")
+        how()
+        assert wait("it has begun ", begun + 1, timeout=60), f"{what}: it doesn't begin"
+        time.sleep(2)
+        first = "".join(answer(f"peek|/probe/memory|{at}") for at in (0, 32))
+        assert len(first) == 128 and not int(first, 16), f"{what}: {first}"
+        sees(what)
+
+    # The middle button of the mouse: the left one is the joystick's, too, and the right one has a meaning in the shell.
+    ENTER_, A, LEFT_, BUTTON = 0x28, 1 << 4, 1 << 2, 4
+    let_go = ("_-28", "^", "^2:", "~0,0", "@0.3")
+    hold = ("_28", "^a", "~0,0,4", "@0.3")
+    all_ = {"key": ENTER_, "pad": A, "mouse": BUTTON}
+
+    # Enter comes last, or a game that is quick to start would get it afresh. A is Enter, too, where a line is typed; the trigger is nothing there.
+    begins("from the shell", lambda: press("^", "~0,0", "^lt", "~0,0,4", *typed("/games/probe/One.prb"), "_28"))
+    press(*let_go)
+    sees("let go")
+    press(*hold)
+    sees("pressed afresh", **all_)
+    shell = wait.log().count("mode 480p60")
+    press(*let_go, "m6")
+    assert wait("mode 480p60", shell + 1), "the shell isn't back"
+    time.sleep(1)
+    begins("from the shell with A", lambda: press(*typed("/games/probe/Two.prb"), "^a"))
+    press("_28", "@0.3")
+    sees("Enter while A is held", key=ENTER_)
+    press(*let_go, *hold)
+    sees("all afresh", **all_)
+    # One goes, another one comes, and the box about the picture: the others are still held.
+    press("^a+left", "@0.3", "^left", "@0.2", "=3a+e3", "@0.5")
+    sees("still held", **all_ | {"pad": LEFT_})
+    press(*let_go)
+    # The page asks for more than Enter: one down is Reset.
+    begins("reset with Enter", lambda: press("m5", "@0.5", "=51", "@0.2", "_28"))
+    press("^a", "@0.3")
+    sees("a button while Enter is held", pad=A)
+    press(*let_go)
+    begins("reset with A", lambda: press("m5", "@0.5", "=51", "@0.2", "^a"))
+    press(*let_go)
+    begins("reset from the bar", lambda: press("[e3", "=2c", "]e3", "@0.5", "=15", "@0.2", "=28", "@0.5", "=51", "@0.2", "_28"))
+    press(*let_go)
+    # Held in the game, over a page, and when it is gone again. The second one lets go meanwhile and presses again.
+    press(*hold, "^2:left", "m5", "@0.5", "bb", "@0.3")
+    sees("back from a page")
+    press("^2:", "^2:b", "^a+left", "@0.3")
+    sees("pressed beside it", pad=LEFT_)
+    press("^", "^a", "_-28", "_28", "~0,0", "~0,0,4", "@0.3")
+    sees("let go once", **all_)
+    # Behind the shell, and in front of it again.
+    press("[e3", "=29", "]e3", "@0.7", "[e3", "=29", "]e3", "@0.7")
+    sees("back from the shell")
+    press(*let_go, *hold)
+    sees("pressed after the shell", **all_)
+    press(*let_go)
+    # A state, chosen with the key that is held.
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    press("m3", "@0.3", "^lt", "_28", "@1.5")
+    sees("a state")
+    press(*let_go, *hold)
+    sees("pressed after the state", **all_)
+    # A stick at its end is a direction, and forward faster than time stops with a page.
+    press(*let_go, "^,-32000,0,0,0,0,0", "@0.3")
+    sees("a stick", pad=LEFT_)
+    press("m5", "@0.5", "bb", "@0.3")
+    sees("a stick from before")
+    press("^", "@0.2", "^,-32000,0,0,0,0,0", "@0.3")
+    sees("the stick again", pad=LEFT_)
+    press("^", "[e3+4e", "@1", "m5", "@0.5", "bb", "@0.5")
+    forward = wait.log().count("forward: ")
+    time.sleep(1)
+    assert forward and wait.log().count("forward: ") == forward, "it is still fast"
+    press("]4e+e3")
+    sees("the end")
+
+
+def test_held():
+    make_card(HELD_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (games := pathlib.Path(tmp, "games/probe")).mkdir(parents=True)
+        (games / "One.prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 0]))
+        (games / "Two.prb").write_bytes(b"PRB1" + bytes([0xc0, 0x80, 0x40, 0]))
+        subprocess.run(["mcopy", "-s", "-i", f"{HELD_CARD}@@1048576", games.parent, "::"], check=True)
+    log = run("held", "systems", "ready", held, ("-drive", f"if=sd,format=raw,file={HELD_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
 
 
 PULL_CARD = ROOT / "target/test-pull-card.img"
@@ -9946,7 +10080,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9964,7 +10098,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}

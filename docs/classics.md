@@ -31,6 +31,8 @@ For scripts: `gopher -p ADDRESS` only says the words (a menu line by line, with 
 
 A menu may name any computer, so one out there can't lead to a device in your own network: that has to be typed.
 
+The same goes for what `gopher`, `gemini`, `news`, `irc` and `get` keep in their texts. If an address there leads to a device in your own network and you have never typed it, Beam asks once and then remembers it in `/system/visits`.
+
 ## Gemini
 
 Gopher's younger brother, from 2019: pages of plain text with links, and always encrypted. The same program shows both, and links lead from one to the other. `gemini geminiprotocol.net` goes there,

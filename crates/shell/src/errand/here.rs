@@ -21,7 +21,7 @@ use crate::{
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_app::App;
-use luneo_beam_home::{Answer, Cells, Fault, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, places, process::{self, Begin, End, News, Want, errno}};
+use luneo_beam_home::{Answer, Cells, Fault, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, is_outside, process::{self, Begin, End, News, Want, errno}};
 
 /// So long nothing is said if nothing happens: whatever the other side wants.
 const LONGEST_US: u32 = 100_000;
@@ -36,6 +36,8 @@ const MOST_RESCUED: usize = 3 << 20;
 const MOST_WORDS: usize = 1000;
 /// Of what is piped to `ftp`: its commands.
 const PIPED: usize = 64 << 10;
+/// So long the card may take until its lists are read.
+const DOOR_US: u64 = 8_000_000;
 
 /// Runs a command that isn't in the kernel, as if it were.
 pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>) -> Res<Input> {
@@ -106,7 +108,7 @@ type Going = Pin<Box<dyn Future<Output = Reply>>>;
 enum Looks {
     #[default]
     Else,
-    /// Notes of its own, as a person has written them.
+    /// Notes of its own.
     Notes,
     Pipe,
     Entry(String),
@@ -258,7 +260,7 @@ impl Errand {
         let Some(reply) = reply else { return };
         self.made.borrow_mut().tell(&mut self.ctx.port.borrow_mut());
         match (take(&mut self.looks), reply) {
-            (Looks::Notes, Reply::Bytes(Ok(data))) => self.ways.said(&text::decode(&data.0)),
+            (Looks::Notes, Reply::Bytes(Ok(data))) if !data.0.is_empty() => self.ways.has_read(),
             (Looks::Pipe, Reply::Input(Ok(None))) => self.leave.piped(&self.ctx.folder, None),
             (Looks::Pipe, Reply::Input(Ok(Some(data)))) => {
                 self.leave.piped(&self.ctx.folder, Some(&data.0));
@@ -400,7 +402,7 @@ impl Errand {
             Ask::Link => Reply::Link(ctx.now(|w| w.net().link()).await),
             Ask::Open(_) if self.lines.len() >= MOST_LINES => Reply::Line(Err(Fault::Other("too many lines".into()))),
             Ask::Open(way) if !self.leave.way(&way) => return Err(self.nonsense()),
-            Ask::Open(way) if !self.may_call(&way).await => Reply::Line(Err(Fault::Other("a server out there leads into the network at home. If you want to go there, type it".into()))),
+            Ask::Open(way) if !self.may_call(&way).await => Reply::Line(Err(Fault::Other(format!("{} into the network at home. If you want to go there, type it", self.leader())))),
             Ask::Open(way) => Reply::Line(match Wire::open(&ctx, way).await {
                 Ok(line) => {
                     let id = line.id().0;
@@ -466,12 +468,39 @@ impl Errand {
 
     async fn may_call(&mut self, way: &Way) -> bool {
         let (Way::Tcp(to) | Way::Tls { to, .. } | Way::Private { to, .. } | Way::Trust { to, .. }) = way else { return true };
-        let link = self.link().await;
-        let may = self.ways.may_call(*to, link.as_ref()) || self.leave.may_ask() && self.asks("At home", &format!("A server out there leads to {to}, into the network at home. Go there?"), &["No", "Go there"]).await == Some(1);
+        let (to, link) = (*to, self.link().await);
+        let is_kept = self.leave.has_notes() && !is_outside(*to.ip(), link.as_ref());
+        // What is typed while somebody out there talks may be meant for them: that counts for now, but isn't kept.
+        let mut allows = is_kept && !self.ways.is_out() && self.ways.is_typed(*to.ip());
+        let mut may = self.ways.may_call(to, link.as_ref()) || is_kept && self.was_allowed(to).await;
+        if !may && self.leave.may_ask() {
+            may = self.asks("At home", &format!("{} to {to}, into the network at home. Go there?", self.leader()), &["No", "Go there"]).await == Some(1);
+            allows = may && is_kept;
+        }
         if may {
-            self.ways.calls(*to, link.as_ref());
+            self.ways.calls(to, link.as_ref());
+        }
+        if allows {
+            let command = self.name;
+            self.ctx.now(move |w| w.door().visits.allow(command, to)).await;
         }
         may
+    }
+
+    /// Who it is that wants to go home.
+    fn leader(&self) -> String {
+        if self.ways.is_out() { "A server out there leads".into() } else { format!("The notes of {} lead", self.name) }
+    }
+
+    /// Whether a person has let it go there before.
+    async fn was_allowed(&self, to: SocketAddrV4) -> bool {
+        let (command, port) = (self.name, self.ctx.port.clone());
+        // That is on the card, and may still be read.
+        let until = port.borrow().now + DOOR_US;
+        self.ctx.world(move |w| {
+            let door = w.door();
+            if door.ready || port.borrow().now > until { Ready(door.visits.has(command, to)) } else { Pending }
+        }).await
     }
 
     /// A question that is the shell's own: whatever the program says, it can't answer this.
@@ -515,8 +544,7 @@ impl Errand {
         self.looks = match &ask {
             Ask::Input => Looks::Pipe,
             Ask::Entry(path) => Looks::Entry(path.clone()),
-            // Not what somebody out there may have changed since.
-            Ask::Read { path, .. } if !self.ways.is_out() && [places::GOPHER, places::NEWS, places::IRC, places::SOURCES].contains(&&**path) => Looks::Notes,
+            Ask::Read { path, .. } if self.leave.is_own(path) => Looks::Notes,
             _ => Looks::Else,
         };
         Ok(match ask {

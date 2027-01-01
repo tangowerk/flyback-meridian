@@ -335,6 +335,11 @@ impl Leave {
         self.kind != Kind::Asks
     }
 
+    /// Whether it keeps addresses from one time to the next.
+    pub fn has_notes(&self) -> bool {
+        matches!(self.kind, Kind::Own | Kind::Saves) && self.command != STORY
+    }
+
     pub fn favour(&self, what: &Favour) -> bool {
         match (self.command, what) {
             ("news", Favour::Edit(path)) => path == places::NEWS_DRAFT,

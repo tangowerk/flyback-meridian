@@ -217,6 +217,12 @@ impl Keys {
         self.rush.get() | self.rushed.take()
     }
 
+    /// Whatever of them is held goes on for nobody.
+    pub fn forget_rush(&self) {
+        self.rush.set(0);
+        self.rushed.set(0);
+    }
+
     pub fn press(&self, button: Button, down: bool) {
         self.events.borrow_mut().push(Did::Button(button, down), !down);
     }
