@@ -216,6 +216,7 @@ fn as_text() {
     assert!(all.contains("up to you to know") && d.world.data("/home/sources.txt").lines().all(|l| l.starts_with('#')), "{all}");
     let all = run(&mut d, "get -l tiny draughts | cat");
     assert!(all.starts_with("  1  archive:tiny  Tiny draughts") && all.contains("Kim Example, dosbox, 1993, 582k, CC BY 4.0") && !all.contains("up to you") && !all.contains('\x1b'), "{all}");
+    let all = run(&mut d, "get -l tiny draughts");
     assert!(all.trim_end().ends_with("There are 51: -p 2 has the next ones"), "{all}");
     assert_eq!(run(&mut d, "get -l -p 2 tiny"), " 51  archive:last  The last one");
     assert_eq!(run(&mut d, "get -l -c tiny | wc -l").trim(), "1");

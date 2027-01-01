@@ -299,7 +299,7 @@ pub fn old(words: &[Word]) -> Option<&'static str> {
     let fits = |word: &Word, old: &str| match old {
         "" => true,
         // Any number.
-        "0" => word.text.bytes().all(|b| b.is_ascii_digit()),
+        "0" => !word.text.is_empty() && word.text.bytes().all(|b| b.is_ascii_digit()),
         _ => match old.strip_prefix('!') {
             Some(now) => !now.split(' ').any(|n| path::same(n, &word.text)),
             None => old.split(' ').any(|n| path::same(n, &word.text)),
@@ -1001,7 +1001,7 @@ mod tests {
         ] {
             assert_eq!(now(line), Some(new), "{line}");
         }
-        for line in ["format -t exfat -n NAME 1", "mkdisk -s 20M a.hdf", "home", "home set card", "home note", "reset -n", "disk 2", "disk -d 2 1", "disk -d 2 -e", "button -r 3 a fire", "mode -s 576i50", "mode 288p50", "allow", "allow list", "allow set a yes", "tftp get nas a", "ssh forget a", "sort -k size", "head -n 5 a", "head -5", "head a", "ls 5"] {
+        for line in ["format -t exfat -n NAME 1", "mkdisk -s 20M a.hdf", "home", "home set card", "home note", "reset -n", "disk 2", "disk -d 2 1", "disk -d 2 -e", "button -r 3 a fire", "mode -s 576i50", "mode 288p50", "allow", "allow list", "allow set a yes", "tftp get nas a", "ssh forget a", "sort -k size", "head -n 5 a", "head -5", "head a", "head ''", "ls 5", "ssh remove 1"] {
             assert_eq!(now(line), None, "{line}");
         }
         for (name, _, _, new) in OLD {

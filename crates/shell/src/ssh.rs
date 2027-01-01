@@ -85,7 +85,7 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
                 door.hosts_changed |= gone;
                 gone
             });
-            return if gone.await { Ok(Fixed::row(text::line(Ink::Normal, format!("{name} is asked for its key again.")))) } else { Err(format!("ssh: {name} isn't known. ssh hosts shows them")) };
+            return if gone.await { Ok(Fixed::row(text::line(Ink::Normal, format!("{name} is asked for its key again.")))) } else { Err(format!("ssh: {name} isn't known. ssh hosts shows them. Who may come in goes with ssh remove")) };
         }
         ["key"] => return key(ctx).await,
         _ => return Err(format!("ssh: {}: what about it? {}", words.join(" "), crate::table::how_to("ssh"))),
