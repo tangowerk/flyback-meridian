@@ -364,6 +364,8 @@ impl Leave {
             // A picture, and never what else is there.
             ("gopher" | "gemini", Favour::Launch(path)) => path.starts_with(PICTURE) && path != PICTURE && !path.ends_with('~') && self.is_scratch(path),
             ("gopher" | "gemini", Favour::Telnet { .. }) => true,
+            // The shell shows it and asks first.
+            ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             _ => false,
         }
     }

@@ -8,6 +8,7 @@ use crate::{
     cable::Cable,
     commands::none,
     errand::{Favour, favour},
+    links::{self, MOST_LINKS},
     net::SECOND,
     notes::{self, Settings},
     parse::Word,
@@ -496,7 +497,7 @@ impl App {
             Place::Groups => &[("Enter", "open"), ("F1", "more"), ("Q", "leave"), ("Del", "give one up")],
             Place::Found => &[("Enter", "open"), ("+", "keep"), ("←", "back"), ("F1", "more")],
             Place::Threads => &[("Enter", "read"), ("←", "back"), ("F1", "more"), ("W", "write"), ("C", "all read"), ("/", "find")],
-            Place::Article => &[("Space", "on"), ("←", "back"), ("F1", "more"), ("N", "next new"), ("R", "answer"), ("S", "save"), ("/", "find")],
+            Place::Article => &[("Space", "on"), ("←", "back"), ("F1", "more"), ("N", "next new"), ("R", "answer"), ("O", "open a link"), ("S", "save"), ("/", "find")],
         };
         self.board.clear();
         let (rows, columns) = (self.board.rows, self.board.columns);
@@ -803,7 +804,7 @@ impl App {
             Place::Groups => all.extend(["Find groups...", "Look for new ones", "Another server...", "Give this group up"]),
             Place::Found => all.extend(["Keep this group", "Find groups..."]),
             Place::Threads => all.extend(["Next new one", "Write...", "All are read", if is_kept { "Give this group up" } else { "Keep this group" }, "Find..."]),
-            Place::Article => all.extend(["Next new one", "Answer...", "Save...", "Still new", "Find..."]),
+            Place::Article => all.extend(["Next new one", "Answer...", "Open a link...", "Save...", "Still new", "Find..."]),
         }
         all.push(if self.board.columns < 60 { "Small letters" } else { "Large letters" });
         all.push("Leave");
@@ -820,6 +821,7 @@ impl App {
             "Answer..." => 'r',
             "All are read" => 'c',
             "Save..." => 's',
+            "Open a link..." => 'o',
             "Still new" => 'u',
             "Find..." => '/',
             "Leave" => 'q',
@@ -838,6 +840,10 @@ impl App {
                 if self.choose_server().await? {
                     self.count().await?;
                 }
+            }
+            'o' if self.place == Place::Article => {
+                let (text, _) = Message::read(&self.raw).text();
+                links::pick(&self.ctx, &mut self.board, links::all_in(text.lines(), MOST_LINKS)).await?;
             }
             '+' => self.keep(None).await?,
             '-' => self.keep(Some(false)).await?,

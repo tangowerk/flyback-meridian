@@ -4,12 +4,14 @@
 //! own nobody else gets the link unless somebody has said so.
 
 use crate::{
+    board::Board,
+    errand::{Favour, favour},
     commands::{Args, launch, none, say},
     parse, path,
     streams::Input,
     work::{Ctx, Res},
 };
-use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 use beam_app::{MOST_WORDS, are_words};
 use luneo_beam_home::Kind;
 use luneo_beam_systems::System;
@@ -120,8 +122,14 @@ pub async fn open(ctx: &Ctx, typed: &str) -> Res<Input> {
     }
 }
 
-/// `None`: the person doesn't want any.
-async fn who(ctx: &Ctx, kind: &str) -> Res<Option<Who>> {
+/// What to do with a kind of link.
+enum Means {
+    Known(Who),
+    /// Nobody has said yet which of these it is.
+    Asks(Vec<System>),
+}
+
+async fn means(ctx: &Ctx, kind: &str) -> Res<Means> {
     let own = OWN.into_iter().find(|o| *o == kind);
     let mut apps = Vec::new();
     for app in System::every().filter(|s| s.opens().contains(&kind)) {
@@ -132,33 +140,144 @@ async fn who(ctx: &Ctx, kind: &str) -> Res<Option<Who>> {
     let k = kind.to_string();
     let chosen = ctx.now(move |w| w.door().passes.opener(&k).map(String::from)).await;
     if let Some(app) = chosen.and_then(|name| apps.iter().find(|a| a.folder().eq_ignore_ascii_case(&name))) {
-        return Ok(Some(Who::App(*app)));
+        return Ok(Means::Known(Who::App(*app)));
     }
     if let Some(own) = own {
-        return Ok(Some(Who::Own(own)));
+        return Ok(Means::Known(Who::Own(own)));
     }
+    if apps.is_empty() { Err(format!("No app here opens {kind} links")) } else { Ok(Means::Asks(apps)) }
+}
+
+/// The question, and its answers: the last one is no.
+fn question(kind: &str, apps: &[System]) -> (String, Vec<String>) {
+    let title = |a: &System| if a.about().title.eq_ignore_ascii_case(a.folder()) { a.about().title.to_string() } else { format!("{} ({})", a.about().title, a.folder()) };
+    let by = |a: &System| a.other().map(|o| format!(", by \"{}\",", o.author)).unwrap_or_default();
+    match apps {
+        [app] => (format!("Shall {}{} open {kind} links from now on? open -a changes it.", title(app), by(app)), vec!["Yes".into(), "No".into()]),
+        _ => (format!("Which app shall open {kind} links from now on? open -a changes it."), apps.iter().map(title).chain(["None".into()]).collect()),
+    }
+}
+
+/// `None`: the person doesn't want any.
+async fn who(ctx: &Ctx, kind: &str) -> Res<Option<Who>> {
+    let apps = match means(ctx, kind).await? {
+        Means::Known(who) => return Ok(Some(who)),
+        Means::Asks(apps) => apps,
+    };
     let all = apps.iter().map(|a| a.folder()).collect::<Vec<_>>();
-    if apps.is_empty() {
-        return Err(format!("No app here opens {kind} links. One that does says so when it is installed: /apps is its place"));
-    }
     if ctx.sure {
         return Err(format!("open: nobody has said yet which app opens {kind} links: open -a {}", all.join(" or open -a ")));
     }
-    let title = |a: &System| if a.about().title.eq_ignore_ascii_case(a.folder()) { a.about().title.to_string() } else { format!("{} ({})", a.about().title, a.folder()) };
-    let by = |a: &System| a.other().map(|o| format!(", by {}", o.author)).unwrap_or_default();
-    let app = match apps[..] {
-        [app] => (ctx.ask(format!("Shall {}{} open {kind} links from now on? open -a changes it.", title(&app), by(&app)), &["Yes", "No"]).await == 0).then_some(app),
+    let (words, answers) = question(kind, &apps);
+    let at = ctx.ask(words, &answers.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let Some(app) = apps.get(at).copied() else { return Ok(None) };
+    keep_new(ctx, app).await;
+    Ok(Some(Who::App(app)))
+}
+
+/// Whoever opens https here opens http as well, but nothing that somebody has already said something about, or that Beam does itself.
+async fn keep_new(ctx: &Ctx, app: System) {
+    keep(ctx, app, app.opens().iter().filter(|o| !OWN.contains(o)).copied().collect(), false).await;
+}
+
+/// A link that a program of the shell has found somewhere. Whoever wrote it there may be anybody, so the shell shows it before it goes on.
+pub struct Found {
+    address: String,
+    apps: Vec<System>,
+    /// Nobody has said yet who opens such ones.
+    is_new: bool,
+}
+
+impl Found {
+    pub async fn new(ctx: &Ctx, address: &str) -> Res<Self> {
+        let kind = address.split_once("://").map(|a| a.0.to_ascii_lowercase()).filter(|k| WEB.contains(&&**k)).ok_or("only links with http or https")?;
+        if !is_link(address) {
+            return Err("that is no address".into());
+        }
+        let (apps, is_new) = match Box::pin(means(ctx, &kind)).await? {
+            Means::Known(Who::App(app)) => ([app].into(), false),
+            Means::Known(Who::Own(_)) => return Err("only links with http or https".into()),
+            Means::Asks(apps) => (apps, true),
+        };
+        Ok(Self { address: address.into(), apps, is_new })
+    }
+
+    /// What the shell asks: the link, as it is, and who opens it. The last answer is no.
+    pub fn question(&self) -> (String, Vec<String>) {
+        // Its beginning says where it leads.
+        let shown: String = self.address.chars().take(LONG).collect();
+        let more = if shown.len() < self.address.len() { format!(" ... and {} letters more", self.address.len() - shown.len()) } else { String::new() };
+        if !self.is_new {
+            return (format!("Open {shown}{more} with {}?", self.apps[0].about().title), vec!["Open".into(), "No".into()]);
+        }
+        let kind = self.address.split_once("://").map_or("", |a| a.0).to_ascii_lowercase();
+        let (words, answers) = question(&kind, &self.apps);
+        (format!("{shown}{more}: {words}"), answers)
+    }
+
+    pub async fn open(self, ctx: &Ctx, answer: usize) -> Res<()> {
+        let Some(app) = self.apps.get(answer).copied() else { return Ok(()) };
+        if self.is_new {
+            keep_new(ctx, app).await;
+        }
+        begin(ctx, app, self.address).await.map(drop)
+    }
+}
+
+/// Rows for them in a question.
+pub const MOST_LINKS: usize = 9;
+/// Of an address in a question.
+const LONG: usize = 160;
+
+pub fn is_web(address: &str) -> bool {
+    WEB.iter().any(|w| address.strip_prefix(w).is_some_and(|rest| rest.starts_with("://")))
+}
+
+/// Whether it is one word of letters that everybody sees: an address has no others.
+fn is_link(address: &str) -> bool {
+    are_words(address) && address.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// The links in a text, each once, the last `most` of them.
+pub fn all_in<'a>(lines: impl Iterator<Item = &'a str>, most: usize) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for word in lines.flat_map(|l| l.split(|c: char| c.is_whitespace() || "<>\"".contains(c))) {
+        let Some(at) = WEB.iter().filter_map(|w| word.find(&format!("{w}://"))).min() else { continue };
+        let mut link = &word[at..];
+        // What stands behind it in a sentence.
+        while let Some(last) = link.chars().last().filter(|c| ".,;:!?'*]}".contains(*c) || *c == ')' && !link.contains('(')) {
+            link = &link[..link.len() - last.len_utf8()];
+        }
+        if is_link(link) && link.len() > "https://".len() {
+            all.retain(|l| l != link);
+            all.push(link.into());
+        }
+    }
+    all.split_off(all.len().saturating_sub(most))
+}
+
+/// Which one of them, if there are several, and then the shell asks whether that is what somebody wants.
+pub async fn pick(ctx: &Ctx, board: &mut Board, all: Vec<String>) -> Res<()> {
+    let at = match all.len() {
+        0 => return Err("there is no link with http or https here".into()),
+        1 => 0,
         _ => {
-            let names: Vec<String> = apps.iter().map(title).chain(["None".into()]).collect();
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let at = ctx.ask(format!("Which app shall open {kind} links from now on? open -a changes it."), &names).await;
-            apps.get(at).copied()
+            let names: Vec<&str> = all.iter().map(String::as_str).chain(["None"]).collect();
+            match board.choose("Open a link", "", &names).await {
+                Some(at) if at < all.len() => at,
+                _ => return Ok(()),
+            }
         }
     };
-    let Some(app) = app else { return Ok(None) };
-    // Whoever opens https here opens http as well, but nothing that somebody has already said something about, or that Beam does itself.
-    keep(ctx, app, app.opens().iter().filter(|o| !OWN.contains(o)).copied().collect(), false).await;
-    Ok(Some(Who::App(app)))
+    hand_over(ctx, board, &all[at]).await
+}
+
+/// To the app that opens it, and back when that isn't in front any more.
+pub async fn hand_over(ctx: &Ctx, board: &mut Board, link: &str) -> Res<()> {
+    board.leave();
+    let done = favour(ctx, Favour::Open(link.into())).await;
+    board.take();
+    done
 }
 
 async fn keep(ctx: &Ctx, app: System, kinds: Vec<&'static str>, anew: bool) {
@@ -204,5 +323,20 @@ pub async fn set(ctx: &Ctx, name: &str, address: Option<&str>) -> Res<Input> {
     match address {
         Some(address) => Box::pin(open(ctx, address)).await,
         None => Ok(say(format!("Beam opens {name} links itself again."))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_in_texts() {
+        let of = |text: &str| all_in(text.lines(), 3);
+        assert_eq!(of("see https://a.example/b?c=1#d, or (http://b.example)."), ["https://a.example/b?c=1#d", "http://b.example"]);
+        assert_eq!(of("<https://a.example/x_(y)> \"http://c.example/\"!"), ["https://a.example/x_(y)", "http://c.example/"]);
+        // The last one counts, and no more than there is room for.
+        assert_eq!(of("http://1.x http://2.x\nhttp://3.x http://1.x http://4.x"), ["http://3.x", "http://1.x", "http://4.x"]);
+        assert!(of("http:// https://. ftp://a.x gopher://b.x http://a\u{202e}b http://\u{e4}.x").is_empty());
     }
 }

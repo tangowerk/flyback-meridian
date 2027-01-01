@@ -27,6 +27,9 @@ The signs in front of a line: `►` a menu, `≡` a text, `?` a search, `☼` a 
 
 Pictures open in Beam's own viewer, and when that ends gopher is where it was. Places are lines in the text `/home/gopher.txt`: `Name: gopher://host/1/path`.
 
+Links to the web need an app that opens them. Beam shows the address and asks before it goes there, and the first time also which app it shall be ([more](apps.md#words-and-links)). In `news` O opens a link
+of an article, in `irc` it is Ctrl+O or `/open`, for the last nine of a window.
+
 For scripts: `gopher -p ADDRESS` only says the words (a menu line by line, with the address behind each), `gopher -o file ADDRESS` saves what is there.
 
 A menu may name any computer, so one out there can't lead to a device in your own network: that has to be typed.

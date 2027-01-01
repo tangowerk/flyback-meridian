@@ -1,6 +1,12 @@
 //! Words behind the name of an app, and who opens a link.
+#![allow(dead_code)]
+#[path = "common/classics.rs"]
+mod classics;
 mod common;
+#[path = "common/sockets.rs"]
+mod sockets;
 
+use classics::{Servers, click, screen, shows, until};
 use common::{Desk, Fake};
 use luneo_beam_home::Kind;
 use luneo_beam_systems::others::learn;
@@ -78,7 +84,7 @@ fn a_person_says_once_who_opens_links() {
     assert!(begun(&mut d, "allow").1.contains("rival     opens     https links"), "{}", d.last());
     // The only one for http has to be allowed as well.
     let (started, said) = begun(&mut d, "open http://example.org");
-    assert!(started.is_empty() && said.contains("Shall Flash, by Somebody open http links from now on?"), "{said}");
+    assert!(started.is_empty() && said.contains("Shall Flash, by \"Somebody\", open http links from now on?"), "{said}");
     d.press(ENTER);
     d.settle();
     assert_eq!(d.world.started, ["/apps/flash http://example.org"]);
@@ -94,7 +100,7 @@ fn a_person_says_once_who_opens_links() {
     begun(&mut d, "open -a rival");
     d.world.nodes.remove("/apps/rival");
     let (started, said) = begun(&mut d, "open https://example.org");
-    assert!(started.is_empty() && said.contains("Shall Flash, by Somebody open https"), "{said}");
+    assert!(started.is_empty() && said.contains("Shall Flash, by \"Somebody\", open https"), "{said}");
     d.press(RIGHT);
     d.press(ENTER);
     d.settle();
@@ -130,4 +136,96 @@ fn nobody_takes_links_by_itself() {
     }
     assert_eq!(begun(&mut d, "open page.htm").0, ["/home/page.htm"]);
     assert!(!d.run("open").contains("no address"));
+}
+
+const DOWN: u8 = 0x51;
+const F1: u8 = 0x3A;
+const ESCAPE: u8 = 0x29;
+
+/// With the made-up servers.
+fn online() -> (Servers, Desk) {
+    let mut d = desk();
+    d.world.net = Box::new(sockets::Sockets::default());
+    (Servers::start(), d)
+}
+
+/// What somebody out there has written leads on only with a key on the link and one more on its address.
+#[test]
+fn a_link_in_gopher() {
+    let (servers, mut d) = online();
+    d.world.nodes.remove("/apps/rival");
+    d.shell.text(&format!("gopher 192.168.7.9:{}\n", servers.port("gopher")));
+    click(&mut d, "The same on the web");
+    // The first time it is also asked who opens such ones.
+    shows(&mut d, "http://www.example.org/: Shall Flash");
+    d.press(DOWN);
+    d.press(ENTER);
+    shows(&mut d, "About this place");
+    assert!(d.world.started.is_empty() && d.world.door.passes.opener("http").is_none());
+    click(&mut d, "The same on the web");
+    shows(&mut d, "Shall Flash");
+    d.press(ENTER);
+    until(&mut d, "the app", |d| !d.world.started.is_empty());
+    assert_eq!((d.world.started.as_slice(), d.world.door.passes.opener("https")), (&["/apps/flash http://www.example.org/".to_string()][..], Some("flash")));
+    // Gopher is still where it was, and from now on only the address is shown.
+    d.world.freeze();
+    d.world.started.clear();
+    shows(&mut d, "About this place");
+    click(&mut d, "The same on the web");
+    shows(&mut d, "Open http://www.example.org/ with Flash?");
+    d.press(ESCAPE);
+    shows(&mut d, "About this place");
+    assert!(d.world.started.is_empty());
+}
+
+#[test]
+fn a_link_without_an_app() {
+    let (servers, mut d) = online();
+    ["flash", "rival"].iter().for_each(|a| _ = d.world.nodes.remove(&format!("/apps/{a}")));
+    d.shell.text(&format!("gopher 192.168.7.9:{}\n", servers.port("gopher")));
+    click(&mut d, "The same on the web");
+    shows(&mut d, "No app here opens http links");
+    shows(&mut d, "http://www.example.org/");
+}
+
+#[test]
+fn links_in_news_and_irc() {
+    let (servers, mut d) = online();
+    d.run("open -a flash");
+    d.world.put("/home/news.txt", Kind::File, format!("server: 192.168.7.9 {}\nname: Kim <kim@example.org>\n", servers.port("nntp")).as_bytes());
+    d.world.put("/home/.newsrc", Kind::File, b"comp.sys.tv: 1-101\n");
+    d.shell.text("news\n");
+    until(&mut d, "counts", |d| screen(d).iter().any(|l| l.contains("comp.sys.tv") && l.trim_end().ends_with('4')));
+    d.press(ENTER);
+    shows(&mut d, "4 new");
+    click(&mut d, "Ada");
+    shows(&mut d, "gesagt.");
+    d.shell.text("o");
+    shows(&mut d, "Open https://news.example/tv?a=1 with Flash?");
+    d.press(ENTER);
+    until(&mut d, "the app", |d| !d.world.started.is_empty());
+    assert_eq!(d.world.started, ["/apps/flash https://news.example/tv?a=1"]);
+    d.world.freeze();
+    d.world.started.clear();
+    shows(&mut d, "gesagt.");
+    d.shell.text("q");
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+
+    d.shell.text(&format!("irc -n beamtest 192.168.7.9:{} tv\n", servers.port("irc")));
+    shows(&mut d, "4 here");
+    d.shell.text("/open\n");
+    shows(&mut d, "there is no link");
+    d.press(ENTER);
+    d.shell.text("one http://a.example/1, two (https://b.example/2).\n");
+    shows(&mut d, "two (");
+    d.press(F1);
+    shows(&mut d, "Open a link...");
+    d.shell.text("o");
+    shows(&mut d, "None");
+    d.press(DOWN);
+    d.press(ENTER);
+    shows(&mut d, "Open https://b.example/2 with Flash?");
+    d.press(ENTER);
+    until(&mut d, "the app", |d| !d.world.started.is_empty());
+    assert_eq!(d.world.started, ["/apps/flash https://b.example/2"]);
 }

@@ -37,6 +37,8 @@ pub enum Favour {
     Telnet { address: String, port: u16, name: String, login: String },
     /// `get` has put a file where it belongs that was here already.
     Placed(String),
+    /// A link that a person has chosen in it.
+    Open(String),
 }
 
 /// For commands: ends when the person is back.

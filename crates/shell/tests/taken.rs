@@ -384,6 +384,23 @@ fn telnet_is_asked_for() {
     assert!(d.last().contains("8.8.8.8") && called.borrow().is_empty(), "{}", d.last());
 }
 
+/// A link out of one of these programs is opened by nobody without a yes to the shell, and it is one, and one of the web.
+#[test]
+fn links_are_asked_for() {
+    let open = |link: &str| asks(vec![Ask::Favour(Favour::Open(link.into()))]);
+    // Without an app for it there is nothing to ask for: see links.rs for the others.
+    for line in [HOME[0], HOME[2], HOME[4]] {
+        for link in ["https://a.example", "gopher://a.example", "file:///home/x", "https://a b", "https://a\u{1b}[2J", "https://a\u{202e}b", "", "run x"] {
+            let mut d = desk();
+            assert!(!taken(&mut d, line, open(link)).0.contains("says what it shouldn't"), "{line}: {link}");
+            assert!(d.world.started.is_empty());
+        }
+    }
+    for line in [HOME[3], HOME[5], HOME[7]] {
+        assert!(taken(&mut desk(), line, open("https://a.example")).0.contains("says what it shouldn't"), "{line}");
+    }
+}
+
 /// What `get` has loaded is only started once somebody has said yes to the shell itself, and only a game where games are. Folders it makes there, and nowhere else.
 #[test]
 fn what_get_may_do() {

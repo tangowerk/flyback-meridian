@@ -10,7 +10,7 @@ use super::{
 use crate::{
     board::Board,
     call::{self, Call},
-    commands,
+    commands, links,
     net::Wire,
     parse::Word,
     program::{self, Running},
@@ -510,6 +510,7 @@ impl Errand {
                 self.handed.iter_mut().for_each(|h| h.placed = Some(path.clone()));
                 Reply::Favour(Ok(()))
             }
+            Ask::Favour(Favour::Open(address)) => Reply::Favour(Box::pin(self.link_out(&address)).await),
             // That was asked together with the rest.
             Ask::Favour(Favour::Launch(_)) if self.handed.as_ref().is_some_and(|h| !h.starts) => Reply::Favour(Ok(())),
             Ask::Favour(Favour::Launch(path)) if let Some(Handed { gift, placed: Some(placed), .. }) = &self.handed => {
@@ -566,6 +567,18 @@ impl Errand {
         ctx.port.borrow_mut().call = call;
         ctx.out(Out::Cells(cells));
         answer
+    }
+
+    async fn link_out(&mut self, address: &str) -> Res<()> {
+        let ctx = self.ctx.clone();
+        let found = links::Found::new(&ctx, address).await?;
+        let (words, answers) = found.question();
+        let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
+        let Some(answer) = self.asks("A link", &words, &answers).await else { return Ok(()) };
+        found.open(&ctx, answer).await?;
+        ctx.port.borrow_mut().leaving = false;
+        pause().await;
+        Ok(())
     }
 
     async fn telnet(&mut self, address: &str, port: u16, name: &str, login: &str) -> Res<()> {
@@ -757,7 +770,7 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             shown
         }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) => Ok(()),
     }
 }
 
