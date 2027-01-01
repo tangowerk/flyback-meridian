@@ -9347,7 +9347,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     second = ssh_test.Terminal(me)
     second.until(r"^/$")
     assert terminal.ends() == 1 and b"works here now" in terminal.raw
-    second.type("ssh forget 1\r")
+    second.type("ssh remove 1\r")
     assert second.ends() == 1 and me.run("ls").returncode == 255
     # Switched off before that, the two copies of the table may differ.
     assert wait("ssh: who may come in is on the card"), "forgotten, but not on the card"

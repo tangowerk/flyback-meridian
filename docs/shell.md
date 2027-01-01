@@ -272,6 +272,7 @@ Up to 0.3.0 some of Flyback's own commands were typed in another way. That is ov
 | `allow weather no` | `allow set weather no` |
 | `tftp nas get file` | `tftp get nas file` |
 | `ssh hosts remove NAME` | `ssh forget NAME` |
+| `ssh forget 1`, `wifi forget NAME`, `bluetooth forget 1` | `remove` instead of `forget` |
 | `ls \| sort size` | `ls \| sort -k size` |
 | `head 5`, `tail 5` | `head -n 5`, `tail -n 5` |
 
