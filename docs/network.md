@@ -1,6 +1,6 @@
 # Network
 
-Gigabit ethernet, with DHCP or a fixed address, no Wi-Fi. Flyback is called `flyback` there; a line `# name beam-two` in `config.txt` on the card gives it another name, which two of them in one network need. `hostname beam-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
+Gigabit ethernet, with DHCP or a fixed address, no Wi-Fi. A new card is called `flyback` there, by the line `# name flyback` in its `config.txt`; two of them in one network need different names. A card from before 0.3.0 has no such line and keeps its old name, `luneo-beam`. `hostname flyback-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
 
 ## The address
 

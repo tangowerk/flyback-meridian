@@ -7,7 +7,7 @@ For something that reads and writes text in the shell a [program in C or Rust](t
 
 ## In five minutes
 
-You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/luneo-beam/releases) `flyback`, the program in
+You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/flyback-meridian/releases) `flyback`, the program in
 `flyback-tools-x86_64-linux.tar.gz` (or `cargo run -p flyback-tool --` in Flyback's repository).
 
 ```sh

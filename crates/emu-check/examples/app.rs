@@ -7,7 +7,7 @@ use std::io::{Seek, Write};
 use flyback_package::{App, CHIP, COMMANDS, DIAL, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
 use flyback_emu::{Emulator, Input, Roms, System};
 
-const LICENCE: &str = "GPL-3.0-only\nCopyright (C) 2026 tangowerk\nSource and licence: https://github.com/tangowerk/luneo-beam\n";
+const LICENCE: &str = "GPL-3.0-only\nCopyright (C) 2026 tangowerk\nSource and licence: https://github.com/tangowerk/flyback-meridian\n";
 /// Pixels, at most, and pictures until something is to be seen.
 const SIDE: usize = 128;
 const WAIT: usize = 150;

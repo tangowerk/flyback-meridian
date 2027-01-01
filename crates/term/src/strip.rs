@@ -59,13 +59,16 @@ fn place(skip: usize, long: &[usize], gap: usize) -> (Vec<(usize, usize)>, usize
     (titles, at.saturating_sub(gap))
 }
 
-/// Room is made in this order: the titles come closer, a program's name is cut off, the clock goes, and then the first titles.
+/// Room is made in this order: the titles come closer, a program's name is cut off, the clock goes, our own name is cut to `Fly`, and then the first titles go.
 #[inline(never)]
 fn arrange(bar: &Bar, columns: usize) -> Row {
-    let long: Vec<usize> = bar.titles.iter().map(|t| t.chars().count()).collect();
+    let mut long: Vec<usize> = bar.titles.iter().map(|t| t.chars().count()).collect();
     let clock = if bar.clock.is_empty() { 0 } else { bar.clock.chars().count() };
     let open = bar.open.as_ref().map_or(0, |o| o.title);
-    for with_clock in [true, false] {
+    for (with_clock, short) in [(true, false), (false, false), (false, true)] {
+        if short && let Some(first) = long.first_mut() {
+            *first = 3.min(*first);
+        }
         let room = columns.saturating_sub(if with_clock && clock > 0 { clock + 1 } else { 0 });
         for gap in [3, 2, 1] {
             let (titles, end) = place(0, &long, gap);
@@ -318,9 +321,9 @@ mod tests {
             assert!(row.skip > 0 || row.titles.last().unwrap().0 + row.titles.last().unwrap().1 + if row.clock { 6 } else { 0 } <= columns);
             (row.gap, row.titles.last().unwrap().1, row.clock, row.skip)
         };
-        assert_eq!((of(Some("Giana Sisters"), 80), of(None, 40)), ((3, 13, true, 0), (3, 4, true, 0)));
-        assert_eq!((of(Some("Hex"), 40), of(Some("Giana Sisters"), 40)), ((2, 3, true, 0), (1, 9, true, 0)));
-        assert_eq!((of(None, 24), of(Some("Giana Sisters"), 30)), ((1, 4, false, 0), (1, 5, false, 0)));
+        assert_eq!((of(Some("Giana Sisters"), 80), of(None, 40)), ((3, 13, true, 0), (2, 4, true, 0)));
+        assert_eq!((of(Some("Hex"), 40), of(Some("Giana Sisters"), 40)), ((1, 3, true, 0), (1, 6, true, 0)));
+        assert_eq!((of(None, 24), of(Some("Giana Sisters"), 30)), ((1, 4, false, 0), (1, 6, false, 0)));
         let mut narrow = bar(Some("Galaga"), "");
         narrow.open = Some(Hanging { title: 5, ..Hanging::default() });
         let row = arrange(&narrow, 24);

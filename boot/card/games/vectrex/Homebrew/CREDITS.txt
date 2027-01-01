@@ -8,7 +8,7 @@ E-SRG.bin
   GPL-3.0-or-later (GPL-3.0.txt), without any warranty
   https://github.com/emmulator/vectrex-e-srg
   Its source: e-srg-source.tar.gz beside each release of Flyback,
-  https://github.com/tangowerk/luneo-beam/releases
+  https://github.com/tangowerk/flyback-meridian/releases
   Built with Peer Johannsen's PeerC and Malban's VIDE.
 
 Malleus.bin
