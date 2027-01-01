@@ -1,0 +1,35 @@
+<svg viewBox="20 0 620 330">
+<rect class="b" x="110" y="90" width="340" height="160" rx="5"/>
+<text x="280" y="178" class="m s">Raspberry Pi 4</text>
+<rect class="f" x="135" y="100" width="230" height="20" rx="3"/>
+<text x="250" y="114" class="m t">pins</text>
+<path class="l" d="M250 98 L250 62"/>
+<rect class="b" x="140" y="22" width="220" height="40" rx="5"/>
+<text x="250" y="47" class="m s">Pi2SCART HAT</text>
+<path class="a l" d="M360 42 L440 42"/>
+<path class="h" d="M440.0 42.0 L431.9 38.1 L431.9 45.9Z"/>
+<text x="448" y="47">CRT TV set</text>
+<rect class="f" x="140" y="238" width="34" height="18" rx="3"/>
+<rect class="f" x="195" y="238" width="34" height="18" rx="3"/>
+<rect class="b" x="250" y="238" width="34" height="18" rx="3"/>
+<rect class="f" x="330" y="238" width="26" height="18" rx="3"/>
+<path class="l" d="M157 258 L157 282"/>
+<text x="163" y="299" class="e">power</text>
+<path class="l" d="M212 258 L212 282"/>
+<text x="190" y="299">display</text>
+<path class="l" d="M343 258 L343 282"/>
+<text x="343" y="299" class="m">sound</text>
+<text x="190" y="318" class="t">HDMI next to USB-C</text>
+<rect class="f" x="424" y="104" width="40" height="34" rx="3"/>
+<path class="l" d="M466 121 L488 121"/>
+<text x="494" y="126">network cable</text>
+<rect class="f" x="424" y="150" width="40" height="34" rx="3"/>
+<path class="l" d="M466 167 L488 167"/>
+<text x="494" y="172">keyboard, mouse,</text>
+<rect class="f" x="424" y="196" width="40" height="34" rx="3"/>
+<path class="l" d="M466 213 L477 213 L477 167"/>
+<text x="494" y="190">controller, disks</text>
+<rect class="f" x="96" y="150" width="34" height="44" rx="3"/>
+<path class="l" d="M94 172 L76 172"/>
+<text x="70" y="177" class="e">SD card</text>
+</svg>

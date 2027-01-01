@@ -1,0 +1,18 @@
+<svg viewBox="0 0 600 262">
+<rect class="f" x="20" y="14" width="150" height="34" rx="5"/>
+<text x="95" y="36" class="m s">Flyback</text>
+<rect class="f" x="430" y="14" width="150" height="34" rx="5"/>
+<text x="505" y="36" class="m s">PC</text>
+<path class="l" d="M95 48 L95 254"/>
+<path class="l" d="M505 48 L505 254"/>
+<text x="105" y="80" class="s">1  ssh pair</text>
+<text x="105" y="98" class="t">shows its address, waits 2 minutes</text>
+<path class="a l" d="M503 132 L98 132"/>
+<path class="h" d="M98.0 132.0 L106.1 135.9 L106.1 128.1Z"/>
+<text x="495" y="124" class="e s">2  ssh ADDRESS</text>
+<text x="105" y="172" class="s">3  yes</text>
+<text x="105" y="190" class="t">compare the fingerprint first</text>
+<path class="a l" d="M97 234 L502 234"/>
+<path class="h" d="M502 234 L493.9 230.1 L493.9 237.9Z"/>
+<text x="300" y="226" class="m t">from then on: ssh, scp, sftp</text>
+</svg>

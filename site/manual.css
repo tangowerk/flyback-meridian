@@ -29,6 +29,14 @@ kbd { font: .875em/1.4 system-ui, sans-serif; border: 1px solid var(--line); bor
 .manual main thead th { position: static; padding-bottom: .4rem } .manual main tr.empty { display: none }
 .turn { justify-content: space-between; margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line) }
 .turn a { text-decoration: none } .turn span { display: block; font-size: .875rem; color: var(--soft) } .turn a:last-child:not(:first-child) { text-align: right }
+.manual figure { margin: 1rem 0 1.25rem } .manual figure img { display: block; margin: 0; background: #000 } .manual figure.machine img { max-width: 24rem; width: 100% }
+.manual figcaption { font-size: .875rem; color: var(--soft); margin-top: .4rem }
+.drawing { max-width: 40rem; border: 1px solid var(--line); border-radius: 4px; padding: .75rem } .drawing svg { display: block; width: 100%; height: auto }
+.drawing text { font-size: 15px; fill: var(--text) } .drawing .s { font-weight: 600 } .drawing .t { font-size: 13.5px; fill: var(--soft) } .drawing .m { text-anchor: middle } .drawing .e { text-anchor: end }
+.drawing .b { fill: none; stroke: var(--soft); stroke-width: 1.5 } .drawing .f { fill: var(--row); stroke: var(--text); stroke-width: 1.5 }
+.drawing .l { fill: none; stroke: var(--soft); stroke-width: 1.5 } .drawing .h { fill: var(--soft) } .drawing .k { fill: #c77700 }
+.next { font-size: .75rem; white-space: nowrap; color: var(--soft); border: 1px solid var(--line); border-radius: 3px; padding: .05rem .35rem; vertical-align: .08em }
+.admonition.note { border-color: var(--link) }
 @media (max-width: 78rem) {
   /* The tables of the manual are narrow: they stay tables. */
   .manual table { display: table } .manual thead { display: table-header-group } .manual tbody { display: table-row-group } .manual tr { display: table-row }
@@ -38,3 +46,5 @@ kbd { font: .875em/1.4 system-ui, sans-serif; border: 1px solid var(--line); bor
   .book { display: block }
   .contents { position: static; max-height: none; border-bottom: 1px solid var(--line); padding: 1rem 0 } .contents summary { display: block; font-weight: 600; cursor: pointer } .contents input { margin-top: .75rem }
 }
+.manual h2, .manual h3, .manual h4, .manual p, .manual li, .manual td { overflow-wrap: anywhere }
+@media (max-width: 40rem) { .manual h1 { font-size: min(2rem, 5.8vw); overflow-wrap: anywhere } .drawing { overflow-x: auto } .drawing svg { min-width: 30rem } .manual table { display: block; overflow-x: auto } }

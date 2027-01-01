@@ -1,0 +1,26 @@
+<svg viewBox="0 0 600 210">
+<rect class="f" x="20" y="70" width="110" height="56" rx="5"/>
+<text x="75" y="95" class="m s">Game</text>
+<text x="75" y="113" class="m t">runs</text>
+<rect class="b" x="170" y="70" width="110" height="56" rx="5"/>
+<text x="225" y="95" class="m s">Next game</text>
+<text x="225" y="113" class="m t">stands still</text>
+<rect class="b" x="320" y="70" width="110" height="56" rx="5"/>
+<text x="375" y="95" class="m s">edit, mc, ...</text>
+<text x="375" y="113" class="m t">stands still</text>
+<rect class="b" x="470" y="70" width="110" height="56" rx="5"/>
+<text x="525" y="95" class="m s">Prompt</text>
+<text x="525" y="113" class="m t">the shell</text>
+<path class="a l" d="M133 98 L167 98"/>
+<path class="h" d="M167.0 98.0 L158.9 94.1 L158.9 101.9Z"/>
+<path class="a l" d="M283 98 L317 98"/>
+<path class="h" d="M317.0 98.0 L308.9 94.1 L308.9 101.9Z"/>
+<path class="a l" d="M433 98 L467 98"/>
+<path class="h" d="M467.0 98.0 L458.9 94.1 L458.9 101.9Z"/>
+<path class="a l" d="M525 128 L525 170 L75 170 L75 131"/>
+<path class="h" d="M75.0 131.0 L71.1 139.1 L78.9 139.1Z"/>
+<text x="300" y="190" class="m t">Super + Tab goes round</text>
+<path class="a l" d="M75 68 L75 30 L525 30 L525 66"/>
+<path class="h" d="M525.0 66.0 L528.9 57.9 L521.1 57.9Z"/>
+<text x="300" y="22" class="m t">Super + Escape: to the prompt, and back</text>
+</svg>

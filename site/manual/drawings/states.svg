@@ -1,0 +1,17 @@
+<svg viewBox="0 0 600 200">
+<path class="a l" d="M30 120 L570 120"/>
+<path class="h" d="M570.0 120.0 L561.9 116.1 L561.9 123.9Z"/>
+<path class="l" d="M520 60 L520 140"/>
+<text x="520" y="50" class="m s">now</text>
+<rect class="f" x="260" y="108" width="260" height="24"/>
+<text x="390" y="98" class="m s">rewind</text>
+<text x="350" y="152" class="m t">as far as the machine allows</text>
+<circle class="h" cx="80" cy="120" r="5"/>
+<circle class="h" cx="140" cy="120" r="5"/>
+<circle class="h" cx="200" cy="120" r="5"/>
+<text x="140" y="98" class="m s">save 1, save 2, ...</text>
+<text x="140" y="152" class="m t">eight places, for good</text>
+<circle class="k" cx="455" cy="120" r="6"/>
+<path class="l" d="M455 132 L455 172"/>
+<text x="455" y="190" class="m t">automatic state, at most a minute old</text>
+</svg>

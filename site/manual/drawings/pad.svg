@@ -1,0 +1,32 @@
+<svg viewBox="0 0 600 320">
+<path class="b" d="M170 90 H430 C490 90 520 150 535 220 C548 285 490 300 455 250 L430 220 H170 L145 250 C110 300 52 285 65 220 C80 150 110 90 170 90 Z"/>
+<rect class="f" x="120" y="62" width="90" height="20" rx="6"/>
+<rect class="f" x="390" y="62" width="90" height="20" rx="6"/>
+<rect class="f" x="135" y="30" width="60" height="22" rx="6"/>
+<rect class="f" x="405" y="30" width="60" height="22" rx="6"/>
+<text x="165" y="77" class="m t">LB</text>
+<text x="435" y="77" class="m t">RB</text>
+<text x="165" y="46" class="m t">LT</text>
+<text x="435" y="46" class="m t">RT</text>
+<text x="210" y="46" class="t">triggers</text>
+<text x="225" y="77" class="t">shoulders</text>
+<circle class="f" cx="160" cy="140" r="24"/><circle class="f" cx="362" cy="196" r="20"/><path class="f" d="M222 172 h16 v16 h16 v16 h-16 v16 h-16 v-16 h-16 v-16 h16 z"/>
+<text x="160" y="145" class="m t">stick</text>
+<text x="230" y="240" class="m t">cross</text>
+<text x="362" y="201" class="m t">stick</text>
+<circle class="f" cx="440" cy="172" r="14"/>
+<text x="440" y="177" class="m s">A</text>
+<circle class="f" cx="470" cy="142" r="14"/>
+<text x="470" y="147" class="m s">B</text>
+<circle class="f" cx="410" cy="142" r="14"/>
+<text x="410" y="147" class="m s">X</text>
+<circle class="f" cx="440" cy="112" r="14"/>
+<text x="440" y="117" class="m s">Y</text>
+<circle class="f" cx="250" cy="130" r="7"/>
+<text x="250" y="112" class="m t">Select</text>
+<circle class="f" cx="300" cy="130" r="11"/>
+<text x="300" y="112" class="m t">Guide</text>
+<circle class="f" cx="350" cy="130" r="7"/>
+<text x="350" y="112" class="m t">Start</text>
+<text x="300" y="312" class="m t">Guide, or Start and Select together, is the menu</text>
+</svg>

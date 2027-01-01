@@ -1,0 +1,27 @@
+<svg viewBox="0 0 600 250">
+<text x="145" y="26" class="m s">home card</text>
+<text x="455" y="26" class="m s">home /usb/T7</text>
+<rect class="b" x="20" y="40" width="120" height="150" rx="5"/>
+<text x="80" y="62" class="m s">SD card</text>
+<text x="80" y="86" class="m t">system</text>
+<text x="80" y="104" class="m t">settings</text>
+<rect class="b" x="150" y="40" width="120" height="150" rx="5"/>
+<text x="210" y="62" class="m s">USB disk</text>
+<rect class="b" x="330" y="40" width="120" height="150" rx="5"/>
+<text x="390" y="62" class="m s">SD card</text>
+<text x="390" y="86" class="m t">system</text>
+<text x="390" y="104" class="m t">settings</text>
+<rect class="b" x="460" y="40" width="120" height="150" rx="5"/>
+<text x="520" y="62" class="m s">USB disk</text>
+<rect class="f" x="23" y="118" width="114" height="64" rx="3"/>
+<text x="80" y="135" class="m t">games, roms,</text>
+<text x="80" y="153" class="m t">saves, music,</text>
+<text x="80" y="171" class="m t">pictures, home</text>
+<rect class="f" x="463" y="118" width="114" height="64" rx="3"/>
+<text x="520" y="135" class="m t">games, roms,</text>
+<text x="520" y="153" class="m t">saves, music,</text>
+<text x="520" y="171" class="m t">pictures, home</text>
+<text x="390" y="146" class="m t">a copy stays</text>
+<text x="210" y="146" class="m t">more games</text>
+<text x="300" y="228" class="m t">The framed folders are /games, /saves and so on</text>
+</svg>
