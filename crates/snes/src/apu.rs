@@ -94,7 +94,7 @@ struct Side {
     /// What the console still sees until a write that is later than its own time.
     before: [u8; 4],
     since: [u64; 4],
-    /// No port may be read after this: nobody knows yet what will be there. The instruction is then done once more later, with what it had read already.
+    /// In half cycles: no port may be read after this, nobody knows yet what will be there. The instruction is then done once more later, with what it had read already.
     limit: u64,
     early: bool,
     read: [u8; 4],
@@ -143,7 +143,7 @@ impl Side {
                 if turn < self.have as usize {
                     return self.read[turn & 3];
                 }
-                if self.time > self.limit {
+                if 2 * self.time > self.limit + 1 {
                     (self.early, self.have) = (true, turn as u8);
                     return 0;
                 }
@@ -159,6 +159,8 @@ impl Side {
     #[inline(never)]
     fn write_io(&mut self, at: u8, value: u8) {
         match at {
+            // What the console writes before it empties the ports must be there first.
+            0xF1 if value & 0x30 != 0 && 2 * self.time > self.limit => (self.early, self.have) = (true, self.turn),
             0xF1 => {
                 for n in 0..3 {
                     let on = value >> n & 1 != 0;
@@ -234,8 +236,10 @@ pub struct Apu {
     side: Side,
     /// Its cycles in so many clocks of the console.
     speed: (u64, u64),
+    /// Its cycle at which the console is.
+    now: u64,
 }
-kept!(Apu { spc side; speed });
+kept!(Apu { spc side now; speed });
 
 impl Apu {
     pub fn new(speed: (u64, u64)) -> Self {
@@ -258,7 +262,7 @@ impl Apu {
             turn: 0,
             out: Vec::new(),
         };
-        let mut apu = Self { spc: Spc::default(), side, speed };
+        let mut apu = Self { spc: Spc::default(), side, speed, now: 0 };
         apu.restart();
         apu
     }
@@ -277,14 +281,17 @@ impl Apu {
 
     /// Runs until this clock of the console.
     pub fn run(&mut self, clock: u64) {
-        let until = clock * self.speed.0 / self.speed.1;
+        let halves = 2 * clock * self.speed.0 / self.speed.1;
+        self.now = halves / 2;
+        // It looks at a port in the middle of a cycle, and writes at the end of one: a program that clears the ports and at once looks whether they stay empty relies on it.
+        let until = halves.div_ceil(2);
         let side = &mut self.side;
-        side.limit = u64::MAX;
+        side.limit = u64::MAX - 1;
         while side.time + LONGEST <= until {
             self.spc.step(side);
             (side.have, side.turn) = (0, 0);
         }
-        side.limit = until;
+        side.limit = halves;
         while side.time < until {
             let (spc, time) = (self.spc.clone(), side.time);
             self.spc.step(side);
@@ -300,7 +307,7 @@ impl Apu {
     pub fn read(&mut self, clock: u64, port: usize) -> u8 {
         self.run(clock);
         let side = &self.side;
-        if side.since[port & 3] > side.limit { side.before[port & 3] } else { side.to_main[port & 3] }
+        if side.since[port & 3] > self.now { side.before[port & 3] } else { side.to_main[port & 3] }
     }
 
     pub fn write(&mut self, clock: u64, port: usize, value: u8) {
@@ -315,6 +322,10 @@ impl Apu {
 
     pub fn levels(&self) -> [u8; 8] {
         self.side.dsp.levels()
+    }
+
+    pub fn spc(&mut self) -> &mut Spc {
+        &mut self.spc
     }
 
     pub fn ram(&mut self) -> &mut Ram {

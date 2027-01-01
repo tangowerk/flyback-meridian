@@ -241,8 +241,8 @@ impl Cpu {
         bus.idle();
         let at = self.indexed(offset, self.x);
         let low = bus.read(at);
-        // The second byte stays in the page only if that is a 6502's.
-        let next = if self.e && self.d & 0xFF == 0 { at & 0xFF00 | (at + 1) & 0xFF } else { (at + 1) & NEAR };
+        // As a 6502 the second byte stays in the page of the first, also if the direct page begins elsewhere: so say the tests that were written on a console, others don't.
+        let next = if self.e { at & 0xFF00 | (at + 1) & 0xFF } else { (at + 1) & NEAR };
         let high = bus.read(next);
         At(self.in_data(u16::from_le_bytes([low, high])), FAR)
     }

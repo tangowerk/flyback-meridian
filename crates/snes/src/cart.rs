@@ -12,6 +12,8 @@ pub enum Map {
     Hi,
     ExLo,
     ExHi,
+    /// 3 MB in an order of its own, with a slot for a memory pack.
+    Slot,
 }
 
 /// More than ROM and RAM.
@@ -64,6 +66,7 @@ fn score(rom: &[u8], at: usize, map: Map) -> Option<i32> {
     let mode = header[0x15];
     let fits = match map {
         Map::Lo => matches!(mode & 0x2F, 0x20 | 0x22 | 0x23),
+        Map::Slot => false,
         Map::ExLo => mode & 0x2F == 0x22,
         Map::Hi => matches!(mode & 0x2F, 0x21 | 0x2A),
         Map::ExHi => mode & 0x2F == 0x25,
@@ -107,6 +110,10 @@ impl Header {
         }
         if map == Map::Lo && rom.len() > 4 << 20 {
             map = Map::ExLo;
+        }
+        // The two that have a slot for memory packs and three megabytes: a Z in front of a code of four letters.
+        if map == Map::Lo && rom.len() == 3 << 20 && rom[at + 0x1A] == 0x33 && rom[at - 0xE] == b'Z' && rom[at - 0xB] != b' ' {
+            map = Map::Slot;
         }
         let header = &rom[at..at + 0x40];
         let title = header[..21].iter().map(|c| if (0x20..0x7F).contains(c) { *c as char } else { ' ' }).collect::<String>().trim().into();
@@ -239,6 +246,12 @@ impl Cart {
         match self.header.map {
             Map::Hi => rom(linear),
             Map::ExHi => rom(linear | if fast { 0 } else { 0x40_0000 }),
+            Map::Slot => match (low, upper) {
+                (0x70..=0x7F, false) => save((low & 0xF) << 15 | part << 13),
+                (0..=0x3F, true) => rom(low << 15 | (part & 3) << 13 | if fast && low < 0x20 { 2 << 20 } else { 0 }),
+                // The pack, which isn't in.
+                _ => Page { clocks: 8, ..Page::default() },
+            },
             Map::Lo | Map::ExLo => {
                 let at = low << 15 | (part & 3) << 13;
                 let small = self.rom.len() <= 0x10_0000;

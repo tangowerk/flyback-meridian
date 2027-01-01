@@ -22,7 +22,7 @@ use alloc::{string::String, vec::Vec};
 
 use board::{Board, NEVER};
 use cart::Cart;
-use cpu::{Cause, Cpu};
+use cpu::{Bus, Cause, Cpu};
 use pad::Device;
 use state::{Keep, Keeper};
 
@@ -119,33 +119,39 @@ impl Snes {
 
     /// Runs until the last line of a picture is over. What was held before counts in the next one.
     pub fn run_picture(&mut self) {
+        self.board.picture_over = false;
+        // Whatever a program does to the counters, nobody waits for longer than a few pictures.
+        let most = self.board.now + 2_000_000;
+        while !self.board.picture_over && self.board.now < most {
+            self.one_instruction();
+        }
+        self.board.apu.run(self.board.now);
+    }
+
+    /// Or an interrupt, or a moment of waiting.
+    #[inline(always)]
+    pub fn one_instruction(&mut self) {
         let (cpu, board) = (&mut self.cpu, &mut self.board);
-        board.picture_over = false;
-        // A program that keeps the picture chips from ever ending a picture isn't waited for longer than a few.
-        let most = board.now + 2_000_000;
-        while !board.picture_over && board.now < most {
-            if cpu.stopped {
-                board.wait();
-            } else if board.nmi_at <= board.last {
-                board.nmi_at = NEVER;
+        if cpu.waits | cpu.stopped {
+            // Interrupts end it, also one that isn't allowed.
+            if !cpu.stopped && (board.nmi_at != NEVER || board.irq_at != NEVER) {
                 cpu.waits = false;
-                cpu.interrupt(board, Cause::Nmi);
-            } else if board.irq_at <= board.last && !cpu.i_then {
-                cpu.waits = false;
-                cpu.interrupt(board, Cause::Irq);
-            } else if cpu.waits {
-                if board.irq_at != NEVER {
-                    // Also if it may not interrupt.
-                    cpu.waits = false;
-                    cpu.i_then = cpu.i;
-                } else {
-                    board.wait();
-                }
+                cpu.i_then = cpu.i;
+                // What woke it up comes before its next instruction.
+                board.idle();
+                board.idle();
             } else {
-                cpu.step(board);
+                return board.wait();
             }
         }
-        board.apu.run(board.now);
+        if board.nmi_at <= board.last {
+            board.nmi_at = NEVER;
+            cpu.interrupt(board, Cause::Nmi);
+        } else if board.irq_at <= board.last && !cpu.i_then {
+            cpu.interrupt(board, Cause::Irq);
+        } else {
+            cpu.step(board);
+        }
     }
 
     /// The sound since it was taken the last time, `SOUND` samples a second.
@@ -179,6 +185,21 @@ impl Snes {
 
     pub fn cpu(&mut self) -> &mut Cpu {
         &mut self.cpu
+    }
+
+    /// Brings the sound up to now, to look at it.
+    pub fn peek_ports(&mut self) {
+        self.board.apu.run(self.board.now);
+    }
+
+    /// Clocks since it was switched on.
+    pub fn now(&self) -> u64 {
+        self.board.now
+    }
+
+    /// The processor of the sound.
+    pub fn sound_cpu(&mut self) -> &mut spc::Spc {
+        self.board.apu.spc()
     }
 
     pub fn vram(&mut self) -> &mut [u8] {
