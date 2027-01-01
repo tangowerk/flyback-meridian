@@ -127,7 +127,6 @@ impl Sa1 {
         self.side.remap = false;
     }
 
-    /// Whether it wants something from the console.
     pub fn calls(&self) -> bool {
         self.side.for_console & self.side.regs[1] & (OTHER | MOVED) != 0
     }
@@ -136,7 +135,6 @@ impl Sa1 {
         core::mem::take(&mut self.side.remap)
     }
 
-    /// Up to a clock of the console.
     pub fn run(&mut self, until: u64, cart: &mut Cart) {
         if self.side.time >= until {
             return;
@@ -187,7 +185,7 @@ impl Sa1 {
         }
     }
 
-    // What the console sees. It is up to date then.
+    // What the console sees.
 
     pub fn read(&mut self, at: u16) -> Option<u8> {
         let side = &self.side;

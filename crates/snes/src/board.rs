@@ -178,12 +178,12 @@ impl Board {
 
     /// The memory map, also after a state was loaded.
     pub fn map(&mut self) {
-        if let Some(sa1) = &mut self.chips.sa1 {
-            sa1.settle(&self.cart);
+        if let Some(partner) = &mut self.chips.partner {
+            partner.settle(&self.cart);
         }
         for number in 0..2048 {
-            let mut page = match &self.chips.sa1 {
-                Some(sa1) => sa1.page(&self.cart, number),
+            let mut page = match &self.chips.partner {
+                Some(partner) => partner.page(&self.cart, number),
                 None => self.cart.page(number),
             };
             // Only what is in the cartridge can be fast, and only in the upper half.
@@ -270,10 +270,10 @@ impl Board {
 
     /// The processor in the cartridge, up to now.
     fn chip_up(&mut self) {
-        if let Some(sa1) = &mut self.chips.sa1 {
-            sa1.run(self.now, &mut self.cart);
-            self.called = sa1.calls();
-            if sa1.wants_map() {
+        if let Some(partner) = &mut self.chips.partner {
+            partner.run(self.now, &mut self.cart);
+            self.called = partner.calls();
+            if partner.wants_map() {
                 self.map();
             }
         }
@@ -282,15 +282,18 @@ impl Board {
     /// Its registers and its memory.
     fn read_chip(&mut self, at: u16) -> u8 {
         self.chip_up();
-        self.chips.sa1.as_mut().and_then(|s| s.read(at)).unwrap_or(self.open)
+        let Some(partner) = &mut self.chips.partner else { return self.open };
+        let value = partner.read(at);
+        self.called = partner.calls();
+        value.unwrap_or(self.open)
     }
 
     fn write_chip(&mut self, at: u16, value: u8) {
         self.chip_up();
-        if let Some(sa1) = &mut self.chips.sa1 {
-            sa1.write(at, value, &mut self.cart);
-            self.called = sa1.calls();
-            if sa1.wants_map() {
+        if let Some(partner) = &mut self.chips.partner {
+            partner.write(at, value, &mut self.cart);
+            self.called = partner.calls();
+            if partner.wants_map() {
                 self.map();
             }
         }
@@ -442,7 +445,7 @@ impl Board {
                 self.work_at = self.work_at.wrapping_add(1) & 0x1_FFFF;
                 value
             }
-            0x2200..=0x23FF | 0x3000..=0x37FF if self.chips.sa1.is_some() => self.read_chip(at),
+            0x2200..=0x23FF | 0x3000..=0x37FF if self.chips.partner.is_some() => self.read_chip(at),
             0x4016 => open & 0xFC | self.ports.0[0].read(),
             // Three lines of the second one are connected to ground.
             0x4017 => open & 0xE0 | 0x1C | self.ports.0[1].read(),
@@ -746,9 +749,9 @@ impl Board {
             Kind::Chip => self.chips.read(page.at | part as u32, self.now),
             Kind::Shared => {
                 self.chip_up();
-                self.chips.sa1.as_ref().map_or(0, |s| s.look(page.at | part as u32, self.in_dma, &self.cart))
+                self.chips.partner.as_ref().and_then(|p| p.look(page.at | part as u32, self.in_dma, &self.cart)).unwrap_or(self.open)
             }
-            Kind::Vectors => self.chips.sa1.as_ref().and_then(|s| s.vector(at)).unwrap_or_else(|| self.cart.rom.get(page.at as usize + part).copied().unwrap_or(0)),
+            Kind::Vectors => self.chips.partner.as_ref().and_then(|s| s.vector(at)).unwrap_or_else(|| self.cart.rom.get(page.at as usize + part).copied().unwrap_or(0)),
             _ => self.read_port(at as u16),
         }
     }
@@ -768,8 +771,8 @@ impl Board {
             Kind::Chip => self.chips.write(page.at | part as u32, value, self.now),
             Kind::Shared => {
                 self.chip_up();
-                if let Some(sa1) = &mut self.chips.sa1 {
-                    sa1.put(page.at | part as u32, value, &mut self.cart);
+                if let Some(partner) = &mut self.chips.partner {
+                    partner.put(page.at | part as u32, value, &mut self.cart);
                 }
             }
             Kind::Ports => self.write_port(at as u16, value),

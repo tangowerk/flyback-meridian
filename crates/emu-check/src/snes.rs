@@ -40,6 +40,8 @@ struct Scene {
     chip: bool,
     /// One with a second processor.
     second: bool,
+    /// One with a chip for pictures, which only counts here.
+    drawn: bool,
 }
 
 struct Code(Vec<u8>);
@@ -210,6 +212,16 @@ fn cartridge(scene: Scene) -> Vec<u8> {
         c.set(0x2204, (begin >> 8) as u8);
         c.set(0x2200, 0);
     }
+    if scene.drawn {
+        // It runs from its cache, so the console keeps the ROM. R1 = 0100, then for ever: R0 = R0 + 1, the word at R1 = R0.
+        c.set(0x3030, 0);
+        for (i, byte) in [0xF1, 0x00, 0x01, 0xD0, 0x31, 0x05, 0xFC, 0x01, 1, 1, 1, 1, 1, 1, 1, 1].into_iter().enumerate() {
+            c.set(0x3100 + i as u16, byte);
+        }
+        for (port, value) in [(0x303A, 8), (0x301E, 0), (0x301F, 0)] {
+            c.set(port, value);
+        }
+    }
     c.set(0x2100, 0x0F);
     c.put(&[0xAD, 0x11, 0x42]); // lda 4211
     c.set(0x4200, if scene.busy { 0x91 } else { 0x81 });
@@ -240,7 +252,7 @@ fn cartridge(scene: Scene) -> Vec<u8> {
     c.put(&[0xA5, 0x12, 0x4D, 0x15, 0, 0x8D, 0x22, 0x21, 0xA5, 0x13, 0x29, 0x7F, 0x8D, 0x22, 0x21]); // lda 12 / eor 15 / sta 2122 / lda 13 / and #7F / sta 2122
     c.put(&[0xA5, 0x13, 0x45, 0x14, 0x4A, 0x18, 0x65, 0x10, 0x8D, 0x0D, 0x21, 0x9C, 0x0D, 0x21]); // lda 13 / eor 14 / lsr / clc / adc 10 / sta 210D / stz 210D
     c.put(&[0xA5, 0x13, 0x8D, 0x40, 0x21]); // lda 13 / sta 2140
-    if scene.second {
+    if scene.second || scene.drawn {
         c.put(&[0xC2, 0x20, 0xAD, 0, 0x30, 0x85, CHIP_SAID as u8, 0xAD, 2, 0x30, 0x85, CHIP_SAID as u8 + 2, 0xE2, 0x20]); // rep #20 / lda 3000 / sta 30 / lda 3002 / sta 32 / sep #20
     }
     c.put(&[0xC2, 0x30, 0xFA, 0x68, 0x40]); // rep #30 / plx / pla / rti
@@ -268,7 +280,7 @@ fn cartridge(scene: Scene) -> Vec<u8> {
     let header = &mut rom[0x7FC0..0x8000];
     header[..21].copy_from_slice(b"LUNEO-BEAM TEST      ");
     // 32 KB banks; ROM, RAM and battery; 128 KB and 8 KB; the country.
-    header[21..27].copy_from_slice(&[if scene.second { 0x23 } else { 0x20 }, if scene.second { 0x35 } else if scene.chip { 5 } else { 2 }, 7, 3, if scene.pal { 2 } else { 1 }, 0]);
+    header[21..27].copy_from_slice(&[if scene.second { 0x23 } else { 0x20 }, if scene.second { 0x35 } else if scene.drawn { 0x15 } else if scene.chip { 5 } else { 2 }, 7, 3, if scene.pal { 2 } else { 1 }, 0]);
     header[27..32].copy_from_slice(&[0, 0xFF, 0xFF, 0, 0]);
     header[0x2A..0x2C].copy_from_slice(&(nmi as u16).to_le_bytes());
     header[0x2E..0x30].copy_from_slice(&(irq as u16).to_le_bytes());
@@ -348,6 +360,13 @@ pub fn second() -> Vec<u8> {
     place(&mut vram, 0x0000, &map(|x, y| (x + y * 32) % 256));
     place(&mut vram, 0x1000, &tiles(4));
     cartridge(Scene { registers: vec![(0x05, 1), (0x07, 0), (0x0B, 0x11), (0x2C, 0x01)], vram, colours: colours(), objects: sprites(0), voices: 1, second: true, ..Scene::default() })
+}
+
+/// A cartridge with a chip that computes pictures.
+pub fn drawn() -> Vec<u8> {
+    let mut vram = Vec::new();
+    place(&mut vram, 0x1000, &tiles(4));
+    cartridge(Scene { registers: vec![(0x05, 1), (0x0B, 0x11), (0x2C, 0x01)], vram, colours: colours(), objects: sprites(0), voices: 1, drawn: true, ..Scene::default() })
 }
 
 /// A program of our own for the chip: again and again it takes two words and answers with the upper half of their product, doubled.

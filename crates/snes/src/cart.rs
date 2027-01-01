@@ -28,6 +28,8 @@ pub enum Chip {
     St(u8),
     /// A second processor.
     Sa1,
+    /// Super FX, which computes pictures.
+    Fx,
     /// Something that isn't here, with its name.
     Missing(&'static str),
 }
@@ -150,7 +152,8 @@ impl Header {
         let (kind, sub) = (header[0x16], if at > 0x10 { rom[at - 1] } else { 0 });
         // A header that is nonsense in other places isn't believed here.
         let believed = points >= 6;
-        let ram = match header[0x18] {
+        // With a Super FX it is said in front of the header, if at all.
+        let ram = match if kind >> 4 == 1 && kind & 15 > 2 { if header[0x1A] == 0x33 { rom[at - 3].clamp(3, 7) } else { 6 } } else { header[0x18] } {
             n @ 1..=8 if believed && kind & 15 != 0 => 1024usize << n,
             _ => 0,
         };
@@ -164,7 +167,7 @@ impl Header {
                 (Map::Lo, 0) if header[0x15] & 0x10 != 0 => 4,
                 _ => 1,
             }),
-            (_, 1) => Chip::Missing("Super FX"),
+            (_, 1) => Chip::Fx,
             (_, 2) => Chip::Missing("OBC1"),
             (_, 3) => Chip::Sa1,
             (_, 4) => Chip::Missing("S-DD1"),
@@ -314,7 +317,7 @@ impl Cart {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub fn with_header(size: usize, at: usize, mode: u8, kind: u8, ram: u8) -> Vec<u8> {
@@ -340,7 +343,7 @@ mod tests {
         }
         assert!(Header::read(&[0; 0x8000]).is_err());
         assert!(Header::read(&[]).is_err());
-        assert!(Cart::new(&with_header(0x8_0000, 0x7FC0, 0x20, 0x15, 3)).err().unwrap().contains("Super FX"));
+        assert!(Cart::new(&with_header(0x8_0000, 0x7FC0, 0x20, 0x25, 3)).err().unwrap().contains("OBC1"));
     }
 
     #[test]

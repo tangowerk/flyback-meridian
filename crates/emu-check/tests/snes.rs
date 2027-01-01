@@ -1,7 +1,7 @@
 //! The Super Nintendo with a chip in its cartridge, whose program it reads from the card before the game starts.
 
 use luneo_beam_emu::{Core, Emulator, Game, Input, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::snes::{CHIP_SAID, PICTURES, chip, chip_program, second};
+use luneo_beam_emu_check::snes::{CHIP_SAID, PICTURES, chip, chip_program, drawn, second};
 
 fn start() -> Emulator {
     with(&chip())
@@ -67,14 +67,20 @@ fn says_what_is_missing() {
 
 #[test]
 fn two_processors_see_the_same() {
-    let mut e = with(&second());
+    let product = (-0x1234 * 0x100 >> 8) as u16;
+    // 357368 clocks of a picture, 2 for each cycle. SA-1: 9 cycles for a number, inc is 6 and a branch 3. Super FX: 6, as long as the RAM needs for a word.
+    both(&second(), (CHIP_SAID, product), CHIP_SAID + 2, 357_368 / 2 / 9);
+    both(&drawn(), (CHIP_SAID + 2, 0x0100), CHIP_SAID, 357_368 / 2 / 6);
+}
+
+fn both(cartridge: &[u8], (at, says): (usize, u16), counter: usize, each: u32) {
+    let mut e = with(cartridge);
     run(&mut e, 10, None);
-    assert_eq!(word(&mut e, CHIP_SAID), (-0x1234 * 0x100 >> 8) as u16);
-    let count = word(&mut e, CHIP_SAID + 2);
+    assert_eq!(word(&mut e, at), says);
+    let count = word(&mut e, counter);
     run(&mut e, 1, None);
-    // 357368 clocks of a picture, 2 for each cycle, 9 of them for a number: inc is 6, a branch 3.
-    let more = word(&mut e, CHIP_SAID + 2).wrapping_sub(count);
-    assert!((19_700..19_860).contains(&more), "{more}");
+    let more = word(&mut e, counter).wrapping_sub(count) as u32;
+    assert!(more.abs_diff(each) < 100, "{more} {each}");
     let state = e.save_state();
     run(&mut e, 3, None);
     let later = e.save_state();

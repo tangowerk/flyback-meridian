@@ -1,12 +1,14 @@
 //! Processors in cartridges.
 
+pub mod fx;
 pub mod sa1;
 pub mod upd;
 
 use alloc::{boxed::Box, sync::Arc};
 
-use crate::cart::{Cart, Chip};
+use crate::cart::{Cart, Chip, Page};
 use crate::state::{Keep, Keeper};
+use fx::Fx;
 use sa1::Sa1;
 use upd::{Program, Upd};
 
@@ -20,7 +22,97 @@ pub const MEMORY: u32 = 3 << 16;
 #[derive(Clone, Default)]
 pub struct Chips {
     upd: Option<Upd>,
-    pub sa1: Option<Box<Sa1>>,
+    pub partner: Option<Partner>,
+}
+
+/// One that computes by itself beside the console and has the cartridge's memory in common with it. Everything that the console sees of it is up to date: it has been run up to then.
+#[derive(Clone)]
+pub enum Partner {
+    Sa1(Box<Sa1>),
+    Fx(Box<Fx>),
+}
+
+macro_rules! both {
+    ($self:expr, $one:ident => $what:expr) => {
+        match $self {
+            Partner::Sa1($one) => $what,
+            Partner::Fx($one) => $what,
+        }
+    };
+}
+
+impl Partner {
+    fn new(cart: &Cart, lines: u16) -> Option<Partner> {
+        match cart.header.chip {
+            Chip::Sa1 => Some(Partner::Sa1(Box::new(Sa1::new(cart, lines)))),
+            Chip::Fx => Some(Partner::Fx(Box::new(Fx::new()))),
+            _ => None,
+        }
+    }
+
+    fn reset(&mut self, cart: &Cart) {
+        match self {
+            Partner::Sa1(sa1) => sa1.reset(cart),
+            Partner::Fx(fx) => fx.reset(),
+        }
+    }
+
+    /// Up to a clock of the console.
+    pub fn run(&mut self, until: u64, cart: &mut Cart) {
+        both!(self, p => p.run(until, cart))
+    }
+
+    /// Whether it wants something from the console.
+    pub fn calls(&self) -> bool {
+        both!(self, p => p.calls())
+    }
+
+    /// Whether [`Partner::page`] has other answers now.
+    pub fn wants_map(&mut self) -> bool {
+        both!(self, p => p.wants_map())
+    }
+
+    /// Before all pages are asked for.
+    pub fn settle(&mut self, cart: &Cart) {
+        if let Partner::Sa1(sa1) = self {
+            sa1.settle(cart);
+        }
+        self.wants_map();
+    }
+
+    /// 8 KB of the console's memory.
+    pub fn page(&self, cart: &Cart, number: usize) -> Page {
+        both!(self, p => p.page(cart, number))
+    }
+
+    /// Its registers.
+    pub fn read(&mut self, at: u16) -> Option<u8> {
+        both!(self, p => p.read(at))
+    }
+
+    pub fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
+        both!(self, p => p.write(at, value, cart))
+    }
+
+    /// The memory of both; `moving`: without the console's processor.
+    pub fn look(&self, at: u32, moving: bool, cart: &Cart) -> Option<u8> {
+        match self {
+            Partner::Sa1(sa1) => Some(sa1.look(at, moving, cart)),
+            Partner::Fx(fx) => fx.look(at, cart),
+        }
+    }
+
+    pub fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
+        both!(self, p => p.put(at, value, cart))
+    }
+
+    /// What is there instead of the ROM.
+    pub fn vector(&self, at: u32) -> Option<u8> {
+        match self {
+            Partner::Sa1(sa1) => sa1.vector(at),
+            Partner::Fx(fx) => Some(fx.vector(at)),
+        }
+    }
 }
 
 impl Keep for Chips {
@@ -32,9 +124,9 @@ impl Keep for Chips {
             upd.keep(k);
             k.refuse_if(!upd.is_sound());
         }
-        if let Some(sa1) = &mut self.sa1 {
-            sa1.keep(k);
-            k.refuse_if(!sa1.is_sound());
+        if let Some(partner) = &mut self.partner {
+            both!(partner, p => p.keep(k));
+            k.refuse_if(!both!(partner, p => p.is_sound()));
         }
     }
 }
@@ -42,7 +134,7 @@ impl Keep for Chips {
 impl Chips {
     /// `lines`: of a picture of this console.
     pub fn new(cart: &Cart, lines: u16) -> Chips {
-        Chips { upd: None, sa1: (cart.header.chip == Chip::Sa1).then(|| Box::new(Sa1::new(cart, lines))) }
+        Chips { upd: None, partner: Partner::new(cart, lines) }
     }
 
     /// The chip with a program of its own; `false`: this isn't one for it.
@@ -54,8 +146,8 @@ impl Chips {
 
     /// The button was pressed.
     pub fn reset(&mut self, cart: &Cart) {
-        if let Some(sa1) = &mut self.sa1 {
-            sa1.reset(cart);
+        if let Some(partner) = &mut self.partner {
+            partner.reset(cart);
         }
         if let Some(upd) = &mut self.upd {
             upd.reset();
