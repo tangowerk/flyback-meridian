@@ -19,7 +19,7 @@ Two can play. Each has six buttons; for the few games that are confused by that,
 
 ### The country
 
-The cartridge says where it was sold, and the console follows. If it names several countries, Flyback takes America: 60 pictures a second, as most games were made for. *Settings*, then `region`, says otherwise, from the next reset on.
+The cartridge says where it was sold, and the console follows. If it names several countries, Flyback takes America, or else Japan: 60 pictures a second, as most games were made for. *Settings*, then `region`, says otherwise, from the next reset on.
 
 ### The picture
 
