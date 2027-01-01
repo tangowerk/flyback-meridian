@@ -71,6 +71,23 @@ fn a_network_is_joined_and_kept() {
     assert_eq!((d.run("wifi off"), d.world.values["wifi"].value), ("Wi-Fi is off".into(), 0));
 }
 
+/// It is proven that the password fits, and then the cable carries the network.
+#[test]
+fn beside_a_cable_it_rests() {
+    let mut d = desk();
+    d.world.door.wired.cable = Some((1000, true));
+    line(&mut d, "wifi join 'Light House'", 20);
+    looks(&mut d);
+    line(&mut d, "the right one", 20);
+    (d.world.door.wifi.inside, d.world.door.wifi.done) = (Some("Light House".into()), true);
+    d.settle();
+    assert!(d.last().contains("Light House lets us in") && d.last().contains("when the cable is pulled out"), "{}", d.last());
+    d.world.door.wifi.inside = None;
+    assert_eq!(d.run("wifi").replace('\n', " "), "Wi-Fi is on and rests as long as the cable is plugged in: so Bluetooth has the antenna for itself Goes by itself to Light House");
+    d.world.door.wired.cable = None;
+    assert!(d.run("wifi").starts_with("Wi-Fi is on\n"), "{}", d.last());
+}
+
 /// Elsewhere the password stands behind the name. Here it is asked for, and a line with one is forgotten.
 #[test]
 fn a_password_in_the_line_is_in_no_history() {

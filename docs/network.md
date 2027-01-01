@@ -22,7 +22,8 @@ kernels from before don't read it.
 
 ## Without a cable
 
-Wi-Fi is off until somebody wants it. The cable goes first: as long as one is plugged in everything goes over it, and without it over Wi-Fi.
+Wi-Fi is off until somebody wants it. The cable goes first: as long as one is plugged in everything goes over it, and Wi-Fi rests, 5 seconds after the cable is in.
+It is in no network then and looks for none. When the cable is pulled out it goes there at once. `wifi scan` and `wifi join` work beside the cable, too: `join` tries the password and keeps it, then Wi-Fi rests again.
 
 1. The radio's chip wants three files of its maker. Flyback's image has them, updates don't bring them. If your card doesn't have them in `/system/firmware`: they are in
    [Raspberry Pi's collection](https://github.com/RPi-Distro/firmware-nonfree/tree/bookworm/debian/config/brcm80211), as `cypress/cyfmac43455-sdio-minimal.bin`, `cypress/cyfmac43455-sdio.clm_blob` and
@@ -32,7 +33,7 @@ Wi-Fi is off until somebody wants it. The cable goes first: as long as one is pl
 
 | | |
 |---|---|
-| `wifi` | whether it is on, in which network, and which ones it knows |
+| `wifi` | whether it is on or rests, in which network, and which ones it knows |
 | `wifi scan` | the networks around: how strong, how they are closed, their names |
 | `wifi join NAME` | goes to this one |
 | `wifi remove NAME` | forgets it, and its password |
@@ -41,7 +42,8 @@ Wi-Fi is off until somebody wants it. The cable goes first: as long as one is pl
 - Networks with WPA2 and a password work, and open ones, in which anybody can listen. Those that only have WPA3, and those where each person has an account, don't. Nor do hidden ones, which don't tell their name.
 - A fixed address of `ip set` holds for both, the cable and Wi-Fi.
 - The maker's program for the chip is from 2021: the newer ones leave WPA2 to the computer, which Flyback can't do yet. Faults that were found in it since stay.
-- Wi-Fi and Bluetooth share one antenna. How well a controller plays beside it wasn't tried.
+- Wi-Fi and Bluetooth share one antenna. Beside Wi-Fi a controller that was switched on couldn't connect, so Wi-Fi rests beside the cable. Without a cable, and with Bluetooth on, it saves power: it leaves the air while nothing is to do.
+  Between two Raspberry Pis that was as fast as without, and a ping after a pause took 2 ms, not 1. Whether it is enough for a controller wasn't tried yet. If one doesn't connect: `wifi off`, and on again once it is there.
 - Names and passwords are on the card in `/system/wifi`. Neither the shell nor SSH shows that file, but whoever has the card can read it.
 - Measured between two Raspberry Pis beside each other: about 7 MB in a second, and a ping takes 1 ms. Also tried with one router.
 

@@ -19,6 +19,10 @@ pub struct Chip {
     pub is_deaf: bool,
     /// The bus works, but nothing comes any more.
     pub is_mute: bool,
+    /// Its radio is off.
+    pub is_down: bool,
+    /// What it was told of saving power.
+    pub saves: Option<u8>,
     /// The open network lets everybody in.
     pub has_open: bool,
     pub has_halted: bool,
@@ -51,7 +55,7 @@ pub struct Chip {
 impl Chip {
     pub fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
-            now: 0, revision: 6, is_deaf: false, is_mute: false, has_open: false, has_halted: false, lacks_keys: false, spoils: None, fails: VecDeque::new(), power: vec![], memory: vec![0xEE; MEMORY_SIZE], registers: HashMap::new(),
+            now: 0, revision: 6, is_deaf: false, is_mute: false, is_down: true, saves: None, has_open: false, has_halted: false, lacks_keys: false, spoils: None, fails: VecDeque::new(), power: vec![], memory: vec![0xEE; MEMORY_SIZE], registers: HashMap::new(),
             bytes: HashMap::new(), frames: VecDeque::new(), more: vec![], rest: vec![], number: 0, asked: vec![], sent: vec![], password: vec![], closed: false, countries: vec![], runs: false, order: None,
         }))
     }
@@ -135,6 +139,10 @@ impl Chip {
             "cur_etheraddr" => answer[..6].copy_from_slice(&[2, 0, 0, 0, 0, 7]),
             "ver" => answer[..9].copy_from_slice(b"wl0: 7\n\0\0"),
             "sup_wpa" if self.lacks_keys => status = -23,
+            "2" => self.is_down = false,
+            "3" => self.is_down = true,
+            "escan" | "26" | "86" if self.is_down => status = -4,
+            "86" => self.saves = Some(value[0]),
             "escan" => scans = true,
             "268" => self.password = value[4..4 + usize::from(value[0])].to_vec(),
             "134" => self.closed = value[0] != 0,
