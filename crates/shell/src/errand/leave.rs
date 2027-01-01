@@ -379,7 +379,7 @@ impl Leave {
             // The shell shows it and asks first.
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             // They come from a stranger: what only looks like a line never gets there.
-            ("ask", Favour::See(line) | Favour::Check(line)) => crate::ask::is_line(line),
+            ("ask", Favour::See(line) | Favour::Check(line) | Favour::Weigh(line)) => crate::ask::is_line(line),
             ("ask", Favour::Offer(plan)) => plan.lines.len() <= crate::ask::MOST_OFFERED && plan.lines.iter().all(|l| crate::ask::is_line(l)) && plan.file.as_ref().is_none_or(|(path, text)| crate::ask::is_file(path, text)),
             _ => false,
         }

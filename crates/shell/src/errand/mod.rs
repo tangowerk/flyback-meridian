@@ -45,6 +45,8 @@ pub enum Favour {
     Offer(Plan),
     /// Runs a command that only looks, and tells what it said. The shell decides whether it is one.
     See(String),
+    /// What Flyback itself knows of a command: what would be lost. For whoever has no screen, where `Offer` says it.
+    Weigh(String),
     /// Whether what a command is for is there. Otherwise: what is called like it.
     Check(String),
 }

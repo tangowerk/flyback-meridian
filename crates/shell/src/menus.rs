@@ -153,6 +153,19 @@ pub(crate) async fn before(ctx: &Ctx, is_shape: bool, words: &[&str]) -> Option<
     (!set.is_empty()).then(|| format!("Until now it is {command} {}{}: that line brings it back.", old.mode, set.concat()))
 }
 
+/// What somebody who doesn't see the picture has to know of these numbers, and the next step from there.
+pub(crate) async fn advice(ctx: &Ctx, typed: &str) -> Option<String> {
+    let mode = if typed.is_empty() { None } else { Some(ctx.now(|w| w.modes()).await.0.iter().find(|m| path::same(m.0, typed)).map(|m| m.0)?) };
+    let Geometry { mode: name, values, .. } = ctx.now(move |w| w.geometry(mode, false)).await?;
+    let [.., width, height] = values[..] else { return None };
+    let said = |v: i16| format!("{}{}.{}", if v < 0 { "-" } else { "" }, v.unsigned_abs() / 10, v.unsigned_abs() % 10);
+    let set: Vec<String> = values.iter().enumerate().filter(|(_, v)| **v != 0).map(|(i, v)| format!("{} {}", PLACE[i], if i < 2 { format!("{v}") } else { said(*v) })).collect();
+    let whose = if set.is_empty() { "Nobody has changed anything here.".into() } else { format!("The person has chosen {} for {name}, and 0 would throw that away: never propose 0, unless they want the standard back.", set.join(", ")) };
+    // Two percent can be seen, and nothing is cut off at once.
+    let step = |v: i16| said(v.saturating_add(20));
+    Some(format!("{whose} A higher number makes the picture larger and the black around it less. A small step: geometry width {} height {}", step(width), step(height)))
+}
+
 /// `geometry`, for every picture, and `shape`, for that of a PC: what holds in a mode, one value of it, or new ones.
 async fn geometry(ctx: &Ctx, is_shape: bool, mut words: Vec<&str>) -> Res<Input> {
     let (command, names): (_, &'static [&str]) = if is_shape { ("shape", &SHAPE) } else { ("geometry", &PLACE) };

@@ -9,7 +9,7 @@ use crate::{
     parse::{self, Word},
     path,
     safe::Writer,
-    script,
+    script::{self, Seen},
     share::NET,
     streams::Input,
     table::{Flags, how_to},
@@ -17,7 +17,7 @@ use crate::{
     work::{Ctx, Out, Port, Res, pause, says},
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
-use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, is_outside, places, stan::{is_key, is_model}};
+use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, Where, is_outside, places, stan::{is_key, is_model}};
 use flyback_web::Url;
 
 const COMMAND: &str = "ask";
@@ -75,6 +75,8 @@ pub fn as_typed(line: &str) -> Option<String> {
     let rest = rest.trim();
     let mut words = rest.split_whitespace();
     let (one, two) = (words.next()?, words.next());
+    // `ask new; ps`
+    let (one, two) = one.find([';', '|', '&']).filter(|at| *at > 0).map_or((one, two), |at| (&one[..at], Some(&one[at..])));
     let goes_on = |w: Option<&str>| w.is_none_or(|w| w.starts_with(['|', '>', '<', '&', ';', '#']));
     let is_word = ALONE.contains(&one) && goes_on(two) || one == "setup" && two.is_some_and(|t| PARTS.contains(&t));
     let is_his = is_ask(first) && !is_word && !rest.starts_with(['"', '\'', '-', '|', '>', '<', '&', ';', '#']);
@@ -190,7 +192,69 @@ pub async fn see(ctx: &Ctx, line: &str) -> Res<String> {
     // How that went is nobody's business.
     let mut port = ctx.port.borrow_mut();
     (port.code, port.failure) = (code, None);
-    said
+    drop(port);
+    let seen = said?;
+    Ok(Box::pin(facts(ctx, line, seen)).await)
+}
+
+/// What can be counted or looked up he gets ready made: he is no good at numbers.
+async fn facts(ctx: &Ctx, line: &str, seen: Seen) -> String {
+    let Seen { mut said, rows, cut, is_whole } = seen;
+    let mut words = line.split_whitespace();
+    let (name, rest) = (words.next().unwrap_or_default(), words.collect::<Vec<_>>().join(" "));
+    let is_alone = !line.contains(['|', ';', '&', '>', '$']);
+    let more = match name {
+        "ls" | "find" if is_alone && !rest.contains("-l") => {
+            let here = said.lines().count();
+            match rows.max(here) {
+                // It says itself what is wrong.
+                _ if said.starts_with("ls: ") || said.starts_with("find: ") => String::new(),
+                0 => "Nothing of this name is there.".into(),
+                _ if !is_whole => "There are more than these: looking took too long.".into(),
+                all if cut => format!("Counted: {all}. Only the first {here} are here."),
+                all => format!("Counted: {all}, all of them are here."),
+            }
+        }
+        "df" if is_alone => {
+            said = said.lines().map(|l| share(l).map_or_else(|| format!("{l}\n"), |free| format!("{l}   ({free}% free, {}% used)\n", 100 - free))).collect();
+            match ctx.now(|w| w.home()).await {
+                Where::Disk(disk) => {
+                    let place = format!("/usb/{disk}");
+                    let free = said.lines().find(|l| l.contains(&place)).and_then(share).map_or(String::new(), |free| format!(", with {free}% free"));
+                    format!("Games, music, states and /home are on the disk {place}{free}: that is what the person means by room, and the card (/) only has the system")
+                }
+                _ => "Games, music, states and /home are on the card (/)".into(),
+            }
+        }
+        "geometry" if is_alone && rest.split(' ').count() == 1 => crate::menus::advice(ctx, &rest).await.unwrap_or_default(),
+        _ if cut || !is_whole => "And more.".into(),
+        _ => String::new(),
+    };
+    if more.is_empty() { said } else { format!("{}\n({more})", said.trim_end()) }
+}
+
+/// `0.9G free of 1.8G`: how many percent that is.
+fn share(line: &str) -> Option<u64> {
+    let tenths = |word: &str| {
+        let (number, unit) = word.split_at(word.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(word.len()));
+        let (whole, part) = number.split_once('.').unwrap_or((number, "0"));
+        let unit = match unit.trim_end_matches(',') {
+            "" => 1,
+            "k" => 1 << 10,
+            "M" => 1 << 20,
+            "G" => 1u64 << 30,
+            _ => return None,
+        };
+        (whole.parse::<u64>().ok()?.checked_mul(10)? + part.get(..1)?.parse::<u64>().ok()?).checked_mul(unit)
+    };
+    let (before, after) = line.split_once(" free of ")?;
+    let (free, all) = (tenths(before.split_whitespace().last()?)?, tenths(after.split_whitespace().next()?)?);
+    (all > 0).then(|| (free / (all / 100).max(1)).min(100))
+}
+
+/// What is known of a line for sure, each in a line of its own.
+pub async fn knows(ctx: &Ctx, line: &str) -> String {
+    Box::pin(deed::weigh(ctx, line)).await.says().map(|words| format!("! {words}\n")).collect()
 }
 
 /// A line that he wants to propose: whether what it is for is there.
@@ -349,15 +413,16 @@ pub async fn offers(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
         let (all, steps) = old.map_or((false, 0), |t| (t.all, t.steps));
         return step(ctx, Task { all, steps, talks, plan, ..Task::default() }).await;
     }
+    // It asks with `knows`.
+    if !ctx.screen || ctx.elsewhere {
+        return Ok(false);
+    }
     let lines = plan.lines;
     let mut may_run = None;
     for line in &lines {
         let weighed = Box::pin(deed::weigh(ctx, line)).await;
         may_run.get_or_insert(weighed.deed != Deed::Grave && crate::ask::blank(line).is_none());
         tells(ctx, &weighed);
-    }
-    if !ctx.screen || ctx.elsewhere {
-        return Ok(false);
     }
     if talks && let Some(may_run) = may_run {
         let words = match (may_run, lines.len()) {
@@ -674,9 +739,16 @@ mod tests {
     fn a_question_as_it_is_typed() {
         for (line, is) in [
             ("ask what's on the card?", Some("ask \"what's on the card?\"")), ("ASK  a * b; c", Some("ask \"a * b; c\"")), ("ask why does it hum", Some("ask \"why does it hum\"")), ("ask \"a b\" > x", None), ("ask why", None), ("ask why | less", None),
-            ("ask new", None), ("ask", None), ("ask setup", None), ("ask setup key", None), ("ask setup address nas:8000", None), ("ask setup of the sound", Some("ask \"setup of the sound\"")), ("ask -h", None), ("asks me", None), ("echo ask me", None), ("ask df", Some("ask df")),
+            ("ask new", None), ("ask new; ps", None), ("ask new;ps", None), ("ask on && ls", None), ("ask why|less", None), ("ask games; and music", Some("ask \"games; and music\"")), ("ask", None), ("ask setup", None), ("ask setup key", None), ("ask setup address nas:8000", None), ("ask setup of the sound", Some("ask \"setup of the sound\"")), ("ask -h", None), ("asks me", None), ("echo ask me", None), ("ask df", Some("ask df")),
         ] {
             assert_eq!(as_typed(line).as_deref(), is, "{line}");
+        }
+    }
+
+    #[test]
+    fn how_much_is_free() {
+        for (line, is) in [("0.9G free of 0.9G   /", Some(100)), ("1859G free of 1861G /usb/T7", Some(99)), ("about 512M free of 1.0G", Some(50)), ("0 free of 64G /", Some(0)), ("900 free of 1.9k", Some(46)), ("3 free of 0", None), ("free of charge", None), ("x free of y", None), ("99999999999999999999G free of 1G", None)] {
+            assert_eq!(share(line), is, "{line}");
         }
     }
 

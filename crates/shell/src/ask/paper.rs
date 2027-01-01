@@ -22,6 +22,8 @@ const LOOK: &str = "LOOK";
 const SEE: &str = "SEE";
 /// Behind his commands: he wants to know what they said.
 const MORE: &str = "MORE";
+/// Stands for all names that he has found.
+const LIST: &str = "LIST";
 const FILE: &str = "FILE /";
 const END: &str = "END";
 /// Nobody reads a text as long as this.
@@ -37,6 +39,10 @@ pub struct Pieces {
     looks: bool,
     wanted: Option<String>,
     pub more: bool,
+    /// What `LIST` stands for.
+    pub list: Vec<String>,
+    /// Names that stand there already.
+    listed: Vec<String>,
     /// The text that he is writing now.
     file: Option<(String, String)>,
     sees: Vec<String>,
@@ -133,8 +139,8 @@ impl Pieces {
 
     fn may_be_more(&self) -> bool {
         let line = self.line.trim_start();
-        let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (word == FILE || line.trim_end() == word);
-        line.is_empty() || self.fenced || self.file.is_some() || begins(MORE) || begins(FILE) || line.starts_with(['$', '`']) || self.looks && [LOOK, SEE].iter().any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
+        let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (word == FILE || line.trim_end() == word || word == LIST && line[word.len()..].starts_with(':'));
+        line.is_empty() || self.fenced || self.file.is_some() || !self.listed.is_empty() || begins(MORE) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && [LOOK, SEE].iter().any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
     }
 
     fn word(&mut self, c: char, new: &mut Vec<Piece>) {
@@ -190,6 +196,18 @@ impl Pieces {
             if !line.is_empty() && self.sees.len() < SIGHTS && !self.sees.iter().any(|s| s == line) {
                 self.sees.push(line.into());
             }
+            return;
+        }
+        if let Some(rest) = words.strip_prefix(LIST).filter(|r| r.is_empty() || r.starts_with(':')) {
+            // He may say which of them. That he names all he has seen, or something else, is no choice.
+            let all = core::mem::take(&mut self.list);
+            let is_named = |name: &String| rest.contains(name.as_str());
+            let some = (1..all.len()).contains(&all.iter().filter(|n| is_named(n)).count());
+            self.listed = all.into_iter().filter(|n| !some || is_named(n)).collect();
+            return new.extend(self.listed.iter().map(|name| Piece::Words(format!("{name}\n"))));
+        }
+        // He often writes them once more, below it.
+        if self.listed.iter().any(|name| words.ends_with(name.as_str())) {
             return;
         }
         if words == MORE {
@@ -446,6 +464,20 @@ mod tests {
         let (p, _) = read("a\n$ df\n$ df\n$ ls\nb", 3, false);
         assert_eq!(p.all(), ("a\n$ df\n$ ls\nb".to_string(), ["df".into(), "ls".into()].into()));
         assert_eq!(read(&"$ ls\n$ pwd\n$ df\n$ date\n$ cal\n$ free\n$ ver\n".repeat(3), 7, false).0.all().1.len(), MOST);
+    }
+
+    #[test]
+    fn the_names_he_has_found() {
+        for (said, is) in [("Three.\nLIST\nend", "Three.\na.d64\nb.d64\nc d.nes\nend\n"), ("LIST: /x/b.d64, c d.nes", "b.d64\nc d.nes\n"), ("LIST: a.d64 b.d64 c d.nes", "a.d64\nb.d64\nc d.nes\n"), ("LIST: made up", "a.d64\nb.d64\nc d.nes\n"), ("LISTEN to me", "LISTEN to me\n"), ("LIST:\n/x/a.d64\n- b.d64\nc d.nes\nend", "a.d64\nb.d64\nc d.nes\nend\n"), ("LIST\nLIST", "a.d64\nb.d64\nc d.nes\n")] {
+            for piece in 1..20 {
+                let mut p = Pieces { list: ["a.d64", "b.d64", "c d.nes"].map(String::from).into(), ..Pieces::new(true) };
+                let chars: Vec<char> = said.chars().collect();
+                let mut shown = Vec::new();
+                chars.chunks(piece).for_each(|some| shown.extend(p.feed(&some.iter().collect::<String>(), &Known::default())));
+                shown.extend(p.end(&Known::default()));
+                assert_eq!(flat(&shown), is, "{said} {piece}");
+            }
+        }
     }
 
     #[test]

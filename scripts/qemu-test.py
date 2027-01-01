@@ -494,22 +494,22 @@ def card_file(name):
     return subprocess.run(["mtype", "-i", CARD_FILES, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
 
-def check_card(card=CARD, cut=False, behind=False, noted=True):
-    """`cut`: the power went while something was written. Then clusters may be left that nobody has. `behind`: and the second table may be older. Not `noted`: `free_bytes` has emptied the note of the free room, and the receiver may have been ended before it wrote a new one."""
+def check_card(card=CARD, cut=False, behind=False):
+    """`cut`: the power went while something was written. Then clusters may be left that nobody has. `behind`: and the second table may be older."""
     with tempfile.NamedTemporaryFile() as f:
         f.write(card.read_bytes()[1 << 20:])
         f.flush()
-        check_files(f.name, cut, behind, noted)
+        check_files(f.name, cut, behind)
 
 
-def check_files(path, cut=False, behind=False, noted=True):
+def check_files(path, cut=False, behind=False):
     r = subprocess.run(["fsck.fat", "-n", path], stdout=subprocess.PIPE, text=True)
     out = r.stdout
     if cut:
         # What a file gets is in the table before its entry says so. One file was being written; one that is too short is never right.
         out = re.sub(r"^/.*\n  File size is (\d+) bytes, cluster chain length is > \1 bytes\.\n  Truncating file to \1 bytes\.\n", "", out, count=1, flags=re.M)
     # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
-    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.") + (("FATs differ but appear to be intact.", "  Using first FAT.") if behind else ()) + (() if noted else ("Free cluster summary uninitialized",))
+    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.") + (("FATs differ but appear to be intact.", "  Using first FAT.") if behind else ())
     rest = [line for line in out.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
     assert not rest, r.stdout
 
@@ -715,7 +715,7 @@ def test_bring():
 
         run("no room for an app", "keys", "ready", full, extra)
         assert b"neogeo " in content("apps/left-out.txt")
-        check_card(BRING_CARD, noted=False)
+        check_card(BRING_CARD)
 
         def says(_, wait, port):
             _, ask = asker(wait, port)

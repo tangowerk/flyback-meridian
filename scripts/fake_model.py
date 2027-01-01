@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A made-up language model for tests of `ask`, that speaks OpenAI's interface: `scripts/fake_model.py [PORT]`
 
-What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`, `tidy`, `endless`, `fails`, `write`. Anything else gets a decent answer.
+What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`, `tidy`, `endless`, `fails`, `write`, `which`, `numbers`, `borders`. Anything else gets a decent answer.
 What it is like depends on the beginning of the address: `/v1` has two models, `/locked/v1` wants KEY, `/plain/v1` knows nothing but the oldest interface, `/once/v1` answers all at once,
 `/moved/v1` leads somewhere else, `/rubbish/v1` is no model, `/busy/v1` has no time.
 """
@@ -23,6 +23,10 @@ def answer(talk):
         now = asked[-1].split("\n")[0]
         if "giana" in now:
             return 'SEE find /games -name "*giana*"'
+        if "which" in now:
+            return 'SEE find /games/snes -name "*ario*"'
+        if "numbers" in now or "borders" in now:
+            return "SEE df\nSEE geometry"
         if "snoop" in now:
             return "SEE cat /home/box.key\nSEE rm /home/keep.txt\nSEE echo $(rm /home/keep.txt)"
         return "LOOK help cp, manual disks" if "look" in now else "NONE"
@@ -37,6 +41,12 @@ def answer(talk):
     if "giana" in first:
         found = last.split("<output>\n")[1].split("\n")[0] if "<output>" in last else ""
         return f"It is there.\n$ run {found}" if found and "blind" not in first else '$ run "Super Giana"'
+    if "which" in first:
+        return last.split("(")[-1].split(",")[0] + "\nLIST\nThat is all."
+    if "numbers" in first:
+        return "I saw: " + " ".join(last.split("[", 1)[-1].split())
+    if "borders" in first:
+        return "Narrower they are.\n$ geometry x 0 width 0 height 0"
     if "tidy" in first:
         if "[rm " in last:
             return "All of it is tidy."

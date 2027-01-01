@@ -438,15 +438,25 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
     Ok(())
 }
 
+/// What a line said whose words went to nobody else.
+pub struct Seen {
+    pub said: String,
+    /// Lines in all, also those that are cut off.
+    pub rows: usize,
+    pub cut: bool,
+    /// It came to its end.
+    pub is_whole: bool,
+}
+
 /// What a line says that only looks, for somebody who isn't here: it has nothing of the prompt, and ends after `most` bytes or at this time. Whoever calls it has
 /// made sure that it only looks.
-pub async fn seen(ctx: &Ctx, line: &str, settings: &'static [&'static str], most: usize, until: u64) -> Res<String> {
+pub async fn seen(ctx: &Ctx, line: &str, settings: &'static [&'static str], most: usize, until: u64) -> Res<Seen> {
     let list = Rc::new(syntax::parse(line, true)?);
     let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, shy: true, settings, ..State::new() }));
     let env = Env { port: ctx.port.clone(), columns: 80, state, sink: None, file: None, turned: None, input: None, errors: Errors::Out, others: Vec::new(), into: None, elsewhere: false, apart: true, talks: false, asked: false, depth: 0 };
     let mut running = Running::new(env.with_input(Some(Fixed::of(core::iter::empty()))), |env| run(env, list));
-    let (mut all, mut is_whole) = (Vec::new(), false);
-    while all.len() < most {
+    let (mut all, mut is_whole, mut rows) = (Vec::new(), false, 0);
+    loop {
         let mut next = running.next();
         let is_over = || { let port = ctx.port.borrow(); port.now >= until || port.escape == Some(true) };
         let some = poll_fn(|cx| if is_over() { Poll::Ready(None) } else { next.as_mut().poll(cx).map(Some) }).await;
@@ -457,16 +467,27 @@ pub async fn seen(ctx: &Ctx, line: &str, settings: &'static [&'static str], most
                     is_whole = true;
                     break;
                 }
-                Some(batch) => all.extend(batch.bytes()),
+                // What is too much is still counted.
+                Some(batch) => {
+                    let bytes = batch.bytes();
+                    rows += bytes.iter().filter(|b| **b == b'\n').count();
+                    let room = (most + 1).saturating_sub(all.len());
+                    all.extend(bytes.into_iter().take(room));
+                }
             },
         }
     }
     if streams::is_binary(&all) {
-        return Ok("(that isn't text)".into());
+        return Ok(Seen { said: "(that isn't text)".into(), rows: 0, cut: false, is_whole });
     }
     let mut said = text::decode(&all);
-    said.truncate(said.floor_char_boundary(most));
-    Ok(if is_whole { said } else { said + "\n(and more)" })
+    let cut = all.len() > most;
+    if cut {
+        said.truncate(said.floor_char_boundary(most));
+        // No half names.
+        said.truncate(said.rfind('\n').map_or(said.len(), |at| at + 1));
+    }
+    Ok(Seen { said, rows, cut, is_whole })
 }
 
 impl Env {

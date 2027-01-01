@@ -46,8 +46,10 @@ const TOKENS: usize = 900;
 const FEW: usize = 120;
 /// Lines that can't work he gets back so often.
 const MENDS: usize = 2;
+/// So many names he shows at once.
+const LISTED: usize = 60;
 /// Left alone he guesses. Asked for it he knows what he doesn't know.
-const FIRST: &str = "Don't answer yet. What do you have to look at before you answer this? What is on this device you look up yourself, and never ask the person for it or send them to look: for a game, a song, a file or a folder that is meant write SEE and a command that only looks, like SEE find /games -name \"*turrican*\" (one word of the name between stars is surest) or SEE ls /net/nas or SEE df. For how something is done write LOOK and up to three texts, like LOOK help cp, manual usb-disks; for something that doesn't work or looks wrong manual troubleshooting is one of them. Write only such lines, at most three, or NONE if it is only chat.";
+const FIRST: &str = "Don't answer yet. What do you have to look at before you answer this? What is on this device you look up yourself, and never ask the person for it or send them to look: for a game, a song, a file or a folder that is meant write SEE and a command that only looks, like SEE find /games -name \"*turrican*\" (one word of the name between stars is surest) or SEE ls /net/nas or SEE df, for the picture on the tube SEE geometry. For how something is done write LOOK and up to three texts, like LOOK help cp, manual usb-disks; for something that doesn't work or looks wrong manual troubleshooting is one of them. Write only such lines, at most three, or NONE if it is only chat.";
 
 struct Talk<'a> {
     ctx: &'a Ctx,
@@ -59,6 +61,8 @@ struct Talk<'a> {
     plan: Plan,
     /// What he has wanted to know has run.
     is_next: bool,
+    /// Names that he has found for this question.
+    list: Vec<String>,
 }
 
 pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>, books: &[Book]) -> Res<Input> {
@@ -72,7 +76,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
         return Ok(say("A new talk. What was said is gone."));
     }
     let known = Known::new(&about);
-    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false };
+    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, list: Vec::new() };
     if asked == "why" {
         let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
         return talk.once(question, short, reads).await;
@@ -131,7 +135,13 @@ impl Talk<'_> {
         let done = self.answers(&question, &short, reads.as_deref(), &mut paper).await;
         self.ctx.port.borrow_mut().escape = None;
         done?;
-        self.hands_over().await;
+        if !self.hands_over().await && (!self.ctx.screen || self.ctx.elsewhere) {
+            for line in &self.plan.lines {
+                if let Ok(words) = errand::asks(self.ctx, Favour::Weigh(line.clone())).await {
+                    paper.put(&Piece::Words(words));
+                }
+            }
+        }
         Ok(paper.rows())
     }
 
@@ -198,6 +208,7 @@ impl Talk<'_> {
         let mut all: Vec<(&str, String)> = [("system", system)].into();
         all.extend(self.kept.said().flat_map(|(q, a)| [("user", q.into()), ("assistant", a.into())]));
         self.plan = Plan::default();
+        self.list.clear();
         let mut pieces = Pieces::new(true);
         // In the middle of something he has just seen what he wanted to.
         if !is_next {
@@ -217,6 +228,7 @@ impl Talk<'_> {
         let mut is_left = false;
         for round in 0.. {
             pieces = Pieces::new(round < LOOKS);
+            pieces.list = self.list.clone();
             let heard = self.hear(&all, &mut pieces, paper).await?;
             is_left = matches!(heard, Heard::Left);
             if is_left || !pieces.is_away() {
@@ -273,11 +285,13 @@ impl Talk<'_> {
     }
 
     /// What he has asked for: texts, and what commands say that only look.
-    async fn finds(&self, wanted: &str, sees: &[String]) -> String {
+    async fn finds(&mut self, wanted: &str, sees: &[String]) -> String {
         let mut all = if wanted.is_empty() { String::new() } else { look::up(wanted, self.books) };
         for line in sees {
             let said = if is_line(line) { errand::asks(self.ctx, Favour::See(line.clone())).await } else { Err("that is no command".into()) };
             let said = clean(&said.unwrap_or_else(|why| why));
+            self.list.extend(names(line, &said));
+            self.list.truncate(LISTED);
             all += &format!("[{line}]\n<output>\n{}\n</output>\n", if said.trim().is_empty() { "(nothing)" } else { said.trim_end() });
         }
         all
@@ -324,6 +338,15 @@ impl Talk<'_> {
         }
         pieces.mend(mended);
     }
+}
+
+/// The names that a look has brought, as people call them.
+fn names(line: &str, said: &str) -> Vec<String> {
+    if !["ls ", "find "].iter().any(|c| line.starts_with(c)) || line.contains(" -l") {
+        return Vec::new();
+    }
+    let all = said.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('(') && !l.starts_with("ls: ") && !l.starts_with("find: "));
+    all.map(|l| l.trim_end_matches('/').rsplit('/').next().unwrap_or(l).into()).collect()
 }
 
 /// What he wrote, as he would have written it.

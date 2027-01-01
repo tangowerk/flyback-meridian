@@ -557,3 +557,31 @@ fn a_task_in_the_talk() {
     until(&mut d, "the end", rests);
     assert!(d.world.has("/home/keep.txt") && d.world.has("/home/new/b"));
 }
+
+/// He is no good at numbers, so he gets them counted, and a list is shown by Flyback.
+#[test]
+fn numbers_are_ready_made() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    for folder in ["/games/snes", "/games/snes/A long name of a game, so that not all of them fit"] {
+        d.world.put(folder, flyback_home::Kind::Folder, b"");
+    }
+    for n in 0..300 {
+        d.world.put(&format!("/games/snes/A long name of a game, so that not all of them fit/Mario {n}.sfc"), flyback_home::Kind::Game, b"x");
+    }
+    let said = run(&mut d, "ask which marios do I have?");
+    assert!(said.contains("Counted: 300"), "{said}");
+    assert!(said.matches("\nMario ").count() == 60 && said.ends_with("That is all."), "{said}");
+    d.world.home = flyback_home::Where::Disk("T7".into());
+    d.world.geometry.get_mut("288p50").unwrap().0 = [13, 0, -82, 0];
+    let said = run(&mut d, "ask numbers").replace('\n', " ");
+    for part in ["% free, ", "on the disk /usb/T7", "The person has chosen x 13, width -8.2 for 288p50", "geometry width -6.2 height 2.0"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // What would be thrown away is said on the screen and to whoever has none.
+    let lost = "! Until now it is geometry 288p50 x 13 width -8.2: that line brings it back.";
+    for line in ["ask about the borders", "ask \"about the borders\" | cat"] {
+        let said = run(&mut d, line);
+        assert_eq!(said.replace('\n', " ").matches(lost).count(), 1, "{line}: {said}");
+    }
+}

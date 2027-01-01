@@ -58,6 +58,8 @@ That one cost me half the nights of a summer. It is in your C64 games.
 What changes nothing he looks at himself, without a question: names of files and games, room, settings, the help. A dim line says what it was. Flyback decides what only looks: `ls`, `find`, `df`, `cat`, `grep` and the like, and never anything that writes, starts something or goes into the network.
 He gets at most 6,000 bytes of what such a command says, and nothing out of files whose names say that they are secret (`*.key`, `*password*`, `id_ed25519` ...), nor out of `/system`.
 
+He isn't good at numbers, so Flyback counts for him: how many names there are, how many percent are free and on which disk games and states are, and what of the picture's place you have chosen yourself. A list of what you have is written by Flyback, up to 60 names.
+
 All other commands come into the line when he is done, one after the other: Enter runs one, Escape takes them away. In the talk they stand below his answer, and Enter alone runs the first one. Flyback looks at each before you see it: whether there is such a command, with these options, and whether the game, the files and the folders are there. If not, he gets the nearest names and has to think again.
 That doesn't make it right. Read before you press Enter. Where something would be lost Flyback says so itself, in a line that begins with `!`; then Enter in the talk only puts the command into the line.
 

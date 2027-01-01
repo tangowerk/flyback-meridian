@@ -570,6 +570,7 @@ impl Errand {
                 let goes = Box::pin(crate::stan::offers(&ctx, plan, self.talks)).await;
                 Reply::Favour(goes.map(|goes| if goes { super::GOES.into() } else { String::new() }))
             }
+            Ask::Favour(Favour::Weigh(line)) => Reply::Favour(Ok(Box::pin(crate::stan::knows(&ctx, &line)).await)),
             Ask::Favour(Favour::Check(line)) => granted(Box::pin(crate::stan::check(&ctx, &line)).await),
             Ask::Favour(what) => granted(Box::pin(favour(&ctx, what)).await),
             other => {
@@ -862,7 +863,7 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             shown
         }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Offer(_) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Weigh(_) | Favour::Offer(_) => Ok(()),
     }
 }
 
