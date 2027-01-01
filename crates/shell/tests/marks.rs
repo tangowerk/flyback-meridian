@@ -388,3 +388,20 @@ fn whatever_is_marked() {
         d.turn();
     }
 }
+
+/// One long line for a command that reads: what fits comes at once and not letter by letter, which took seconds. Each letter is a new state of the page.
+#[test]
+fn a_long_line_from_a_terminal() {
+    let mut d = desk();
+    d.run("read name");
+    let before = d.shell.transcript().version;
+    d.shell.paste_text(&"x".repeat(200_000));
+    d.turn();
+    assert!(d.shell.transcript().version - before < 10, "{}", d.shell.transcript().version - before);
+    d.settle();
+    assert_eq!(d.typing().len(), 4000);
+    assert!(d.last().contains("Too long for one line"), "{}", d.last());
+    d.press(ENTER);
+    d.run("echo ${#name}");
+    assert_eq!(d.last(), "4000");
+}
