@@ -723,6 +723,45 @@ systems! {
         ],
         layout: &[],
     };
+    // The Atari 2600, crates/a2600.
+    A2600: About {
+        name: "A2600",
+        title: "Atari 2600",
+        folder: "a2600",
+        app: false,
+        alone: false,
+        makes_code: false,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // By the lines of its pictures and the file's name. The program is the same everywhere, only its colours aren't.
+            Choice { name: "region", values: &["auto", "ntsc", "pal", "secam"], standard: 0 },
+            // By what the program asks for.
+            Choice { name: "controllers", values: &["auto", "joysticks", "paddles", "keypads", "wheels", "keypad and joystick"], standard: 0 },
+            Choice { name: "paddle-speed", values: &["slow", "normal", "fast"], standard: 1 },
+            // The console's switches, which keys change at once.
+            Choice { name: "picture", values: &["colour", "black and white"], standard: 0 },
+            Choice { name: "left-player", values: &["b", "a"], standard: 0 },
+            Choice { name: "right-player", values: &["b", "a"], standard: 0 },
+            RUN_AHEAD,
+        ],
+        endings: &[Ending { name: "A26", disk: false, whole: true }, Ending { name: "BIN", disk: false, whole: true }],
+        roms: &[],
+        state_kb: 48,
+        zip_kb: 512,
+        // How many lines there are is the program's business: these are what most have. Each of the 160 dots of a line is there twice. The last one is for 60 Hz with a European console's colours and clock.
+        pictures: &[
+            Picture { name: "A2600", width: 320, height: 240, clock: 3_579_545, ticks: 228 * 262 },
+            Picture { name: "A2600-PAL", width: 320, height: 288, clock: 3_546_894, ticks: 228 * 312 },
+            Picture { name: "A2600-P60", width: 320, height: 240, clock: 3_546_894, ticks: 228 * 262 },
+        ],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("select", "Select", 11), pad("reset", "Reset", 10), mouse("paddle", "Paddle", 0),
+            key("colour", "Colour", 0x3C), key("black-white", "B/W", 0x3D), key("left-a", "Left A", 0x3E), key("left-b", "Left B", 0x3F), key("right-a", "Right A", 0x40), key("right-b", "Right B", 0x41),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -908,7 +947,7 @@ impl System {
 
     /// Whether it hears how far a stick is pushed (`Input::sticks` in crates/emu), not only where to.
     pub const fn has_sticks(self) -> bool {
-        matches!(self, System::Vectrex)
+        matches!(self, System::Vectrex | System::A2600)
     }
 
     /// The app of this name that starts without a file, or the machine that does.
@@ -1047,7 +1086,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));

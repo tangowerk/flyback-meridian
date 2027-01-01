@@ -1,0 +1,11 @@
+[package]
+name = "flyback-a2600"
+description = "Atari 2600 whose processor and picture run colour clock by colour clock, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libm = "0.2"

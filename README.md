@@ -12,9 +12,9 @@ Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam
 ## Features
 
 - **Bare metal.** Kernel, drivers, emulators and apps are written from scratch, for speed and efficiency.
-- **Eight machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Table of all machines](https://tangowerk.github.io/flyback-meridian/), also those that may follow. [Adding games](https://tangowerk.github.io/flyback-meridian/manual/adding-games.html)
+- **Nine machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Atari 2600¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Table of all machines](https://tangowerk.github.io/flyback-meridian/), also those that may follow. [Adding games](https://tangowerk.github.io/flyback-meridian/manual/adding-games.html)
 - **The original signal.** Over SCART, games have the lines and the refresh rate of their machine, for example 50.12 Hz for the C64.
-- **Cycle accuracy** for the C64, Amiga, NES and Vectrex. [How exact each machine is](https://tangowerk.github.io/flyback-meridian/manual/how-exact-it-is.html)
+- **Cycle accuracy** for the C64, Amiga, NES, Vectrex and Atari 2600¹. [How exact each machine is](https://tangowerk.github.io/flyback-meridian/manual/how-exact-it-is.html)
 - **States and rewind.** Games save themselves every minute and continue where you stopped. Most can be rewound. [States and rewind](https://tangowerk.github.io/flyback-meridian/manual/states-and-rewind.html)
 - **A shell** with pipes, scripts and an editor, close to [POSIX](https://tangowerk.github.io/flyback-meridian/manual/posix.html). Everything is also in a menu, for a mouse, a controller or a remote. [The shell](https://tangowerk.github.io/flyback-meridian/manual/the-shell.html)
 - **Network:** SSH and SFTP, shares of a NAS (SMB/CIFS), Wi-Fi¹, BBSes by modem, and [programs from the Internet Archive](https://tangowerk.github.io/flyback-meridian/manual/finding-programs.html). [Copying files from a PC](https://tangowerk.github.io/flyback-meridian/manual/copying-files-from-a-pc.html)

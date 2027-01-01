@@ -21,6 +21,7 @@ pub const ALL: &[Target] = &[
     Target { name: "neogeo", seeds: || seeds(&NEOGEO), run: |d| play(&NEOGEO, d), longest: 4 * KB, memory: LARGE, cases: 20 },
     Target { name: "mac", seeds: || seeds(&MAC), run: |d| play(&MAC, d), longest: 4 * KB, memory: LARGE, cases: 20 },
     Target { name: "vectrex", seeds: || seeds(&VECTREX), run: |d| play(&VECTREX, d), longest: 4 * KB, memory: GUEST, cases: 20 },
+    Target { name: "a2600", seeds: || seeds(&A2600), run: |d| play(&A2600, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "snes", seeds: || seeds(&SNES), run: |d| play(&SNES, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "player", seeds: || seeds(&PLAYER), run: |d| play(&PLAYER, d), longest: 14 * KB, memory: GUEST, cases: 40 },
 ];
@@ -75,6 +76,7 @@ static MAC: LazyLock<Vec<Sample>> = LazyLock::new(|| {
     // The program of the ROM is right behind its first two numbers.
     vec![sample(System::Mac, "disk.img", mac::disk(true), &[0..2 * KB]), sample(System::Mac, "quadra800.rom", mac::rom(), &[0..2 * KB])]
 });
+static A2600: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::A2600, &[0..KB]));
 static VECTREX: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Vectrex, &[0..KB]));
 // Its program, and the header at the end of the first bank.
 static SNES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
@@ -228,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_examples_start() {
-        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &VECTREX, &SNES, &PLAYER] {
+        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &VECTREX, &A2600, &SNES, &PLAYER] {
             for (s, seed) in all.iter().zip(seeds(all)) {
                 let begin = std::time::Instant::now();
                 let room = if s.system == System::Mac { LARGE } else { GUEST };

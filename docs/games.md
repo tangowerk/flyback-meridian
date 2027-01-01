@@ -1,6 +1,6 @@
 # Games
 
-Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
+Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atari 2600, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -10,6 +10,7 @@ Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Neo G
 | `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
 | `games/nes` | NES | none |
 | `games/snes` | SFC, SMC | none |
+| `games/a2600` | A26, BIN | none |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
 | `games/mac` | IMG or HDA, the image of a hard disk; ISO, TOAST or CDR, that of a CD | `roms/mac`: that of a Quadra 800, for example as `quadra800.rom` |
 | `games/vectrex` | VEC, BIN, GAM | `roms/vectrex`: `exec_rom.bin` or `vectrex.rom` |
@@ -36,12 +37,12 @@ Machines that were all alike are to be exact to the clock. Of those that were so
 
 | Machine | How it is made |
 |---|---|
-| C64, Amiga 500, NES, Vectrex | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
+| C64, Amiga 500, NES, Vectrex, Atari 2600 | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
 | Super Nintendo | Both processors, the bus and the sound cycle by cycle. The picture is drawn up to the dot where the beam is before a register changes, so what a game changes within a line is seen there; what the chips fetch while they draw has no times of its own. |
 | Neo Geo | By lines: each is drawn at once when it begins, and the two processors take turns. That is less exact. Whether a Pi 4 can do it cycle by cycle isn't known yet. |
 | PC, Macintosh | Not by cycles. The number of instructions is the clock, and timers, picture and sound follow it. Speed doesn't match any one model. |
 
-Exact is the aim, not a promise for each game: if one of the four at the top behaves otherwise than on the real machine, that is a fault, and worth an [issue](https://github.com/tangowerk/flyback-meridian/issues).
+Exact is the aim, not a promise for each game: if one of the five at the top behaves otherwise than on the real machine, that is a fault, and worth an [issue](https://github.com/tangowerk/flyback-meridian/issues).
 
 ## Playing
 
@@ -84,7 +85,7 @@ beginning. There are eight more places for states of your own (in the menu, or w
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 Super+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Super Nintendo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Super Nintendo about a minute, a Vectrex 40 seconds or more, an Atari 2600 minutes; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
 forward faster than time; Super+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Flyback ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -105,7 +106,7 @@ one field later (20 ms). With fast forward and back only one half is shown, each
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [lag.md](lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Atari 2600, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
@@ -202,6 +203,35 @@ with a PC. With `memory` at `64m` there may be no state once programs have fille
 
 The key with the window is Command (but for Flyback's own hotkeys), as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
 (`full` is about that of a Quadra 800, `double` the usual one; `half` and `quarter` for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
+
+## The Atari 2600
+
+The console has no memory for a picture: its program makes each line while the beam draws it. So everything here goes by the clock of the colours, 228 of them a line, with the processor, the objects, their moves and the sound at their places in it.
+It is a file of its own, `apps/a2600.app` on the card: the image has it, and updates bring it. It needs no ROM. Games go into `games/a2600`, as A26 or BIN files.
+
+How many lines a picture has is the program's business: most make 262, some 250 or 290, European ones about 312. Flyback lets a game run for a moment before it starts, counts them, and takes a signal over SCART with 240 or 288 lines. A picture with a few lines more or less stays where it is; its rate stays
+its own, so a program with 275 lines is as slow as it was.
+
+| Controller | |
+|---|---|
+| Joysticks | Two can play. Any of the four buttons fires. On a keyboard the arrows with the right control key |
+| Paddles | The mouse, or the left stick or the cross of a controller; the button is the left one of the mouse, or any of the controller. Two can play |
+| Keypads | On a keyboard, by the places of the keys: 1 2 3, Q W E, A S D, Z X C for the left one, 8 9 0, I O P, K L ;, comma, full stop and / for the right one |
+| Wheels | As the paddles, but without an end |
+| The console | F1 or Tab: Select. F2 or Enter: Reset, with which most games begin. F3 and F4: colour, and black and white. F5 and F6: the left player's difficulty A and B, F7 and F8 the right one's. On a controller Select and Start are Select and Reset |
+
+What a game wants to have is seen by what it asks for before it starts. That is right for nearly all; where it isn't, *Settings* says otherwise:
+
+| *Settings* | |
+|---|---|
+| `region` | the colours and the clock: `ntsc`, `pal` or `secam`, which has eight colours. `auto`: by the lines, and by the country in the file's name |
+| `controllers` | `joysticks`, `paddles`, `keypads`, `wheels`, or `keypad and joystick` |
+| `paddle-speed` | how far a paddle turns with the mouse or the stick |
+| `picture`, `left-player`, `right-player` | the switches of the console: set here they hold from the next `reset` on, the keys above change them at once |
+| `run-ahead` | [as with the others](#how-soon-it-answers) |
+
+Cartridges of 2 and 4 KB run, and those that change between parts of their ROM: F8, F6, F4, EF, F0, FE, E0, E7, 3F, 3E, UA, 0840, DF and BF, also with memory (SuperChip, FA, CV), and the one with a chip of its own, DPC. Nothing in a file says which it is: Flyback tries.
+Games from cassette, for the Supercharger, and cartridges with a processor in them (DPC+, CDF) don't run, and say so.
 
 ## The Neo Geo
 

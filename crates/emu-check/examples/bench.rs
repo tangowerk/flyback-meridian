@@ -1,5 +1,5 @@
 //! ROMs, games and songs of our own that need the most time, as files for scripts/bench.py: bench FOLDER
-use flyback_emu_check::{DOS, KERNAL, LAG, NES_LAG, amiga, snes, songs};
+use flyback_emu_check::{A2600_HEAVY, A2600_PROBE, DOS, KERNAL, LAG, NES_LAG, amiga, snes, songs};
 
 fn main() {
     let folder = std::path::PathBuf::from(std::env::args().nth(1).expect("a folder"));
@@ -16,6 +16,8 @@ fn main() {
     write("games/c64/heavy.prg", include_bytes!("../c64/heavy.prg"));
     write("games/amiga/heavy.adf", &amiga::disk(amiga::Kind::Heavy));
     write("games/nes/heavy.nes", include_bytes!("../nes/heavy.nes"));
+    write("games/a2600/heavy.a26", A2600_HEAVY);
+    write("games/a2600/probe.a26", A2600_PROBE);
     write("games/snes/heavy.sfc", &snes::heavy());
     write("games/snes/plain.sfc", &snes::probe(false));
     write("games/snes/ground.sfc", &snes::ground());
