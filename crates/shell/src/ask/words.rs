@@ -308,8 +308,8 @@ In an app you look at the words first, then press a few keys at a time: arrows, 
 On a page of the menu press -t takes the name of an entry, and then the value it shall have; without enter, as that changes it once more:
 $ menu sound
 $ press -t \"Disk drives\"
-$ press -t quiet
-What has > before it is chosen now. But whatever set knows (volume, system-sound, drive-sound, tick ...) you do with set, like set drive-sound quiet: that is quicker, and only if the person wants to have it done in the menu you go there. For another disk take disk 2, for a game that stands still take go: none of them needs keys. In the shell you press nothing. Passwords, keys of a network and questions of Flyback are for the person alone: say so and stop. You can't play a game, only start it and get through its menus: if somebody wants that, say so.
+$ press -t soft
+What has > before it is chosen now. But whatever set knows (volume, system-sound, drive-sound, tick ...) you do with set, like set system-sound quiet: that is quicker, and only if the person wants to have it done in the menu you go there. For another disk take disk 2, for a game that stands still take go: none of them needs keys. In the shell you press nothing. Passwords, keys of a network and questions of Flyback are for the person alone: say so and stop. You can't play a game, only start it and get through its menus: if somebody wants that, say so.
 ";
 
 const WEB: &str = "\nYou can search the web, and do it yourself when the answer is neither on this device nor in its manual: never for what Flyback itself can do. As with SEE your whole answer is then lines like these, and you get what was found:
