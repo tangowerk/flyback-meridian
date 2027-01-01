@@ -30,10 +30,54 @@ index 08f6c6b0..ace39262 100644
                  if (sym->st_shndx == SHN_UNDEF
                      && ELFW(ST_BIND)(sym->st_info) == STB_WEAK) {
 diff --git a/libtcc.c b/libtcc.c
-index 9fd92e2d..567fc669 100644
+index 9fd92e2d..bc3c4712 100644
 --- a/libtcc.c
 +++ b/libtcc.c
-@@ -878,6 +878,7 @@ LIBTCCAPI TCCState *tcc_new(void)
+@@ -242,6 +242,30 @@ static void tcc_concat_str(char **pp, const char *str, int sep)
+ #undef free
+ #undef realloc
+ 
++/* Beam: where it was, and how much memory there is. Orders none itself. */
++#include <sys/sysinfo.h>
++static void memory_full(unsigned long size)
++{
++    TCCState *s1 = tcc_state;
++    BufferedFile *f = NULL;
++    struct sysinfo m;
++
++    if (s1 && s1->error_set_jmp_enabled)
++        for (f = file; f && f->filename[0] == ':'; f = f->prev)
++            ;
++    fflush(stdout);
++    if (f)
++        fprintf(stderr, "%s:%d: ", f->filename, f->line_num - ((tok_flags & TOK_FLAG_BOL) && !macro_ptr));
++    else
++        fprintf(stderr, "%s: ", s1 && s1->current_filename ? s1->current_filename : "tcc");
++    fprintf(stderr, "error: memory full");
++    if (sysinfo(&m) == 0)
++        fprintf(stderr, ": %lu of %lu MB are free, %lu are needed at once",
++            (unsigned long)(m.freeram * m.mem_unit >> 20), (unsigned long)(m.totalram * m.mem_unit >> 20), (size >> 20) + 1);
++    fprintf(stderr, "\n");
++    exit(1);
++}
++
+ static void *default_reallocator(void *ptr, unsigned long size)
+ {
+     void *ptr1;
+@@ -251,10 +275,8 @@ static void *default_reallocator(void *ptr, unsigned long size)
+     }
+     else {
+         ptr1 = realloc(ptr, size);
+-        if (!ptr1) {
+-            fprintf(stderr, "memory full\n");
+-            exit (1);
+-        }
++        if (!ptr1)
++            memory_full(size);
+     }
+     return ptr1;
+ }
+@@ -878,6 +900,7 @@ LIBTCCAPI TCCState *tcc_new(void)
  #undef gnu_ext
      s->gnu_ext = 1;
      s->tcc_ext = 1;

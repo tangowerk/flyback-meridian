@@ -5,7 +5,7 @@
 //! changed, and each needs one answer at most. What needs more goes in steps that are noted somewhere.
 
 use crate::{
-    BEAM, End, Entry, Host, MOST_BEAM, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
+    BEAM, End, Entry, Host, MOST_BEAM, Mode, MOST_SAID, News, Next, Process, Reply, UNIT, Want, errno,
     files::{Data, Kind, MOST_KEPT, Open, PIECE},
     space::Rights,
 };
@@ -319,6 +319,17 @@ impl Process {
                     self.space.write(host, a, &(now / 1_000_000).to_le_bytes())?;
                     self.space.write(host, a + 8, &(now % 1_000_000).to_le_bytes())?;
                 }
+                Ok(0)
+            }
+            // `sysinfo`: how long the machine runs, the memory of all tools and what is free of it, both in bytes.
+            179 => {
+                let mut all = [0; 112];
+                let bytes = |units: usize| (units * UNIT) as u64;
+                for (at, value) in [(0, host.micros() / 1_000_000), (32, bytes(host.all())), (40, bytes(self.space.room(host)))] {
+                    all[at..at + 8].copy_from_slice(&value.to_le_bytes());
+                }
+                (all[80], all[104]) = (1, 1);
+                self.space.write(host, a, &all)?;
                 Ok(0)
             }
             214 => Ok(self.space.brk(host, a)),
