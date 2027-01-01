@@ -32,7 +32,7 @@ const REFRESHES: u64 = 2 * MAIN;
 /// What the processor reads it takes near the end of an access, and the chip of the picture shows how things are at that moment; what it writes is there as late.
 const TAKEN: u64 = 3 * MAIN;
 /// Nobody gives it a number for an interrupt: it makes one itself, as for a part of the older 6800. Such an access ends with that one's clock, which goes round every ten: it takes 9 clocks at least.
-/// (Measured by Mask of Destiny, spritesmind.net.)
+/// (Measured by Mask of Destiny, spritesmind.net.) Where that clock stands when the console starts is different each time there; here it begins with the first clock.
 const ASKS: u64 = 9;
 const ROUND: u64 = 10;
 
@@ -416,8 +416,8 @@ impl Bus for Board {
 
 /// How long the processor asks for the number of an interrupt, if it begins now.
 fn asks(now: u64) -> u64 {
-    let round = now / MAIN % ROUND;
-    (ASKS + (ROUND - round) % ROUND) * MAIN
+    let clock = now / MAIN;
+    ((clock + ASKS).next_multiple_of(ROUND) - clock) * MAIN
 }
 
 fn hear(ym: &mut Ym2612, psg: &mut Sn76489, heard: &mut u64, mix: &mut Mix, out: &mut Vec<[i16; 2]>, to: u64) {
@@ -528,6 +528,6 @@ mod tests {
     #[test]
     fn an_interrupt_is_asked_for_in_step_with_the_slow_clock() {
         let all: Vec<u64> = (0..20).map(|clock| asks(clock * MAIN) / MAIN).collect();
-        assert!(all.iter().enumerate().all(|(clock, n)| (9..19).contains(n) && (clock as u64 + n) % 10 == 9), "{all:?}");
+        assert!(all.iter().enumerate().all(|(clock, n)| (9..19).contains(n) && (clock as u64 + n) % 10 == 0), "{all:?}");
     }
 }
