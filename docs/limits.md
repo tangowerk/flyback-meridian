@@ -4,6 +4,7 @@ Flyback Meridian is young. It runs daily with one Raspberry Pi 4, one Pi2SCART H
 
 - Wi-Fi was only tried with one router and between two Raspberry Pis. WPA3 alone doesn't work.
 - https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](https.md#what-it-doesnt-promise).
+- The browser [flash](programs.md#flash-a-web-browser) is young and nobody has audited it. Nothing stands between one site and another in it: it isn't for banking, or for passwords that matter. It has no video, no sound and no tabs, and it needs 2 GB.
 - [Stan](stan.md) needs a computer at home with a language model. He was tried with one model of 35 billion parameters, and he can be wrong.
 - HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
 - Shares were only tried with Samba and one NAS, not yet with Windows.

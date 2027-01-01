@@ -15,7 +15,7 @@ radio=target/firmware/bluetooth-$radio_version
 wifi_version=c91cd2804cf7463aab913e7247c176049f16bbd6
 wifi=target/firmware/wifi-$wifi_version
 image=target/flyback.img
-sectors=131072 # 64 MiB
+sectors=196608 # 96 MiB
 start=2048
 config=target/config.txt
 mkdir -p target

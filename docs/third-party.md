@@ -22,6 +22,11 @@ Flyback itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which 
 | Six more games and six demos for the Vectrex | the same | listed one by one in `CREDITS.txt` there, in `licenses.txt` and, with where each licence was read, in `vendor/vectrex/README.md` | Apache-2.0, BSD-3-Clause, MIT, CC BY 4.0 and CC BY-SA 4.0, public domain; their texts are in `Licences` there |
 | Zork I, II and III, the text adventures | only the card image: `/games/story`, fetched by `scripts/stories.sh` | Infocom; [Microsoft](https://github.com/historicalsource), which published sources and compiled files | MIT, its text is beside them and in `licenses.txt` |
 | Test programs Czech and Praxix | `crates/story/tests`, not in what is built | Amir Karger; Andrew Plotkin and Dannii Willis | Czech's own, see `crates/story/tests/README.md`; public domain |
+| flash, the browser | `/apps/flash.app`, built by `scripts/flash.sh` from [its own repository](https://github.com/tangowerk/luneo-flash) at the commit that is named there | the makers of Flyback | GPL-3.0-only |
+| The fonts Liberation 2.1.5, without instructions and names of glyphs, therefore renamed: Flash Sans, Flash Serif, Flash Mono | the same | [Liberation](https://github.com/liberationfonts/liberation-fonts), Google, Red Hat | OFL-1.1 |
+| The font DejaVu Sans 2.37, changed in the same way: Flash Signs | the same | [DejaVu](https://dejavu-fonts.github.io), Bitstream, Tavmjong Bah | the licence of Bitstream Vera |
+| Tables and some code of Brotli, libwebp, libopus, FFmpeg's AAC decoder and fdlibm | the same | Google; Xiph.Org and others; Oded Shimon, Maxim Gavrilov; Sun Microsystems | MIT; BSD-3-Clause; BSD-3-Clause; LGPL-2.1-or-later; fdlibm's own |
+| The Public Suffix List; tables from the Unicode Character Database and CLDR | the same | [Mozilla and others](https://publicsuffix.org); Unicode, Inc. | MPL-2.0; Unicode-3.0 |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | The roots that https trusts | `/apps/https.app`, by the crate [webpki-roots](https://github.com/rustls/webpki-roots) | Mozilla's list | CDLA-Permissive-2.0 |
 | ring, the cryptography of https, with parts of BoringSSL, fiat-crypto and once_cell | `vendor/ring`, `/apps/https.app` | [ring](https://github.com/briansmith/ring), Brian Smith and others; the authors of BoringSSL, fiat-crypto and once_cell | Apache-2.0 AND ISC |
@@ -40,6 +45,6 @@ stations with [radio-browser.info](https://www.radio-browser.info/), whose data 
 TinyCC brings a file with GCC's libatomic (`lib/atomic.S`, GPL-3.0-or-later with GCC's exception). It isn't in the compiler on the card: `scripts/tcc/atomic.c` is there instead.
 What `tcc` builds has musl in it (MIT) and TinyCC's own small library.
 
-`scripts/licenses.py` collects the whole texts from the crates that the kernel and its two helpers in `/apps` are built from. The result is `licenses.txt`, on the card (`/system/licenses`) and beside
+`scripts/licenses.py` collects the whole texts from the crates that the kernel and its two helpers in `/apps` are built from. What flash has in it is there, too, and in `flash.app` itself. The result is `licenses.txt`, on the card (`/system/licenses`) and beside
 every release. A new part from elsewhere needs a line here; a crate whose license isn't known to the script, or that brings no text, stops the build
 of the image.

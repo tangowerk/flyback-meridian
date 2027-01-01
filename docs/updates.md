@@ -18,7 +18,10 @@ The new version is also started with the firmware's watchdog (`kernel_watchdog_t
 
 The apps have files of their own, and belong to the kernel: one that was made for another version of Flyback doesn't run. They are written beside the old ones, which make way when
 the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
-the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
+the kernel isn't sent either, so nothing is lost (Bad Apple!! and the browser flash may be missing); with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
+
+The browser flash, 12 MB, is larger than versions up to 0.3.0 take. `flyback` of version 0.4.0 or later knows that: it sends all else first, then the kernel, and flash once the new version runs for good. With an older `flyback` all else comes as always, but flash is left out, after a minute or so
+of trying: send it again when the new version runs, `flyback update send flash.app.update ADDRESS`.
 
 Up to version 0.2.0 the C64, the Amiga and the NES were in the kernel, and up to 0.3.0 the music player, the picture viewer and Ringlet. A newer one that comes to such a receiver looks for `c64.app`, `amiga.app`, `nes.app`, `player.app`,
 `viewer.app` and `ringlet.app` before it stays: if one of them is missing or damaged it waits 20 seconds for `flyback update` to bring it, and then the old kernel is back; `flyback update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.

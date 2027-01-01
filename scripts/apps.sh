@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the apps that are files of their own (crates/apps), each as target/apps/NAME.app: program, name, picture, version, licence.
+# Builds the apps that are files of their own (crates/apps; two come from elsewhere, see `app` below), each as target/apps/NAME.app: program, name, picture, version, licence.
+# Without a name it builds all but the browser flash, which comes from a repository of its own (scripts/flash.sh): "flash" or "shipped" builds that.
 # With "probe": the one for tests, and nothing else, with "probe chip" one that may use the graphics chip. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
 # are printed. With "https-test": target/apps-test/https.app, the helper that only believes the made-up root of the tests. In FLYBACK_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
 set -eu
@@ -39,6 +40,7 @@ weather 1.0 small
 https 1.0
 commands 1.0
 badapple own
+flash own
 meridian 1.0'
 app() {
     name=$1 version=$2 needs=$3
@@ -49,6 +51,10 @@ app() {
     badapple)
         # A fan work in a folder of its own, whose app.txt has its version: built as anybody builds an app.
         cargo run --quiet --release -p flyback-tool -- app build fan/badapple --out target/apps/badapple.app >&2
+        return ;;
+    flash)
+        # The browser, which has a repository of its own.
+        scripts/flash.sh >&2
         return ;;
     esac
     case " $busy " in
@@ -87,6 +93,7 @@ if [ "${1-}" = shipped ]; then
 fi
 while read -r name version needs; do
     if [ -z "$only" ]; then
+        [ "$name" != flash ] || continue
         app "$name" "$version" "$needs" < /dev/null
     elif echo "$only" | grep -qx "$name"; then
         app "$name" "$version" "$needs" < /dev/null >&2

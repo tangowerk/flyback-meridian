@@ -8,6 +8,7 @@ it fits, and a kernel without it is only slower.
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
 scripts/apps.sh             # target/apps: apps that are files of their own; "shipped": only those that cards and updates bring
+scripts/flash.sh            # target/apps/flash.app: the browser, from its own repository at the commit that is named there; sdcard.sh does it, too
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and keyboards that QEMU makes up

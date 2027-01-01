@@ -4,7 +4,7 @@ The short way is in the [README](../README.md#install).
 
 ## What fits
 
-- **Raspberry Pi 4 Model B** with 2 GB or more. Other models don't work. With 1 GB, which was never tried, there is no Neo Geo, and of the [apps that are files](programs.md#apps-as-files) only those that need little memory.
+- **Raspberry Pi 4 Model B** with 2 GB or more. Other models don't work. With 1 GB, which was never tried, there is no Neo Geo, no Macintosh and no browser, and of the [apps that are files](programs.md#apps-as-files) only those that need little memory.
 - **CRT**: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21) are untested.
 - **HDMI**: the port next to USB-C.
 - **Network**: gigabit ethernet with DHCP, or [Wi-Fi](network.md#without-a-cable) once Flyback runs. Without any network games can be put on the card in a PC.
@@ -42,4 +42,4 @@ Another key gets past that at once. And then there is [a shell](shell.md).
 
 With a keyboard plugged in it asks once which one that is: German, US, British, French, Italian or Spanish. `keyboard French` changes it later, or *Keyboard* on the page *System*. Whoever has only a remote or a controller, or comes over the network, isn't asked.
 
-Put games on the card after this first start: before it there is room for about 16 MB only.
+Put games on the card after this first start: before it there is room for about 20 MB only.
