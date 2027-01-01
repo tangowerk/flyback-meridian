@@ -73,7 +73,7 @@ Stan wants to run: unzip /home/games.zip -d /home/games
 [Run it] [All of this task] [No]
 ```
 
-- *All of this task* is a yes to everything in it that loses nothing. What would delete or replace something, goes into the network, starts a script or an app, or changes what runs at a start is asked about each time; where something would be lost *No* is the first button. What only looks runs without a question.
+- *All of this task* is a yes to everything in it that loses nothing. What would delete or replace something, goes into the network, starts a script or an app, or changes what runs at a start is asked about each time; where something could be lost *No* is the first button. What only looks runs without a question.
 - *No*, Ctrl+C, Escape or another line ends the task. What has run stays as it is.
 - If a step fails the ones behind it don't run: he hears what it said and has to think again.
 - After 12 steps he stops, `ask next` goes on. A game ends the task, as it has the screen then.
