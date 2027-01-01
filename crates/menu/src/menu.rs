@@ -5,7 +5,7 @@ use crate::games::{List, cut};
 use crate::buttons::{self as pads, SCOPE};
 use crate::change::{Change, words};
 use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
-use crate::{geometry, icons, letters};
+use crate::{geometry, icons, letters, part};
 use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
 use crate::{Button, Image, Knob, Meter, Pace, Settings, States, Tone, laced, overlay, states, watch};
 use crate::knobs::Said;
@@ -495,6 +495,7 @@ pub struct Menu {
     last_key: u64,
     /// When the settings changed, while they aren't saved.
     changed: Option<u64>,
+    file: File,
     lag: Lag,
     /// What the sender knows of the shape, and in which mode.
     told: Option<(Mode, Option<Shape>)>,
@@ -600,11 +601,42 @@ fn output_row(facts: &Facts) -> usize {
     OUTPUTS.iter().position(|o| o.1 == fixed).unwrap_or(0)
 }
 
+/// What somebody has set that autoexec.sh doesn't say yet.
+struct File {
+    /// As far as `keys` goes.
+    known: Settings,
+    keys: Vec<String>,
+    /// The file runs, and this is `changed` from before its turn.
+    turn: Option<Option<u64>>,
+    /// Nobody but the file has changed anything since the settings were written, as these.
+    alone: bool,
+    written: Option<Settings>,
+}
+
+impl File {
+    fn new(settings: Settings) -> Self {
+        Self { known: settings, keys: Vec::new(), turn: None, alone: false, written: Some(settings) }
+    }
+
+    /// What has changed until now was a person.
+    fn note(&mut self, now: &Settings) {
+        if self.known == *now {
+            return;
+        }
+        for key in part::differing(&self.known, now) {
+            if !self.keys.contains(&key) {
+                self.keys.push(key);
+            }
+        }
+        self.known = *now;
+    }
+}
+
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings, muted: false, page: Page::Closed, row: 0, trouble: String::new(), from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, change: Change::default(), overlay: false, meter: Meter::default(), message: Text::new(), sign: None, held: None,
-            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
+            last_key: 0, changed: None, file: File::new(settings), lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
         }
     }
 
@@ -647,9 +679,42 @@ impl Menu {
 
     /// Takes over the sender's shape if none was set here.
     pub fn adopt(&mut self, mode: Mode, shape: Shape, now: u64) {
-        if self.settings.shape(mode).is_none() && self.settings.set_shape(mode, shape) {
+        if self.settings.shape(mode).is_some() {
+            return;
+        }
+        self.file.note(&self.settings);
+        if self.settings.set_shape(mode, shape) {
             self.changed = Some(now);
         }
+        // Nobody has set that.
+        self.file.known = self.settings;
+    }
+
+    /// Call before and after each turn in which autoexec.sh may change something: that isn't written into it, and nobody is asked about it.
+    pub fn by_file(&mut self, begins: bool) {
+        if begins {
+            self.file.note(&self.settings);
+            self.file.turn = Some(self.changed);
+            return;
+        }
+        let Some(before) = self.file.turn.take() else { return };
+        self.file.alone |= before.is_none() && self.changed.is_some();
+        if self.file.alone && self.file.written.as_ref() == Some(&self.settings) {
+            // As with most starts: it says what is set already.
+            (self.changed, self.file.alone) = (None, false);
+        }
+        self.file.known = self.settings;
+    }
+
+    /// Whether the one who changes something now is autoexec.sh.
+    pub fn is_by_file(&self) -> bool {
+        self.file.turn.is_some()
+    }
+
+    /// For the menu's part of autoexec.sh, when `unsaved` has given the settings: which ones somebody has changed since the last call.
+    pub fn take_changed(&mut self) -> Vec<String> {
+        self.file.note(&self.settings);
+        core::mem::take(&mut self.file.keys)
     }
 
     /// Changes settings from elsewhere; they are saved like those of the menu.
@@ -663,6 +728,7 @@ impl Menu {
         let done = self.is_unsaved();
         self.changed.take_if(|at| done && now >= at.saturating_add(SAVE_US))?;
         self.settings.number = self.settings.number.wrapping_add(1);
+        (self.file.written, self.file.alone) = (Some(self.settings), false);
         Some(self.settings)
     }
 
@@ -674,6 +740,7 @@ impl Menu {
     /// The last ones didn't get on the card. The next ones go into the same file: the other one is whole.
     pub fn not_saved(&mut self) {
         self.settings.number = self.settings.number.wrapping_sub(1);
+        self.file.written = None;
     }
 
     /// The same at once: the device is about to restart.
@@ -1680,6 +1747,9 @@ impl Menu {
         }
         if matches!(self.page, Page::Position { .. }) || stretches && is_on && self.is_open() {
             return Err("a page of the menu is open on the screen".into());
+        }
+        if stretches && is_on && self.is_by_file() {
+            return Err("another size is only tried when somebody is there to see it: type the line".into());
         }
         if place != before && self.settings.set_place(mode, place) {
             self.changed = Some(now);
@@ -2879,6 +2949,65 @@ mod tests {
         static PASSES: Passes = Passes::new();
         static AROUND: std::sync::LazyLock<Around> = std::sync::LazyLock::new(Around::default);
         Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None, around: &AROUND, bar: None }
+    }
+
+    /// What gets into autoexec.sh is what a person has set: neither the file itself nor a sender counts.
+    #[test]
+    fn who_has_set_it() {
+        let mode = Mode::from_name("288p50").unwrap();
+        let mut m = Menu::new(Settings::default());
+        m.change(S, |s| s.volume = 40);
+        assert_eq!(m.unsaved(S + SAVE_US).map(|s| s.volume), Some(40));
+        assert_eq!((m.take_changed(), m.take_changed()), (vec!["volume".into()], vec![]));
+
+        // The file says what is set already: nothing is to be saved.
+        m.by_file(true);
+        m.change(10 * S, |s| s.volume = 100);
+        m.by_file(false);
+        m.by_file(true);
+        m.change(11 * S, |s| s.volume = 40);
+        m.by_file(false);
+        assert_eq!((m.unsaved(u64::MAX), m.take_changed()), (None, vec![]));
+        // It says something else: that gets on the card, and not into the file.
+        m.by_file(true);
+        assert!(m.is_by_file());
+        m.change(20 * S, |s| s.volume = 50);
+        m.by_file(false);
+        assert!(!m.is_by_file());
+        assert_eq!((m.unsaved(u64::MAX).map(|s| s.volume), m.take_changed()), (Some(50), vec![]));
+        // Somebody at the menu between two of its lines.
+        m.by_file(true);
+        m.change(30 * S, |s| s.volume = 60);
+        m.by_file(false);
+        m.change(31 * S, |s| s.large = true);
+        m.by_file(true);
+        m.change(32 * S, |s| s.volume = 50);
+        m.by_file(false);
+        assert_eq!((m.unsaved(u64::MAX).map(|s| (s.volume, s.large)), m.take_changed()), (Some((50, true)), vec!["letters".into()]));
+        // A card that fails: also what the file says is to be written again.
+        m.not_saved();
+        m.by_file(true);
+        m.change(40 * S, |s| s.volume = 50);
+        m.by_file(false);
+        assert!(m.unsaved(u64::MAX).is_some());
+
+        // A sender brings the shape of its picture.
+        let shape = Shape { left: 10, ..Shape::default() };
+        m.adopt(mode, shape, 50 * S);
+        assert!(m.settings.shape(mode).is_some());
+        assert_eq!((m.unsaved(u64::MAX).is_some(), m.take_changed()), (true, vec![]));
+    }
+
+    /// Nobody may be there when the file runs: a place is taken, another size is not tried.
+    #[test]
+    fn no_trial_by_the_file() {
+        let mode = Mode::from_name("288p50").unwrap();
+        let mut m = Menu::new(Settings::default());
+        m.by_file(true);
+        assert!(m.set_place(mode, true, [2, 1, 0, 0], S).is_ok());
+        assert!(m.set_place(mode, true, [2, 1, -12, 0], S).unwrap_err().contains("somebody is there"));
+        m.by_file(false);
+        assert!(!m.is_open() && m.settings.place(mode).wide == 0);
     }
 
     #[test]

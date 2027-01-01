@@ -45,6 +45,8 @@ volume 60
 run ringlet
 ```
 
+The menu keeps its settings in this file, too, in a marked part at the top {next}. Write your own lines below it: they run later, and win.
+
 So the device can begin with your game, your clock or your radio. If a line fails, Flyback says which one and goes on with the next.
 
 ### Start without it

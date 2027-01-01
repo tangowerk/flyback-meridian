@@ -308,9 +308,33 @@ volume 60
 run ringlet
 ```
 
-`set -p` prints all settings that aren't as Flyback came, as lines for this file: `set -p >> autoexec.sh`. So they are in one place where you can read, change and copy them to another card. Flyback still keeps what you set by itself, on the card;
-with such a line in the file the line wins at every start, whatever the menu has said before. Two kinds want somebody at the screen: another `width` or `height` of a mode is only set while the picture has that mode, and asks. What the
-file can't do itself stands there behind a `#`.
+### What the menu writes there
+
+What you set in the menu, or with a command that keeps a setting (`volume 40`, `zone cet`, `geometry 288p50 x 2`), also gets into this file, as the line that you would type. These lines have a part of their own, which comes first:
+
+```sh
+# --- settings from the menu ---
+# Flyback changes the lines of this part when you set something in the menu.
+# Your own lines go below it: they run later and win.
+volume 40
+keyboard US
+# --- end of the menu's settings ---
+alias ll='ls -l'
+run ringlet
+```
+
+- Only the line of what you have set is changed, and everything outside of the part stays as it is, byte for byte. You may change lines in the part: the next start takes them. If you take one out, the setting stays as it is: `volume 100` is how to get back.
+- Lines of your own below the part win at every start. If one of them says something else than what you have just set, a message names it: `Your own line 9 in autoexec.sh, volume 60, sets this back with each start`.
+- The part comes with the first setting that you change, never just by a start or an update. Without a file there is one then. A setting that is as Flyback came has no line.
+- It is written some seconds after the last change, beside the old file, and compared before it takes its place: if the power goes, one of them is whole. While the file is open in `edit` or `vi`, it waits until you close that. Other editors (`ed`, or one on a PC)
+  write over what has come meanwhile.
+- If one of the two marking lines is missing or there twice, if the file is write protected, larger than 64 KB or no text, or if the disk with it isn't there, nothing in it is changed, and a message says so.
+- Passwords and keys are never there.
+
+Flyback also keeps all settings on the card in `/system`: for the first picture, which comes before the shell, and for starts that leave the file out. Settings that only a display over HDMI has may stand in the file on a CRT, too. Another `width` or `height` of a mode than the
+one on the card wants somebody at the screen who says that it is good: a start doesn't try it and says so. A file with nothing but the menu's part doesn't bring the shell to the screen: the start screen stays until you press a key.
+
+`set -p` prints the same lines at any time, to read them or to take them to another card: `set -p > settings.sh`.
 
 Four things leave it out:
 

@@ -65,7 +65,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `fan` | fan works, which aren't Flyback's: an app each with a notice of its own; neither the image nor `programs.zip` has them, and no build or test needs the folder |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
-| `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [https.md](https.md) |
+| `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [what it promises](https.md) |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
@@ -77,6 +77,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
 | `crates/snes` | the Super Nintendo: 65C816, SPC700 and S-DSP cycle by cycle, the picture up to the beam's dot whenever a register changes. `--example singles` compares both processors with the SingleStepTests, `--example shots` writes pictures |
+| `crates/a2600` | the Atari 2600: 6507, TIA and RIOT colour clock by colour clock, the cartridges, and what a TV set makes of the lines; its own small programs are in `programs`. `--example singles` compares the processor with the SingleStepTests, `--example survey` runs a folder of games and says what became of each |
 | `crates/vectrex` | the Vectrex: its 6809, 6522 and AY-3-8912, the beam with its integrators, and how its light becomes a picture; `tools/vectrex/compare.py` runs random programs in it and in MAME |
 | `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |

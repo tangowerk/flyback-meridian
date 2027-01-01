@@ -9,7 +9,7 @@ Flyback Meridian is young. It runs daily with one Raspberry Pi 4, one Pi2SCART H
 - Shares were only tried with Samba and one NAS, not yet with Windows.
 - By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
 - Of the controllers by cable or with a receiver few were tried with a real one: [the list](controller.md#which-ones-work).
-- Neo Geo cartridges with encrypted chips don't run. The Vectrex has no 3D glasses. The PC has no joystick: a controller presses keys there.
+- Neo Geo cartridges with encrypted chips don't run. The Vectrex has no 3D glasses. Games from cassette and cartridges with a processor don't run on the Atari 2600. The PC has no joystick: a controller presses keys there.
 - The program for the PC, `flyback`, is for Linux only.
 - Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](network.md#safety).
 

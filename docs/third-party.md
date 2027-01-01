@@ -1,6 +1,6 @@
 # Work of others in flyback
 
-flyback itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
+Flyback itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
 
 | What | Where | Author | License |
 |---|---|---|---|
@@ -30,6 +30,7 @@ flyback itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which 
 | Program for the Wi-Fi chip, with two files beside it | only the card image: `cyfmac43455-sdio-minimal.bin`, `cyfmac43455-sdio.clm_blob` and `brcmfmac43455-sdio.txt` in `/system/firmware`, fetched by `scripts/sdcard.sh` | Cypress Semiconductor (Infineon), from Raspberry Pi's [firmware-nonfree](https://github.com/RPi-Distro/firmware-nonfree) | `LICENSE.cypress` beside them: only for use with chips of Cypress |
 | The order of steps and the names of registers for that chip, no code | `crates/wifi` | [embassy](https://github.com/embassy-rs/embassy)'s cyw43 and Linux's brcmfmac | MIT OR Apache-2.0; ISC |
 | Boot firmware | only the card image | Raspberry Pi Ltd, Broadcom | `LICENCE.broadcom`: only for use with a Raspberry Pi |
+| How far the objects of an Atari 2600 move, a table that somebody measured | `crates/a2600/tests/motion.rs`, only for the test | Brad Mott, Stella mailing list, 1998-04-24 | numbers that were measured; no licence named |
 
 The weather app shows data of [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and names it on the screen. The radio finds
 stations with [radio-browser.info](https://www.radio-browser.info/), whose data is in the public domain. Nothing of either is in this project.

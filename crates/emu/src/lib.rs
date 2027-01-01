@@ -44,6 +44,7 @@
 
 extern crate alloc;
 
+mod a2600;
 pub mod ahead;
 mod amiga;
 pub mod answer;
@@ -389,6 +390,7 @@ impl Core {
     pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None };
     pub const VECTREX: Core = Core { load: |game, roms, _| Ok(Box::new(vectrex::Vectrex::load(game, roms)?)), changes_in: |_| None };
     pub const SNES: Core = Core { load: |game, _, changes| Ok(Box::new(snes::Snes::load(game, changes)?)), changes_in: snes::changes_in };
+    pub const A2600: Core = Core { load: |game, _, _| Ok(Box::new(a2600::A2600::load(game)?)), changes_in: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None };
 }
@@ -421,6 +423,7 @@ pub fn all(system: System) -> Option<Core> {
         System::Weather => Some(Core::WEATHER),
         System::Vectrex => Some(Core::VECTREX),
         System::Snes => Some(Core::SNES),
+        System::A2600 => Some(Core::A2600),
         system => built_in(system),
     }
 }

@@ -86,6 +86,24 @@ lacks = "ST018, light guns, five controllers."
 draws = { size = [256, 224], how = "chosen", colours = 200, levels = [32, 32, 32], dither = 0.03 }
 
 [[machine]]
+id = "atari2600"
+name = "Atari 2600"
+year = 1977
+kind = "console"
+status = "plays"
+fresh = true
+maker = "Atari"
+cpu = "6507, 1.19 MHz"
+picture = "160 × 192, 128 colours, 4 in a line"
+hz = "as the program makes it, about 60 or 50 Hz"
+exact = "cycle"
+files = "A26, BIN"
+rom = "none"
+note = "18 cartridge types, found out by a trial. NTSC, PAL and SECAM, paddles by mouse, keypads, the console's switches, rewind."
+lacks = "Games from cassette (Supercharger), cartridges with a processor."
+draws = { size = [160, 192], palette = "atari2600", cell = [160, 1], in_cell = 4, dither = 0.05 }
+
+[[machine]]
 id = "neogeo"
 name = "Neo Geo"
 year = 1990
@@ -162,19 +180,6 @@ cpu = "F8, 1.79 MHz"
 picture = "about 102 × 58, 4 colours in a line"
 new = "F8, video, sound"
 draws = { size = [102, 58], palette = "channelf", cell = [102, 1], in_cell = 4, dither = 0.2, contrast = 1.2 }
-
-[[machine]]
-id = "atari2600"
-name = "Atari 2600"
-year = 1977
-kind = "console"
-status = "wanted"
-cpu = "6507, 1.19 MHz"
-picture = "160 × 192, 128 colours, 4 in a line"
-note = "No frame buffer: programs follow the beam."
-have = "6502"
-new = "TIA"
-draws = { size = [160, 192], palette = "atari2600", cell = [160, 1], in_cell = 4, dither = 0.05 }
 
 [[machine]]
 id = "odyssey2"

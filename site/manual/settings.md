@@ -25,14 +25,16 @@ A game can have its own settings: *Settings* in its menu, or `option` in the she
 
 ### Settings in a file
 
-```sh
-set -p
-```
-
-This prints everything you have changed as lines that you could have typed {next}. Put them into [autoexec.sh](scripts-and-autoexec-sh), and you can read them, change them and take them to another card:
+What you set in the menu also gets into `/home/autoexec.sh` {next}, as the line that you could have typed. These lines have a part of their own:
 
 ```sh
-set -p >> /home/autoexec.sh
+# --- settings from the menu ---
+# Flyback changes the lines of this part when you set something in the menu.
+# Your own lines go below it: they run later and win.
+volume 40
+# --- end of the menu's settings ---
 ```
 
-A line in that file wins at every start, whatever the menu has said before.
+So you can read them, change them, and take them to another card. Passwords are never there. Whatever else is in the file stays as you wrote it, see [Scripts and autoexec.sh](scripts-and-autoexec-sh).
+
+If a setting comes back with every start, a line of your own says something else. A message names that line when you change the setting in the menu.

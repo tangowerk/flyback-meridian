@@ -16,7 +16,7 @@ Not from us. ROMs of a system come from your own machine. Many authors let you p
 
 ### How exact are the emulators?
 
-The C64, the Amiga, the NES and the Vectrex run cycle by cycle. The Neo Geo is drawn by lines. PC and Macintosh run at full and even speed, but don't count cycles. [More about it](docs:games.md#how-exact-the-machines-are)
+The C64, the Amiga, the NES and the Vectrex run cycle by cycle. The Neo Geo is drawn by lines. PC and Macintosh run at full and even speed, but don't count cycles. [More about it](how-exact-it-is)
 
 ### Which machines come next?
 
@@ -40,7 +40,7 @@ The device can receive pictures from a PC, but there is no ready program that se
 
 ### May I change it?
 
-Yes. It is free software under the GPL 3.0. [How to build it](docs:build.md)
+Yes. It is free software under the GPL 3.0. [How to build it](building-flyback)
 
 ### Where are the two names from?
 

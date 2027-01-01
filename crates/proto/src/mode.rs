@@ -142,7 +142,8 @@ impl Scart {
 
     /// Whether a TV set for 50 and 60 Hz can take it. Others could harm it: the receiver refuses them.
     pub fn is_safe(&self) -> bool {
-        self.divider >= 4 && self.plain().is_safe()
+        // The divider of this clock has four bits.
+        (4..=15).contains(&self.divider) && self.plain().is_safe()
     }
 
     /// The signal for a picture of this size and rate (in mHz), as near to the rate as whole lines and pixels allow. More
@@ -159,7 +160,7 @@ impl Scart {
         let field = 1_000_000_000_000 / mhz as u64;
         let ns = |pixels: u16, divider: u8| pixels as u64 * divider as u64 * 1_000_000 / (Self::CRYSTAL_HZ as u64 / 1000);
         let (mut best, mut least) = (None, u64::MAX);
-        for divider in 4..=20u8 {
+        for divider in 4..=15u8 {
             for v3 in 240..=360u16 {
                 let half_lines = v3 as u64 * 2 + interlaced as u64;
                 let h3 = (field * 2 * (Self::CRYSTAL_HZ as u64 / 1000) / half_lines / divider as u64 + 500_000) / 1_000_000;
@@ -211,7 +212,7 @@ mod tests {
     fn signals_for_a_games_own_size_and_rate() {
         // Boards by Capcom, Namco, Sega, Irem, Midway, Neo Geo, Cave, Williams; the last ones interlaced.
         for (w, h, hz) in [
-            (384, 240, 59.63), (288, 240, 60.0), (320, 240, 60.0), (384, 256, 55.0), (400, 254, 54.71), (304, 240, 59.18), (320, 240, 57.55), (292, 240, 60.0), (256, 256, 60.0),
+            (384, 240, 59.63), (288, 240, 60.0), (320, 240, 60.0), (160, 240, 59.92), (160, 288, 49.86), (384, 256, 55.0), (400, 254, 54.71), (304, 240, 59.18), (320, 240, 57.55), (292, 240, 60.0), (256, 256, 60.0),
             (448, 240, 59.18), (240, 240, 60.0), (336, 240, 59.19), (720, 240, 60.0), (496, 240, 60.0), (512, 480, 60.0), (640, 480, 60.0), (720, 480, 57.55),
         ] {
             let name = std::format!("{w}x{h}@{hz}");

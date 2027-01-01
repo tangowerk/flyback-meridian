@@ -40,4 +40,4 @@ wget http://nas/new.d64
 
 An app is a single file, `NAME.app`. Copy it to `/apps`, and it is in the menu *Apps*. It sees only its own folder and the file you give it. Before it gets more, or goes into the internet, Flyback asks.
 
-`allow` shows what you have answered. [Write an app yourself](docs:apps.md)
+`allow` shows what you have answered. [Write an app yourself](your-first-app)

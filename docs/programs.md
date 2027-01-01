@@ -63,7 +63,7 @@ into the internet, Flyback asks once. A new version asks again. [apps.md](apps.m
 
 ## Apps as files
 
-All emulators and apps are files of their own in `apps` on the card: `c64.app`, `amiga.app`, `nes.app`, `pc.app`, `mac.app`, `neogeo.app`, `snes.app`, `vectrex.app`, `player.app` for music, `viewer.app` for pictures, `radio.app`, `weather.app`, `ringlet.app`, `badapple.app`. The image has them, updates bring them, and without its file such an app
+All emulators and apps are files of their own in `apps` on the card: `c64.app`, `amiga.app`, `nes.app`, `pc.app`, `mac.app`, `neogeo.app`, `snes.app`, `a2600.app`, `vectrex.app`, `player.app` for music, `viewer.app` for pictures, `radio.app`, `weather.app`, `ringlet.app`, `badapple.app`. The image has them, updates bring them, and without its file such an app
 says which one is missing. `https.app` and `commands.app` beside them are no apps: Flyback itself uses the one for [https](https.md), and in the other one are the commands `ed`, `patch`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp` and [`ask`](stan.md) and the player of text adventures. `scp ringlet.app ADDRESS:/apps/` brings another version of one, which counts from its next start on; its
 states and settings stay. One that is made for another version of Flyback is left alone, and
 `ls /apps` says so. If Flyback's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Macintosh and the Neo Geo. `ls /apps` says so.

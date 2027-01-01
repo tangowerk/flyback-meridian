@@ -30,7 +30,7 @@ Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometr
 4 the joystick's port, 5 *Reset*, 6 *End*, 7 *Fast forward*, 8 *Back 10 seconds*, 9 *Disks*.
 
 What ends in dots opens a page over the picture; Back leads to the menu again. `menu` in the shell names all pages, `menu sound` opens one, and whatever they do has a command, too. *Games* is a list: up and down, left and right or page up and down (LB and RB) for a
-whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
+whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. In lists the digits jump. Volume and mute work any time. Settings are kept on the card, and stand as lines in [`/home/autoexec.sh`](shell.md#what-the-menu-writes-there).
 
 *Letters* in the menu *Edit* is a small keyboard for a controller: the arrows and A type into the line of the shell, LB deletes, RB is a space, *Enter* runs the line. In the files it types a name into the box that asks for one.
 

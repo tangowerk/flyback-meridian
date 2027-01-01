@@ -23,6 +23,8 @@ mod settings;
 mod states;
 mod tone;
 mod pace;
+pub mod part;
+pub mod filing;
 mod pull;
 mod watch;
 pub mod view;
