@@ -13,7 +13,7 @@ use flyback_vectrex::{CLOCK, Hold, LARGEST, Vectrex as Core};
 
 use crate::state::{self, Reader};
 use crate::viewer::look::Screen;
-use crate::{Crew, Error, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, sum};
+use crate::{Crew, Error, Game, Input, Inside, Job, Machine, Memory, Mouse, Pad, Progress, Roms, System, Told, Video, Wish, sum};
 
 /// The film for a cartridge that shows one (`film.rs` there), beside it: Sprite_tm's cartridge and VEXTREME want this name.
 const FILM: &str = "vec.bin";
@@ -65,6 +65,12 @@ pub struct Vectrex {
 /// Which of the four buttons in a row a pad holds: those for the thumb are the two on the right, which most games use most.
 fn buttons(pad: Pad) -> u8 {
     [(Pad::WEST, 1), (Pad::NORTH, 2), (Pad::FIRE, 4), (Pad::EAST, 8)].iter().filter(|(from, _)| pad.has(*from)).fold(0, |all, (_, to)| all | to)
+}
+
+/// Who holds the pen has the console's buttons under the same hand: the third one chooses and moves things in the programs for it, the first one draws,
+/// the second one draws a straight line.
+fn clicked(mouse: Mouse) -> u8 {
+    (mouse.left as u8) << 2 | mouse.right as u8 | (mouse.middle as u8) << 1
 }
 
 /// The stick itself, or a cross in its place: that pushes it to the end.
@@ -138,12 +144,13 @@ impl Machine for Vectrex {
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
         let keys = KEYS.iter().filter(|(key, _)| input.keys.has(*key)).fold(0, |all, (_, button)| all | button);
         let [first, second] = input.pads.map(buttons);
+        let clicks = if self.pen.is_some() { clicked(input.mouse) } else { 0 };
         self.pen = self.pen.map(|[x, y]| {
             // As in a state: whole steps.
             let moved = |at: f32, by: i16, end: f32| ((at + by as f32 * MOVES).clamp(-end, end) as i32) as f32;
             [moved(x, input.mouse.x, WIDE), moved(y, input.mouse.y.saturating_neg(), TALL)]
         });
-        self.core.hold(Hold { buttons: first | keys | second << 4, sticks: [0, 1].map(|i| stick(input.pads[i], input.sticks[i])), pen: self.pen });
+        self.core.hold(Hold { buttons: first | keys | clicks | second << 4, sticks: [0, 1].map(|i| stick(input.pads[i], input.sticks[i])), pen: self.pen });
         let ticks = self.screen.ticks as u64 * CLOCK as u64 + self.rest as u64;
         self.rest = (ticks % self.screen.clock as u64) as u32;
         self.core.run((ticks / self.screen.clock as u64) as u32, sound);

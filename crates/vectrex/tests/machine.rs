@@ -3,6 +3,7 @@
 mod programs;
 
 use flyback_vectrex::beam::Stroke;
+use flyback_vectrex::cpu::Bus;
 use flyback_vectrex::view::{ROWS, Tones, Turn, View};
 use flyback_vectrex::{Hold, Vectrex};
 
@@ -217,7 +218,7 @@ fn two_halves_and_a_voice() {
 
 #[test]
 fn states_go_on_the_same() {
-    for cart in [programs::probe(), programs::heavy(), programs::banked(), Vec::new()] {
+    for cart in [programs::probe(), programs::heavy(), programs::banked(), programs::memory(), Vec::new()] {
         let mut m = started(&cart);
         run(&mut m, 25, Hold { buttons: 3, ..Hold::default() });
         let (state, mut mark) = (saved(&mut m), vec![7]);
@@ -240,6 +241,68 @@ fn states_go_on_the_same() {
         assert!(m.restored(&state[..state.len() - 1]).is_none());
         assert!(m.restored(&[&state[..], &[0]].concat()).is_none());
     }
+}
+
+/// A program that writes behind its ROM has memory there, and keeps what it has in it; a light pen on one of its lines is seen in each picture.
+#[test]
+fn memory_on_the_cartridge() {
+    let on_it = Hold { pen: Some([5_000.0, 2_600.0]), ..Hold::default() };
+    let beside = Hold { pen: Some([-5_000.0, 2_600.0]), ..Hold::default() };
+    let mut m = started(&programs::memory());
+    run(&mut m, 20, beside);
+    let count = |m: &Vectrex| [0x2000, 0x27FF].map(|at| m.board.peek(at));
+    let [seen, pictures] = count(&m);
+    assert!(seen == 0 && (10..=20).contains(&pictures), "{seen} {pictures}");
+    assert_eq!([0x2400, 0x2401, 0x2402].map(|at| m.board.peek(at)), [0x14, 0x14, 0]);
+    // Where the numbers say, and not in the middle.
+    let first = picture(&m).into_iter().find(|s| s.cycles > 60).unwrap();
+    assert!(first.from.iter().all(|v| (2_000..3_500).contains(v)), "{first:?}");
+    run(&mut m, 30, on_it);
+    let [seen, now] = count(&m);
+    assert!(seen > 25 && seen.abs_diff(now - pictures) <= 1, "{seen} of {}", now - pictures);
+    // It is in the states, and one without it takes it away.
+    let state = saved(&mut m);
+    let fresh = started(&programs::memory());
+    assert_eq!(count(&fresh.restored(&state).unwrap()), [seen, now]);
+    let empty = saved(&mut fresh.clone());
+    assert!(empty.len() + 0x800 <= state.len());
+    assert!(m.restored(&empty).unwrap().board.peek(0x27FF) != now);
+}
+
+/// A cartridge that only reads has none, and neither has one whose ROM is there itself: writing does nothing.
+#[test]
+fn no_memory_where_there_is_rom() {
+    let long: Vec<u8> = [programs::probe(), vec![7; 0x2000]].concat();
+    for (cart, writes) in [(programs::probe(), false), (long, true), (Vec::new(), true)] {
+        let mut m = started(&cart);
+        run(&mut m, 20, Hold::default());
+        let before = (saved(&mut m).len(), m.board.peek(0x2000));
+        if writes {
+            m.board.write(0x2000, 0x55);
+            m.run(1, &mut Vec::new());
+        }
+        assert_eq!((saved(&mut m).len(), m.board.peek(0x2000)), before);
+    }
+}
+
+/// Both things that a state has only for some: a film, and memory.
+#[test]
+fn a_film_and_memory() {
+    let film = programs::film(300);
+    let mut m = started(&programs::film_player());
+    watch(&mut m, Some(&film), 0, 50);
+    let only_film = saved(&mut m);
+    m.board.write(0x2000, 0x55);
+    m.board.write(0x27FF, 0xAA);
+    m.run(1, &mut Vec::new());
+    let state = saved(&mut m);
+    let see = |m: &Vectrex| [0x2000, 0x27FF, 0x4001].map(|at| m.board.peek(at));
+    let other = started(&programs::film_player()).restored(&state).unwrap();
+    assert_eq!(see(&other), see(&m));
+    assert_eq!(see(&other)[..2], [0x55, 0xAA]);
+    let before = m.restored(&only_film).unwrap();
+    assert_eq!(see(&before)[2], see(&started(&programs::film_player()).restored(&only_film).unwrap())[2]);
+    assert_ne!(see(&before)[1], 0xAA);
 }
 
 /// Reads for the machine as a slow card would: an answer comes `late` pictures after the question. What was on the screen after each picture.
@@ -368,7 +431,7 @@ fn damaged_states() {
 /// The programs as files, for the tests of all systems (crates/emu-check). `WRITE=1` makes them anew.
 #[test]
 fn the_files_are_these_programs() {
-    for (name, data) in [("rom", programs::rom()), ("probe", programs::probe()), ("heavy", programs::heavy()), ("banked", programs::short_banked()), ("film", programs::film_player())] {
+    for (name, data) in [("rom", programs::rom()), ("probe", programs::probe()), ("heavy", programs::heavy()), ("banked", programs::short_banked()), ("film", programs::film_player()), ("memory", programs::memory())] {
         let path = format!("{}/programs/{name}.bin", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("WRITE").is_some() {
             std::fs::write(&path, &data).unwrap();
