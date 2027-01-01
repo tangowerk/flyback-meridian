@@ -24,6 +24,9 @@ pub fn run<T>(work: impl Future<Output = T>) -> T {
 
 type Blocks = BTreeMap<u64, [u8; BLOCK]>;
 
+/// Where, and what.
+pub type Written = (u64, [u8; BLOCK]);
+
 /// What was written lies over an image that stays as it is, so that a copy costs nothing.
 #[derive(Clone)]
 pub struct Disk {
@@ -34,11 +37,13 @@ pub struct Disk {
     /// After so many blocks the power goes.
     pub left: Cell<usize>,
     pub written: Cell<usize>,
+    /// All of it, `None`: what came before was stored.
+    pub log: RefCell<Vec<Option<Written>>>,
 }
 
 impl Disk {
     pub fn new(base: Vec<u8>) -> Self {
-        Self { base: Rc::new(base), there: RefCell::default(), cache: RefCell::default(), left: Cell::new(usize::MAX), written: Cell::new(0) }
+        Self { base: Rc::new(base), there: RefCell::default(), cache: RefCell::default(), left: Cell::new(usize::MAX), written: Cell::new(0), log: RefCell::default() }
     }
 
     /// The power comes back. `keep`: which of the blocks that weren't stored are there.
@@ -49,7 +54,20 @@ impl Disk {
         }
         new.left.set(usize::MAX);
         new.written.set(0);
+        new.log.take();
         new
+    }
+
+    /// Puts these there, as if they had always been.
+    pub fn with(&self, blocks: impl IntoIterator<Item = (u64, [u8; BLOCK])>) -> Self {
+        let new = self.back(|_| true);
+        new.there.borrow_mut().extend(blocks);
+        new
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        let all: std::collections::BTreeSet<u64> = self.there.borrow().keys().chain(other.there.borrow().keys()).copied().collect();
+        all.into_iter().all(|i| run(self.read(i, 1)).unwrap() == run(other.read(i, 1)).unwrap())
     }
 
     pub fn image(&self) -> Vec<u8> {
@@ -89,6 +107,7 @@ impl Medium for Disk {
             self.left.set(self.left.get() - 1);
             self.written.set(self.written.get() + 1);
             self.cache.borrow_mut().push((i, *b));
+            self.log.borrow_mut().push(Some((i, *b)));
         }
         Ok(())
     }
@@ -98,6 +117,7 @@ impl Medium for Disk {
             return Err("the power is gone".into());
         }
         self.there.borrow_mut().extend(self.cache.take());
+        self.log.borrow_mut().push(None);
         Ok(())
     }
 }

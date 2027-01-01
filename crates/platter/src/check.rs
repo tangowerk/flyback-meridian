@@ -71,7 +71,9 @@ pub async fn check(m: &impl Medium, from: u64, shape: &Shape, mut step: impl FnM
     };
     let mut seen = Bits::new(shape.clusters())?;
     let chains = Chains::new(m, shape, from);
-    let mut waiting: Vec<(String, Option<(u32, u64, bool)>)> = Vec::from([(String::new(), (root != 0).then_some((root, 0, false)))]);
+    // Where a folder begins, its length, and whether it is in one piece.
+    type Place = Option<(u32, u64, bool)>;
+    let mut waiting: Vec<(String, Place)> = Vec::from([(String::new(), (root != 0).then_some((root, 0, false)))]);
     let mut count = 0;
     while let Some((path, place)) = waiting.pop() {
         let folder = match (place, shape) {

@@ -54,7 +54,7 @@ pub struct Table {
     pub blocks: u64,
     /// Where the chain of logical ones is, if there is one.
     pub extended: Option<(u64, u64)>,
-    first: Block,
+    pub(crate) first: Block,
 }
 
 impl Table {
@@ -81,6 +81,11 @@ impl Table {
         } else {
             table.sort = Sort::Mbr;
             table.mbr(m).await?;
+        }
+        if table.parts.iter().any(|p| p.kind == CUT && p.number <= 4 && table.sort == Sort::Mbr) {
+            // Its entry says where the journal is, and not where the partition is.
+            table.doubt = Some("a change was cut off: part finish goes on with it");
+            return Ok(table);
         }
         table.parts.sort_by_key(|p| p.from);
         if table.parts.windows(2).any(|p| p[1].from < p[0].end()) || table.parts.iter().any(|p| p.from == 0) {
@@ -205,6 +210,20 @@ impl Table {
         }
     }
 
+    /// The entry as it stands there.
+    pub(crate) fn raw(&self, number: u32) -> [u8; 16] {
+        let mut e = [0; 16];
+        e.copy_from_slice(&self.first[430 + number.clamp(1, 4) as usize * 16..][..16]);
+        e
+    }
+
+    /// Block 0 with these bytes as this entry, whatever they say. For `resize`, which knows what it does.
+    pub(crate) fn with_raw(&self, number: u32, entry: &[u8; 16]) -> Block {
+        let mut b = self.first;
+        put(&mut b, 430 + number.clamp(1, 4) as usize * 16, entry);
+        b
+    }
+
     /// Block 0 with another entry at this number, `None`: with none.
     pub fn with(&self, number: u32, new: Option<&Part>) -> Res<Block> {
         self.may_change()?;
@@ -228,6 +247,19 @@ impl Table {
     pub fn free(&self) -> Option<u32> {
         (0..4).find(|i| self.first[450 + i * 16] == 0 || long(&self.first, 458 + i * 16) == 0).map(|i| i as u32 + 1)
     }
+}
+
+/// What an image that begins like this is, for an entry of a table: the kind of its file system, 0 for one that isn't known. `None`: it is a whole disk, with a table of
+/// its own.
+pub fn looks(first: &Block, blocks: u64) -> Option<u8> {
+    match (exfat::Exfat::read(first, blocks), fat::Fat::read(first, blocks)) {
+        (Some(Ok(_)), _) => return Some(7),
+        (_, Some(Ok(f))) => return Some(match f.bits { 12 => 1, 16 => 0x0E, _ => 0x0C }),
+        _ => (),
+    }
+    let entries = || (0..4).map(|i| &first[446 + i * 16..][..16]);
+    let is_table = first[510..] == [0x55, 0xAA] && entries().all(|e| matches!(e[0], 0 | 0x80)) && entries().any(|e| e[4] != 0 && long(e, 12) != 0);
+    if is_table { None } else { Some(0) }
 }
 
 /// What people call the kind of a partition that has no file system that is known.

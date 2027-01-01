@@ -82,6 +82,8 @@ pub struct Item {
     pub entries: usize,
     /// Neither `.` nor `..`, nor what belongs to the volume.
     pub counts: bool,
+    /// exFAT's map of what is used.
+    pub is_map: bool,
 }
 
 /// All that is in a folder.
@@ -121,7 +123,7 @@ fn of_fat(is_32: bool, folder: &[u8]) -> Vec<Item> {
                 };
                 long_name.clear();
                 let high = if is_32 { short(e, 20) << 16 } else { 0 };
-                all.push(Item { name, is_folder: kind & 0x10 != 0, first: high | short(e, 26), size: long(e, 28) as u64, straight: false, at: i * 32, entries: 1, counts: first != b'.' });
+                all.push(Item { name, is_folder: kind & 0x10 != 0, first: high | short(e, 26), size: long(e, 28) as u64, straight: false, at: i * 32, entries: 1, counts: first != b'.', is_map: false });
             }
         }
     }
@@ -136,7 +138,7 @@ fn of_exfat(folder: &[u8]) -> Vec<Item> {
             0x85 => 1 + e[1] as usize,
             // Its map and its table for capital letters.
             0x81 | 0x82 => {
-                all.push(Item { name: if e[0] == 0x81 { "the map of what is used" } else { "the table of capital letters" }.into(), is_folder: false, first: long(e, 20), size: quad(e, 24), straight: false, at: i * 32, entries: 1, counts: false });
+                all.push(Item { name: if e[0] == 0x81 { "the map of what is used" } else { "the table of capital letters" }.into(), is_folder: false, first: long(e, 20), size: quad(e, 24), straight: false, at: i * 32, entries: 1, counts: false, is_map: e[0] == 0x81 });
                 1
             }
             _ => 1,
@@ -144,7 +146,7 @@ fn of_exfat(folder: &[u8]) -> Vec<Item> {
         if let Some(set) = entries.get(i..i + n).filter(|s| n >= 3 && s[1][0] == 0xC0) {
             let letters = set[2..].iter().filter(|e| e[0] == 0xC1).flat_map(|e| e[2..].as_chunks::<2>().0).map(|c| u16::from_le_bytes(*c)).take(set[1][3] as usize);
             let name = crate::words(char::decode_utf16(letters).map(|c| c.unwrap_or('\u{FFFD}')));
-            all.push(Item { name, is_folder: e[4] & 0x10 != 0, first: long(&set[1], 20), size: quad(&set[1], 24), straight: set[1][1] & 2 != 0, at: i * 32, entries: n, counts: true });
+            all.push(Item { name, is_folder: e[4] & 0x10 != 0, first: long(&set[1], 20), size: quad(&set[1], 24), straight: set[1][1] & 2 != 0, at: i * 32, entries: n, counts: true, is_map: false });
             i += n;
         } else {
             i += 1;

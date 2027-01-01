@@ -62,13 +62,17 @@ fn file_systems_of_others() {
 
 #[test]
 fn tables_of_others() {
-    let table = |label: &str, lines: &str| {
-        let s = Scratch::new(&vec![0; 64 << 20]);
-        let script = Scratch::new(format!("label: {label}\n{lines}").as_bytes());
-        s.must(&["sh", "-c", &format!("sfdisk @ < {}", script.0.display())]);
-        Disk::new(s.read())
+    // What sfdisk has written to an empty disk of 64 MB, each block behind its number.
+    let table = |written: &[u8]| {
+        let mut all = vec![0; 64 << 20];
+        for block in written.chunks(520) {
+            let at = u64::from_le_bytes(block[..8].try_into().unwrap()) as usize;
+            all[at * 512..][..512].copy_from_slice(&block[8..]);
+        }
+        Disk::new(all)
     };
-    let d = table("dos", "start=2048, size=20480, type=c, bootable\nstart=24576, size=40960, type=5\nstart=26624, size=8192, type=83\nstart=36864, size=8192, type=7\n");
+    // start=2048, size=20480, type=c, bootable; start=24576, size=40960, type=5; start=26624, size=8192, type=83; start=36864, size=8192, type=7
+    let d = table(include_bytes!("tables/dos.bin"));
     let t = run(Table::of(&d)).unwrap();
     assert_eq!((t.sort, t.doubt), (Sort::Mbr, None));
     assert_eq!(t.parts.iter().map(|p| (p.number, p.from, p.len, p.kind, p.starts)).collect::<Vec<_>>(), [(1, 2048, 20480, 0x0C, true), (5, 26624, 8192, 0x83, false), (6, 36864, 8192, 7, false)]);
@@ -76,7 +80,8 @@ fn tables_of_others() {
     assert_eq!((t.reach(&t.parts[0]), t.free()), (22528, Some(3)));
     assert!(t.with(5, None).is_err());
 
-    let d = table("gpt", "start=2048, size=20480, name=\"first\"\nstart=40960, size=8192, name=\"Größe\"\n");
+    // start=2048, size=20480, name="first"; start=40960, size=8192, name="Größe"
+    let d = table(include_bytes!("tables/gpt.bin"));
     let t = run(Table::of(&d)).unwrap();
     assert_eq!((t.sort, t.doubt), (Sort::Gpt, None));
     assert_eq!(t.parts.iter().map(|p| (p.number, p.from, p.len, &*p.name)).collect::<Vec<_>>(), [(1, 2048, 20480, "first"), (2, 40960, 8192, "Größe")]);

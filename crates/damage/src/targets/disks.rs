@@ -21,6 +21,11 @@ pub const ALL: &[Target] = &[
     Target { name: "fat32", seeds: || seeds(&FAT32), run: |d| files(&FAT32, d), longest: LONGEST, memory: 16 * MB, cases: 600 },
     Target { name: "exfat", seeds: || seeds(&EXFAT), run: |d| files(&EXFAT, d), longest: LONGEST, memory: 16 * MB, cases: 600 },
     Target { name: "library", seeds: || seeds(&FAT32), run: library, longest: LONGEST, memory: 16 * MB, cases: 300 },
+    Target { name: "part-tables", seeds: || seeds(&TABLES), run: |d| part(&TABLES, d), longest: LONGEST, memory: 32 * MB, cases: 300 },
+    Target { name: "part-fat16", seeds: || seeds(&FAT16), run: |d| part(&FAT16, d), longest: LONGEST, memory: 32 * MB, cases: 300 },
+    Target { name: "part-fat32", seeds: || seeds(&FAT32), run: |d| part(&FAT32, d), longest: LONGEST, memory: 32 * MB, cases: 200 },
+    Target { name: "part-exfat", seeds: || seeds(&EXFAT), run: |d| part(&EXFAT, d), longest: LONGEST, memory: 32 * MB, cases: 300 },
+    Target { name: "part-cut", seeds: || seeds(&CUT), run: |d| part(&CUT, d), longest: LONGEST, memory: 32 * MB, cases: 200 },
     Target { name: "grow", seeds: || seeds(&CARD), run: grow, longest: LONGEST, memory: 64 * MB, cases: 40 },
 ];
 
@@ -128,6 +133,101 @@ static TABLES: LazyLock<Base> = LazyLock::new(|| {
     mend_gpt(&mut d);
     base(d)
 });
+
+/// For `part`: no block in front of it, and an end to what it may read.
+struct Whole(Memory, u64);
+
+impl flyback_platter::Medium for Whole {
+    fn blocks(&self) -> u64 {
+        self.0.base.len() as u64 / 512 + self.1
+    }
+
+    async fn read(&self, at: u64, count: u32) -> Result<Vec<u8>, String> {
+        assert!((1..=flyback_platter::MOST).contains(&count) && at + count as u64 <= self.blocks());
+        BLOCKS.set(BLOCKS.get() + count as usize);
+        assert!(BLOCKS.get() < 4_000_000, "it reads without an end");
+        Ok((at..at + count as u64).flat_map(|i| self.0.changed.borrow().get(&i).copied().or_else(|| self.0.get(i)).unwrap_or([0; 512])).collect())
+    }
+
+    async fn write(&self, at: u64, data: Vec<u8>) -> Result<(), String> {
+        for (b, i) in data.as_chunks::<512>().0.iter().zip(at..) {
+            assert!(i < self.blocks());
+            self.0.changed.borrow_mut().insert(i, *b);
+        }
+        Ok(())
+    }
+
+    async fn store(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn at_once<T>(work: impl Future<Output = T>) -> T {
+    match std::pin::pin!(work).poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        Poll::Ready(done) => done,
+        Poll::Pending => panic!("nothing waits here"),
+    }
+}
+
+/// A disk with the FAT32 in a partition, of which a change was cut off in the moment that decides.
+static CUT: LazyLock<Base> = LazyLock::new(|| {
+    let mut d = vec![0; 8192 * 512];
+    d.extend_from_slice(&FAT32.data);
+    let len = (d.len() / 512 - 8192) as u32;
+    d.resize(100_000 * 512, 0);
+    d[450] = 0x0C;
+    d[454..458].copy_from_slice(&8192u32.to_le_bytes());
+    d[458..462].copy_from_slice(&len.to_le_bytes());
+    d[510..512].copy_from_slice(&[0x55, 0xAA]);
+    let m = Whole(Memory { base: Arc::new(d), changed: Rc::default() }, 0);
+    at_once(flyback_platter::resize::resize(&m, 1, 90_112, &mut |_, _| ())).unwrap();
+    // The journal is still there. Its entry leads to it again.
+    let (_, b) = m.0.changed.borrow().iter().find(|(_, b)| b.starts_with(b"FLYBACK PART 1")).map(|(at, b)| (*at, *b)).map(|(at, _)| (at, at)).unwrap();
+    let mut data = m.0.all();
+    data[450] = flyback_platter::table::CUT;
+    data[454..458].copy_from_slice(&(b as u32).to_le_bytes());
+    data[458..462].copy_from_slice(&2000u32.to_le_bytes());
+    // That one and the table count, not all the others.
+    let data = Arc::new(data);
+    Base { data, blocks: [0, b as u32, b as u32 + 1, b as u32 + 2, b as u32 + 3, 8192, 8193].into() }
+});
+
+/// What `part` does with a disk: looks at all of it, and then changes it.
+fn part(base: &'static Base, data: &[u8]) {
+    use flyback_platter::{Areas, Table, change, check::check, image as images, resize, tree, volume::volume};
+    let (memory, how) = image(base, data);
+    if how & 1 != 0 && memory.get(0).is_some_and(|b| b[3..8] == *b"EXFAT") {
+        mend_exfat(&mut memory.changed.borrow_mut(), 0);
+    }
+    BLOCKS.set(0);
+    let m = Whole(memory, 30_000);
+    at_once(async {
+        _ = images::look(&m, m.0.base.len() as u64).await;
+        let Ok(table) = Table::of(&m).await else { return };
+        _ = table.gaps();
+        if let Ok(areas) = Areas::of(&m, &table, None).await {
+            let (mut at, mut n) = (0, 0);
+            while let (_, len @ 1..) = areas.next(at, 1 << 16) {
+                (at, n) = (at + len, n + 1);
+                assert!(n < 200_000);
+            }
+            assert_eq!(at, areas.len);
+        }
+        for p in table.parts.iter().take(4) {
+            _ = (table.reach(p), table.with(p.number, None));
+            let Ok(v) = volume(&m, p.from, p.len, true).await else { continue };
+            if let Some(shape) = &v.shape {
+                _ = check(&m, p.from, shape, |_| ()).await;
+                _ = tree::Chains::new(&m, shape, p.from).next(5).await;
+                _ = change::name(&m, p, "NEW").await;
+                // A volume of its own gets a table in front of it only here.
+                _ = resize::resize(&m, p.number, p.len + 8192, &mut |_, _| ()).await;
+                _ = resize::resize(&m, p.number, p.len.saturating_sub(8192), &mut |_, _| ()).await;
+            }
+        }
+        _ = resize::finish(&m, &mut |_, _| ()).await;
+    });
+}
 
 /// The input: a byte that says what is mended, the time, then the blocks.
 fn seeds(base: &Base) -> Vec<Vec<u8>> {

@@ -496,6 +496,7 @@ dependencies = [
  "flyback-net",
  "flyback-package",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-process",
  "flyback-proto",
  "flyback-record",
@@ -769,8 +770,10 @@ name = "flyback-platter"
 version = "0.3.0"
 dependencies = [
  "embedded-sdmmc",
+ "flyback-emu",
  "flyback-files",
  "flyback-storage",
+ "flyback-systems",
 ]
 
 [[package]]
@@ -884,10 +887,12 @@ dependencies = [
  "flyback-package",
  "flyback-pc",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-proto",
  "flyback-saver",
  "flyback-sftp",
  "flyback-signal",
+ "flyback-storage",
  "flyback-story",
  "flyback-systems",
  "flyback-term",
@@ -947,6 +952,7 @@ dependencies = [
  "embedded-sdmmc",
  "flyback-files",
  "flyback-home",
+ "flyback-platter",
 ]
 
 [[package]]

@@ -37,7 +37,7 @@ impl Exfat {
         if blocks > len {
             return Some(Err("it says that it is larger than its place"));
         }
-        let is_right = b[109] <= 16 && table >= 24 && table.checked_add(table_len).is_some_and(|end| end <= data) && clusters >= 3 && clusters < 0xFFFF_FFF5 && table_len as u64 * 128 >= clusters as u64 + 2
+        let is_right = b[109] <= 16 && table >= 24 && table.checked_add(table_len).is_some_and(|end| end <= data) && (3..0xFFFF_FFF5).contains(&clusters) && table_len as u64 * 128 >= clusters as u64 + 2
             && data as u64 + ((clusters as u64) << b[109]) <= blocks && root >= 2 && root - 2 < clusters;
         if !is_right {
             return Some(Err("numbers that make no sense"));

@@ -41,6 +41,13 @@ impl Shape {
         }
     }
 
+    pub async fn entries(&self, m: &impl Medium, from: u64, each: impl FnMut(u32, u32)) -> Res<()> {
+        match self {
+            Shape::Fat(f) => f.entries(m, from, 0, each).await,
+            Shape::Exfat(x) => x.entries(m, from, each).await,
+        }
+    }
+
     pub fn blocks(&self) -> u64 {
         match self {
             Shape::Fat(f) => f.blocks,

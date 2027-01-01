@@ -446,6 +446,7 @@ const SUMS: [u32; 256] = {
     all
 };
 
-fn crc(from: u32, bytes: &[u8]) -> u32 {
+/// Goes on with a sum that began with `!0`; turned around in the end it is the CRC-32 that everybody has.
+pub fn crc(from: u32, bytes: &[u8]) -> u32 {
     bytes.iter().fold(from, |c, b| c >> 8 ^ SUMS[(c as u8 ^ b) as usize])
 }

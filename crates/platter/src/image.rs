@@ -61,16 +61,20 @@ async fn commodore(m: &impl Medium, size: u64) -> Res<Option<Volume>> {
     let b = sector(head).await?;
     // The track of its folder: a disk with a copy protection may have anything there.
     if b[0] != if blocks == 3200 { 40 } else { 18 } {
+        // Disks of a Mac are as large as those of a 1581.
+        if blocks == 3200 {
+            return Ok(None);
+        }
         return Ok(Some(Volume { kind, bytes: size, why: "its folder isn't where it should be".into(), ..Volume::default() }));
     }
     let free: u32 = match blocks {
         3200 => {
             let (a, c) = (sector(head + 1).await?, sector(head + 2).await?);
             // Not the track of the folder itself.
-            a[16..].chunks_exact(6).take(39).chain(c[16..].chunks_exact(6).take(40)).map(|t| t[0].min(40) as u32).sum()
+            a[16..].as_chunks::<6>().0.iter().take(39).chain(c[16..].as_chunks::<6>().0.iter().take(40)).map(|t| t[0].min(40) as u32).sum()
         }
         _ => {
-            let one: u32 = b[4..].chunks_exact(4).take(35).enumerate().filter(|(i, _)| *i != 17).map(|(_, t)| t[0].min(21) as u32).sum();
+            let one: u32 = b[4..].as_chunks::<4>().0.iter().take(35).enumerate().filter(|(i, _)| *i != 17).map(|(_, t)| t[0].min(21) as u32).sum();
             let two: u32 = if blocks == 1366 && b[3] & 0x80 != 0 { b[0xDD..].iter().take(35).enumerate().filter(|(i, _)| *i != 17).map(|(_, n)| (*n).min(21) as u32).sum() } else { 0 };
             one + two
         }

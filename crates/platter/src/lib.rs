@@ -3,21 +3,25 @@
 //! Whoever uses it brings a [`Medium`]: a disk that is plugged in, or a file with an image. Nothing here trusts what it reads: numbers are checked before they
 //! are used, loops end, and what would need too much memory is refused.
 //!
-//! Changes never go through a moment in which something is lost when the power goes: see `table` and `resize`.
+//! Changes never go through a moment in which something is lost when the power goes: see `change` and `resize`.
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+pub mod areas;
 pub mod bits;
+pub mod change;
 pub mod check;
 pub mod exfat;
 pub mod fat;
 pub mod image;
+pub mod resize;
 pub mod table;
 pub mod tree;
 pub mod volume;
 
+pub use areas::Areas;
 pub use bits::Bits;
 pub use table::{Part, Sort, Table};
 pub use volume::{Shape, Volume};
