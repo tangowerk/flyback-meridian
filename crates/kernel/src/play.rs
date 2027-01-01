@@ -30,7 +30,7 @@ use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use luneo_beam_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net, places};
+use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Ink, Net, places};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
@@ -2387,6 +2387,13 @@ impl Play {
             }
             Some(Wish::Notes) => Some(self.own_notes(shelf)),
             Some(Wish::Give { .. }) => Some(self.hand_over(shelf)),
+            Some(Wish::Colours) => Some(Poll::Ready(match self.system.other() {
+                Some(o) if o.uses.colours => {
+                    let of = luneo_beam_term::colour;
+                    Told::Colours { back: luneo_beam_term::GROUND, text: of(Ink::Normal), dim: of(Ink::Dim), link: of(Ink::Bright), accent: of(Ink::Normal) }
+                }
+                _ => Told::Failed("app.txt doesn't say \"uses: colours\"".to_string()),
+            })),
             Some(Wish::Knows) => Some(Poll::Ready(match self.system.other() {
                 Some(o) if o.uses.give => Told::Knows(System::sure_endings()),
                 _ => Told::Failed("app.txt doesn't say \"uses: give\"".to_string()),
@@ -2607,6 +2614,7 @@ impl Play {
         self.questions.retain(|q| matches!(q.reply, Reply::Waits) || now < q.last + LEFT_US);
         (self.spent, self.paused, self.on_display) = (0, paused, display.has_hardware());
         self.sweep_closed();
+        self.poll_gifts();
         if self.frozen || self.is_shell_in_front() {
             self.parked.iter_mut().for_each(|p| p.sunk = false);
         }
@@ -3738,7 +3746,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout | Wish::Words | Wish::Give { .. } | Wish::Knows => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout | Wish::Words | Wish::Give { .. } | Wish::Knows | Wish::Colours => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             // Only apps have a folder of their own.
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),

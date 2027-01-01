@@ -90,6 +90,8 @@ pub enum Wish {
     Give { file: String, from: String },
     /// The endings of files that `Give` has a place for, without a question: Told::Knows.
     Knows,
+    /// Those of the shell, for an app that wants to look like it: Told::Colours. Ask again when it comes to the front, somebody may have changed them.
+    Colours,
     /// Nobody asks for these: `told` has it with [`Told::Words`], when somebody has typed more behind the name of an app that is open already, or opened
     /// a link with it. The app is in front again then.
     Words,
@@ -150,6 +152,8 @@ pub enum Told {
     /// Where it is now, and whether it was started. If Beam has written the app to the card meanwhile it doesn't wait for this any more: then the wish that comes
     /// with it names no file.
     Given { path: String, started: bool },
+    /// Each 0x00RRGGBB. `text` on `back`; `dim` for what matters less, `link` for what can be followed, `accent` behind what is chosen, with letters in `back`.
+    Colours { back: u32, text: u32, dim: u32, link: u32, accent: u32 },
     /// In small letters, without a dot.
     Knows(Vec<String>),
     /// In words for a person.

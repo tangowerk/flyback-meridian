@@ -394,6 +394,7 @@ impl Answer for Wish {
                 from.chars().take(MOST_FROM).collect::<String>().put(out);
             }
             Wish::Knows => out.push(23),
+            Wish::Colours => out.push(24),
         }
     }
 
@@ -422,6 +423,7 @@ impl Answer for Wish {
             21 => Wish::Words,
             22 => Wish::Give { file: String::get(from)?, from: String::from_utf8_lossy(from.slice(4 * MOST_FROM)?).into_owned() },
             23 => Wish::Knows,
+            24 => Wish::Colours,
             _ => return None,
         })
     }

@@ -1,6 +1,6 @@
 //! What an app says about itself: nobody has looked at it before.
 
-use luneo_beam_app::{GIVE, SMALL, WORDS, about::{self, About, Error, Uses, is_free}};
+use luneo_beam_app::{COLOURS, GIVE, SMALL, WORDS, about::{self, About, Error, Uses, is_free}};
 
 const LEAST: &str = "name: notes\ntitle: Notes\nversion: 1\nauthor: Somebody\nlicence: MIT\n";
 
@@ -23,7 +23,7 @@ fn says_all_of_it() {
 
 #[test]
 fn words_and_links() {
-    for (lines, words, opens, needs) in [("words: yes", true, &[][..], WORDS), ("words: no", false, &[], 0), ("opens: http https", true, &["http", "https"], WORDS), ("opens: a1\nwords: no\nmemory: 32", true, &["a1"], WORDS | SMALL), ("uses: give internet", false, &[], GIVE)] {
+    for (lines, words, opens, needs) in [("words: yes", true, &[][..], WORDS), ("words: no", false, &[], 0), ("opens: http https", true, &["http", "https"], WORDS), ("opens: a1\nwords: no\nmemory: 32", true, &["a1"], WORDS | SMALL), ("uses: give internet", false, &[], GIVE), ("uses: colours", false, &[], COLOURS)] {
         let text = with(lines);
         let a = About::read(&text).unwrap();
         assert_eq!((a.words, &a.opens[..], a.needs(), a.unknown), (words, opens, needs, None), "{lines}");

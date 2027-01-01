@@ -36,7 +36,7 @@ use core::ops::Range;
 /// 2 is out since 0.1.0, 3 since 0.2.0: once a release has it, a number is never used for anything else.
 pub const CONTRACT: u32 = 3;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT | HELPER | NOISE | SECURE | DIAL | WORDS | GIVE;
+pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT | HELPER | NOISE | SECURE | DIAL | WORDS | GIVE | COLOURS;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
 /// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs). Only in a large room.
@@ -58,8 +58,10 @@ pub const DIAL: u32 = 1 << 7;
 pub const WORDS: u32 = 1 << 8;
 /// The same: it hands files over that it has loaded (`Wish::Give`).
 pub const GIVE: u32 = 1 << 9;
+/// The same: it asks for the shell's colours (`Wish::Colours`).
+pub const COLOURS: u32 = 1 << 10;
 /// Those of which it also says it with words (`about::About::needs`).
-const SAID: u32 = CHIP | SMALL | WORDS | GIVE;
+const SAID: u32 = CHIP | SMALL | WORDS | GIVE | COLOURS;
 /// The files of helpers, which lie beside those of the apps and come with a kernel and with updates as they do.
 pub const HELPERS: [&str; 2] = ["https", COMMANDS];
 /// The one that isn't loaded like an app: its constants are a program for the shell (crates/process), which has the commands that aren't in the kernel.

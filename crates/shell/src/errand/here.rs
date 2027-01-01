@@ -40,14 +40,25 @@ const PIPED: usize = 64 << 10;
 /// Runs a command that isn't in the kernel, as if it were.
 pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>) -> Res<Input> {
     let name = if command == STORY { "run" } else { command };
-    let handed = match flags.iter().rfind(|f| command == "get" && f.0 == 'g') {
+    let gift = flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| f.1.clone());
+    let file = match (file(ctx, name).await, &gift) {
+        (Ok(file), _) => file,
+        (Err(why), None) => return Err(why),
+        // Nobody is asked about what can't be done.
+        (Err(why), Some(path)) => {
+            if let Some(gift) = take_gift(ctx, path).await {
+                gift.end(Given::No(without_name(&why)));
+            }
+            return Err(why);
+        }
+    };
+    let handed = match gift {
         None => None,
-        Some(path) => match Box::pin(handed(ctx, &path.1)).await? {
+        Some(path) => match Box::pin(handed(ctx, &path)).await? {
             Some(handed) => handed,
             None => return Ok(commands::none()),
         },
     };
-    let file = file(ctx, name).await?;
     let (zone, now) = ctx.now(|w| (w.zone(), w.now())).await;
     let job = Job {
         command: command.into(),
@@ -64,7 +75,12 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         zone,
     };
     let begin = Begin { words: [command.into()].into(), values: Vec::new(), folder: "/".into(), person: [false; 3], size: (80, 25), now, seed: [0; 32] };
-    let id = ctx.world(move |w| w.start_tool(&file, &begin)).await.map_err(|why| format!("{name}: {why}"))?;
+    let id = ctx.world(move |w| w.start_tool(&file, &begin)).await.map_err(|why| {
+        if let Some(handed) = &handed {
+            handed.gift.end(Given::No(why.to_string()));
+        }
+        format!("{name}: {why}")
+    })?;
     let mut errand = Errand {
         held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
     };
@@ -95,10 +111,14 @@ fn without_name(why: &str) -> String {
     why.strip_prefix("get: ").unwrap_or(why).into()
 }
 
+async fn take_gift(ctx: &Ctx, path: &str) -> Option<Gift> {
+    let whole = ctx.whole(path);
+    ctx.now(move |w| w.door().gift.take_if(|g| crate::path::same(&g.path, &whole))).await
+}
+
 /// Asks whether Beam keeps what an app hands over. `None`: no. `Some(None)`: no app has done that, but somebody has typed it.
 async fn handed(ctx: &Ctx, path: &str) -> Res<Option<Option<Handed>>> {
-    let whole = ctx.whole(path);
-    let Some(gift) = ctx.now(move |w| w.door().gift.take_if(|g| crate::path::same(&g.path, &whole))).await else { return Ok(Some(None)) };
+    let Some(gift) = take_gift(ctx, path).await else { return Ok(Some(None)) };
     let name: String = luneo_beam_classic::text::clean(crate::path::name(&gift.path)).chars().take(80).collect();
     let from = if gift.from.is_empty() { String::new() } else { format!(", it says from \"{}\"", gift.from) };
     let words = format!("{} has loaded {name}{from}. Shall Beam put it where files like it are?", gift.title);

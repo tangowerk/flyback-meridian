@@ -465,6 +465,10 @@ impl Answer for Told {
                 put_text(path, out);
                 started.put(out);
             }
+            Told::Colours { back, text, dim, link, accent } => {
+                out.push(16);
+                [*back, *text, *dim, *link, *accent].put(out);
+            }
             Told::Knows(endings) => {
                 out.push(15);
                 endings.len().put(out);
@@ -504,6 +508,10 @@ impl Answer for Told {
             13 => Told::Words(own_text(from)?),
             14 => Told::Given { path: own_text(from)?, started: bool::get(from)? },
             15 => Told::Knows(many(from, own_text)?),
+            16 => {
+                let [back, text, dim, link, accent] = Answer::get(from)?;
+                Told::Colours { back, text, dim, link, accent }
+            }
             _ => return None,
         })
     }

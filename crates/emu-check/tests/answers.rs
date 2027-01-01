@@ -41,7 +41,7 @@ fn faults() -> Vec<Fault> {
 fn wishes() -> Vec<Wish> {
     vec![
         Wish::Names, Wish::Journal, Wish::Time, Wish::Notes, Wish::Note("Grüße".into()), Wish::Call { host: "a.example".into(), port: 8000 }, Wish::Say { call: 3, data: vec![1; 9] },
-        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX), Wish::Secure { host: "a.example".into(), port: 443 }, Wish::Noise, Wish::Dial("bbs.example:6400".into()), Wish::Words, Wish::Give { file: "./load/Größe.d64".into(), from: "é".repeat(80) }, Wish::Knows,
+        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX), Wish::Secure { host: "a.example".into(), port: 443 }, Wish::Noise, Wish::Dial("bbs.example:6400".into()), Wish::Words, Wish::Give { file: "./load/Größe.d64".into(), from: "é".repeat(80) }, Wish::Knows, Wish::Colours,
         Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] },
     ]
 }

@@ -99,6 +99,8 @@ fn bytes_stay_as_they_are() {
     assert_eq!((bytes(&|out| give.put(out)), bytes(&|out| Knows.put(out))), ([&[22, 3, 0, 0, 0, 0, 0, 0, 0][..], b"./a", &[1, 0, 0, 0, 0, 0, 0, 0], b"b"].concat(), vec![23]));
     assert_eq!(bytes(&|out| app::Told::Given { path: "/a".into(), started: true }.put(out)), [&[14, 2, 0, 0, 0, 0, 0, 0, 0][..], b"/a", &[1]].concat());
     assert_eq!(bytes(&|out| app::Told::Knows(vec!["d64".into()]).put(out)), [&[15, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0][..], b"d64"].concat());
+    let colours = app::Told::Colours { back: 1, text: 2, dim: 3, link: 4, accent: 5 };
+    assert_eq!((bytes(&|out| Colours.put(out)), bytes(&|out| colours.put(out))), (vec![24], vec![16, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0]));
     // A bit where no button is, and four bytes behind all others: whoever gets none sees no difference.
     let (before, after) = (bytes(&|out| input().put(out)), bytes(&|out| emu::Input { sticks: [[-128, 127], [3, 0]], ..input() }.put(out)));
     assert_eq!((after[1], &after[2..before.len()], &after[before.len()..]), (before[1] | 0x80, &before[2..], &[0x80, 0x7F, 3, 0][..]));

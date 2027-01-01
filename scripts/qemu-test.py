@@ -7605,6 +7605,171 @@ def test_others():
     server.shutdown()
 
 
+LINKS_CARD = ROOT / "target/test-links-card.img"
+
+
+def reader():
+    """scripts/links_app.rs as an app of others."""
+    (OTHERS).mkdir(exist_ok=True)
+    before = (ROOT / "examples/hello-app/src/main.rs").read_text()
+    return app_of_others("reader", (before, (ROOT / "scripts/links_app.rs").read_text()), text=(("title: Hello", "title: Reader"), ("author: Somebody", "author: Somebody else\nuses: give colours\nopens: http https")))
+
+
+def links(qmp_path, wait, port):
+    """An app gets the words behind its name and links, hands files to Beam, and none of that without a person."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    until = until_of(answered)
+    do = doer(ask, until, "reader")
+    heard = lambda words: until("read|/reader/heard", f'Ok("{len(words)} \\"{words}\\"')
+    front = lambda: until("opened|", 'Ok("1 /open/Reader front')
+
+    def shell(line):
+        press(*typed(line), ENTER)
+        time.sleep(1)
+
+    until("remarks|/apps", 'Ok("')
+    # The first key only ends the start screen.
+    press("=2c")
+    time.sleep(2)
+    shell("reader hello you")
+    heard("hello you")
+    # It is open already: there is no second one, and it is in front again.
+    press("=2b+e3")
+    time.sleep(1)
+    shell("reader again")
+    heard("hello you|again")
+    front()
+    # And one that goes on from its state.
+    press("=2b+e3")
+    time.sleep(1)
+    shell("stop reader")
+    time.sleep(3)
+    ask("opened|", 'Ok("")')
+    shell("run reader third")
+    heard("hello you|again|third")
+    # A link: somebody says once who opens it.
+    press("=2b+e3")
+    time.sleep(1)
+    shell("open https://example.org/a")
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-links-who")
+    ask("read|/reader/heard", 'Ok("21 ')
+    press("=28")
+    heard("hello you|again|third|https://example.org/a")
+    press("=2b+e3")
+    time.sleep(1)
+    shell("open http://example.org/b")
+    heard("hello you|again|third|https://example.org/a|http://example.org/b")
+
+    # What it hands over goes nowhere without a yes.
+    until("opened|", 'Ok("')
+    do("save ./load/Example.d64 174848", "Save")
+    give = lambda what: ask(f"write|/reader/do|0|give {what}", 'Ok("done")')
+
+    def says(what):
+        until("read|/reader/says", f'Ok("{len(what)} \\"{what}\\"')
+        # And the app is in front again.
+        assert re.search(r"/open/Reader front", opened()), opened()
+
+    def opened():
+        ask("opened|", 'Ok("')
+        return wait.log().rpartition("WORLD opened| = ")[2].splitlines()[0]
+
+    def asked():
+        """The shell is in front and asks."""
+        end = time.monotonic() + 20
+        while True:
+            ask("guest|", 'Ok("')
+            if "frozen: true" in wait.log().rpartition("WORLD guest| = ")[2].splitlines()[0]:
+                break
+            assert time.monotonic() < end, "the shell doesn't come to the front"
+            time.sleep(0.2)
+        time.sleep(1.5)
+
+    give("./load/Example.d64 example.org")
+    asked()
+    screenshot(qmp_path, "qemu-links-give")
+    ask("entry|/games/c64/Example.d64", "Err(NotFound")
+    press("=4f", "@0.2", "=28")
+    says("given /games/c64/Example.d64 false")
+    ask("entry|/games/c64/Example.d64", "Ok(")
+    do("list ./load", "Tune.xm=" + str((ROOT / "crates/intro/src/digital-rendezvous.xm").stat().st_size) + " unknown.qqq=3")
+    # The same once more, and the other one stays.
+    do("save ./load/Example.d64 1000", "Save")
+    give('./load/Example.d64 a_"b')
+    asked()
+    press("=4f", "@0.2", "=28", "@1.5")
+    screenshot(qmp_path, "qemu-links-there")
+    press("=4f", "@0.2", "=28")
+    says("the person said no")
+    # Whoever asks at once again isn't heard, also not after a new start.
+    give("./load/Example.d64 x")
+    until("read|/reader/says", 'Ok("')
+    until("read|/reader/says", 'Ok("36 \\"the last one wasn\'t wanted: wait')
+    time.sleep(10)
+    # No is no.
+    give("./load/Example.d64 x")
+    asked()
+    press("=4f", "@0.2", "=4f", "@0.2", "=28")
+    says("the person said no")
+    time.sleep(10)
+    # Files that nobody can hand over.
+    for what in ("../caller/x", "./../caller/x", "/config.txt", "Tune.xm", ".", "./load/TUNE~1.XM"):
+        do(f"give {what} x", "only files of its own folder can be handed over" if not what.startswith("./load") else "no such file")
+    do("give ./load x", "no such file")
+    do("give ./none x", "not found")
+    give("./load/unknown.qqq x")
+    asked()
+    press("=28")
+    says("Beam doesn't know what to do with unknown.qqq")
+    time.sleep(10)
+    # Yes, and start it: the app hears it when it is back.
+    give("./load/Example.d64 example.org")
+    asked()
+    press("=28", "@1.5", "=28")
+    end = time.monotonic() + 40
+    while "/open/Example front" not in opened():
+        assert time.monotonic() < end, opened()
+        time.sleep(0.5)
+    ask("entry|/games/c64/Example.d64", "Ok(")
+    shut = re.search(r"(\d+) /open/Reader", opened())
+    ask(f"bring|{shut[1]}", 'Ok("done")')
+    says("given /games/c64/Example.d64 true")
+    do("list ./load", "Tune.xm=" + str((ROOT / "crates/intro/src/digital-rendezvous.xm").stat().st_size) + " unknown.qqq=3")
+    ask("write|/reader/do|0|knows", 'Ok("done")')
+    until("read|/reader/says", 'Ok("')
+    time.sleep(0.5)
+    ask("read|/reader/says", 'Ok("')
+    knows = wait.log().rpartition("WORLD read|/reader/says = ")[2].splitlines()[0]
+    assert "knows " in knows, knows
+    ask("write|/reader/do|0|colours", 'Ok("done")')
+    until("read|/reader/says", 'Ok("')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-links-colours")
+    time.sleep(3)
+    quiet(answered)
+
+
+def test_links():
+    fill_states(LINKS_CARD)
+    add_commands(LINKS_CARD)
+    card = f"{LINKS_CARD}@@1048576"
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        shutil.copy(reader(), apps)
+        (load := pathlib.Path(tmp, "home/apps/reader/load")).mkdir(parents=True)
+        shutil.copy(ROOT / "crates/intro/src/digital-rendezvous.xm", load / "Tune.xm")
+        (load / "unknown.qqq").write_text("abc")
+        subprocess.run(["mcopy", "-s", "-D", "s", "-i", card, apps, pathlib.Path(tmp, "home"), "::"], check=True)
+    log = run("links", "systems", "ready", links, ("-drive", f"if=sd,format=raw,file={LINKS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(LINKS_CARD)
+    kept = subprocess.run(["mtype", "-i", card, "::system/permissions"], stdout=subprocess.PIPE, check=True).stdout
+    assert b"open https reader" in kept and b"open http reader" in kept, kept
+
+
 HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
 WHOLE_CARD = ROOT / "target/test-whole-card.img"
 # Those that don't crash but hurt (probe.rs), and what they do.
@@ -9946,7 +10111,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9964,7 +10129,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "links", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -9976,7 +10141,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-elif {"autoexec", "classics", "story", "aside", "tools"} & set(sys.argv[1:]):
+elif {"autoexec", "classics", "story", "aside", "tools", "links"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
 if sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT], check=True, stdout=subprocess.DEVNULL)

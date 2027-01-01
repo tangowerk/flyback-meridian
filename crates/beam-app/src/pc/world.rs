@@ -67,6 +67,7 @@ pub struct World {
     last: u32,
     told: VecDeque<Told>,
     gives: bool,
+    colours: bool,
     /// Every question is answered with yes.
     yes: bool,
     /// Until then nothing can be handed over.
@@ -90,7 +91,7 @@ impl World {
         let leave = |word: &'static str, what| if !about.uses.iter().any(|u| u == word) { Leave::Never(word) } else if yes { Leave::Said(true) } else { Leave::Ask(what) };
         Self {
             name: about.name.clone(), title: about.title.clone(), endings: about.endings.clone(), card: card.to_path_buf(), given: file.map(Path::to_path_buf), near, files: leave("files", "read and change your files"),
-            internet: leave("internet", "reach the internet"), calls: Vec::new(), last: 0, told: VecDeque::new(), gives: about.uses.iter().any(|u| u == "give"), yes, calm: None,
+            internet: leave("internet", "reach the internet"), calls: Vec::new(), last: 0, told: VecDeque::new(), gives: about.uses.iter().any(|u| u == "give"), colours: about.uses.iter().any(|u| u == "colours"), yes, calm: None,
         }
     }
 
@@ -268,6 +269,9 @@ impl World {
             Wish::Layout => Told::Layout(Layout::Us),
             Wish::Words => return no("words come by themselves"),
             Wish::Give { file, from } => self.give(&file, &from)?,
+            Wish::Colours if !self.colours => return no("app.txt doesn't say \"uses: colours\""),
+            // As a Beam that is just installed has them.
+            Wish::Colours => Told::Colours { back: 0x0A_0602, text: 0xFF_A820, dim: 0xA8_6410, link: 0xFF_E0A0, accent: 0xFF_A820 },
             Wish::Knows if !self.gives => return no("app.txt doesn't say \"uses: give\""),
             Wish::Knows => Told::Knows(PLACES.iter().flat_map(|p| p.1.split(' ')).map(String::from).collect()),
             Wish::Journal => return no("no journal"),
