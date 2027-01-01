@@ -51,8 +51,8 @@ struct Server {
     said: usize,
     calls: usize,
     files: BTreeMap<String, Vec<u8>>,
-    /// The name, whether it was listed, and whether nobody else may write or rename it.
-    open: BTreeMap<u8, (String, bool, bool)>,
+    /// The name, whether it was listed, whether nobody else may write or rename it, and whether it may be renamed here.
+    open: BTreeMap<u8, (String, bool, bool, bool)>,
     /// What waits until something is stored, and for how long.
     late: Vec<(usize, Vec<u8>)>,
     stored: usize,
@@ -117,7 +117,7 @@ impl Server {
                 self.ids = self.ids.wrapping_add(1) % 200;
                 *last = self.ids;
                 let size = self.files.get(&name).map_or(0, Vec::len);
-                self.open.insert(self.ids, (name, false, u32_at(body, 32) as u32 == msg::SHARE_READ));
+                self.open.insert(self.ids, (name, false, u32_at(body, 32) as u32 == msg::SHARE_READ, u32_at(body, 24) & 0x1_0000 != 0));
                 (0, w.u16(89).u16(0).u32(1).zeros(32).u64(0).u64(size as u64).u32(0).u32(0).bytes(&[self.ids; 16]).u64(0).0)
             }
             line::CLOSE => {
@@ -142,8 +142,12 @@ impl Server {
                 if self.way == Way::Busy && self.stored == 2 { (0xC000_007F, w.u16(9).zeros(7).0) } else { (0, w.u16(4).u16(0).0) }
             }
             line::SET if body.len() > 32 + 20 && body[3] == 10 => {
-                let Some(from) = self.open.get(&id(16, *last)).map(|o| o.0.clone()) else { return (0xC000_0128, w.u16(9).zeros(7).0) };
+                let Some((from, _, _, true)) = self.open.get(&id(16, *last)).cloned() else { return (0xC000_0128, w.u16(9).zeros(7).0) };
                 let to = crate::wire::text(&body[32 + 20..32 + 20 + u32_at(body, 32 + 16)]).to_lowercase();
+                if body[32] == 0 && self.files.contains_key(&to) {
+                    return (0xC000_0035, w.u16(9).zeros(7).0);
+                }
+                self.open.values_mut().filter(|o| o.0 == from).for_each(|o| o.0 = to.clone());
                 if let Some(data) = self.files.remove(&from) {
                     self.files.insert(to, data);
                 }
@@ -408,6 +412,32 @@ fn many_small_files_on_a_busy_disk() {
     t.ask(|s| s.settle(1, "/")).unwrap();
     assert_eq!((t.server.stored, t.server.open.len()), (60, 0));
     assert!(t.share.is_quiet());
+}
+
+/// As the shell writes them: under another name until all of it is there.
+#[test]
+fn new_files_get_their_name_before_they_are_stored() {
+    let mut t = Test::new(Way::Busy, 1, None);
+    let begin = t.now.get();
+    for i in 0..60 {
+        t.ask(|s| s.write(1, &format!("/f{i}.new~"), 0, b"text")).unwrap();
+        t.ask(|s| s.rename(1, &format!("/f{i}.new~"), &format!("/f{i}"), false)).unwrap();
+        assert!(t.server.files.contains_key(&format!("f{i}")));
+    }
+    let took = t.now.get() - begin;
+    assert!(took < 12_000_000, "{took} us");
+    assert!((5..=20).contains(&t.server.most), "{} at once", t.server.most);
+    // By its new name.
+    let why = t.ask(|s| s.settle(1, "/")).unwrap_err();
+    assert!(why.contains("no room left") && why.starts_with("f1:"), "{why}");
+    assert_eq!((t.server.stored, t.server.open.len()), (60, 0));
+    // What is there stays, and the new one keeps the name that it has.
+    t.ask(|s| s.write(1, "/new", 0, b"more")).unwrap();
+    assert!(t.ask(|s| s.rename(1, "/new", "/f2", false)).unwrap_err().contains("already"));
+    assert_eq!((&*t.server.files["f2"], &*t.server.files["new"]), (&b"text"[..], &b"more"[..]));
+    // Before an old one makes way the new one is stored.
+    t.ask(|s| s.rename(1, "/new", "/f2", true)).unwrap();
+    assert_eq!((t.server.stored, t.server.open.len(), &*t.server.files["f2"]), (61, 0, &b"more"[..]));
 }
 
 #[test]

@@ -30,6 +30,7 @@ const BUSY_US: u64 = 2_000_000;
 const SHARING: u32 = 0xC000_0043;
 const NO_MORE: u32 = 0x8000_0006;
 const NO_FILE: u32 = 0xC000_000F;
+const DENIED: u32 = 0xC000_0022;
 const CLOSED: u32 = 0xC000_0128;
 const FILE_END: u32 = 0xC000_0011;
 
@@ -106,7 +107,7 @@ pub fn status(code: u32) -> Fault {
         0xC000_0033 | 0xC000_0106 => Fault::BadName,
         0xC000_00A2 | 0xC000_0121 => Fault::ReadOnly,
         0xC000_007F | 0xC000_0044 | 0xC000_0802 => other("there is no room left on the share"),
-        0xC000_0022 => other("the server doesn't allow it"),
+        DENIED => other("the server doesn't allow it"),
         SHARING | 0xC000_0054 => other("somebody else has it open"),
         0xC000_006D | 0xC000_006A | 0xC000_0064 => other("wrong user or password"),
         0xC000_006E | 0xC000_006F | 0xC000_0070 | 0xC000_0072 | 0xC000_015B => other("the server doesn't let this user in"),
@@ -128,6 +129,8 @@ pub struct Open {
     path: String,
     id: Id,
     writes: bool,
+    /// The server lets it have another name while it is open.
+    moves: bool,
     /// Not stored for good yet.
     dirty: Cell<bool>,
     /// Whoever writes in the middle of it leaves the time of its last change as it was.
@@ -356,7 +359,7 @@ impl Core {
         poll_fn(|_| if self.closing.borrow().iter().any(|c| which(&c.open)) { Poll::Pending } else { Poll::Ready(()) }).await;
     }
 
-    async fn keep(&self, user: u32, path: &str, made: msg::Opened, writes: bool, time: Option<u64>) -> Rc<Open> {
+    async fn keep(&self, user: u32, path: &str, made: msg::Opened, (writes, moves): (bool, bool), time: Option<u64>) -> Rc<Open> {
         while self.opens.borrow().len() >= OPENS {
             let oldest = {
                 let opens = &mut *self.opens.borrow_mut();
@@ -368,12 +371,16 @@ impl Core {
             self.put_away(oldest);
         }
         let open = Rc::new(Open {
-            user, path: key(path), id: made.id, writes, dirty: Cell::new(false), time, size: Cell::new(made.size), used: Cell::new(self.now.get()), next: Cell::new(0), steady: Cell::new(false), queue: RefCell::default(),
+            user, path: key(path), id: made.id, writes, moves, dirty: Cell::new(false), time, size: Cell::new(made.size), used: Cell::new(self.now.get()), next: Cell::new(0), steady: Cell::new(false), queue: RefCell::default(),
         });
         self.opens.borrow_mut().push(open.clone());
-        // Whoever writes many small files doesn't wait for the server's disk, but isn't a whole folder ahead of it, either.
-        poll_fn(|_| if self.closing.borrow().len() > STORES { Poll::Pending } else { Poll::Ready(()) }).await;
+        self.room().await;
         open
+    }
+
+    /// Whoever writes many small files doesn't wait for the server's disk, but isn't a whole folder ahead of it, either.
+    async fn room(&self) {
+        poll_fn(|_| if self.closing.borrow().len() > STORES { Poll::Pending } else { Poll::Ready(()) }).await;
     }
 
     fn known(&self, user: u32, path: &str, writes: bool) -> Option<Rc<Open>> {
@@ -401,7 +408,7 @@ impl Core {
             Some(open) => open,
             None => {
                 let made = self.create(&known(path)?, msg::READS, msg::SHARE_ALL, msg::OPEN, msg::NO_FOLDER).await?;
-                self.keep(user, path, made, false, None).await
+                self.keep(user, path, made, (false, false), None).await
             }
         };
         let done = self.read_open(&open, from, len).await;
@@ -483,8 +490,13 @@ impl Core {
             let key = key(path);
             self.quiet(|o| o.path == key).await;
             self.broken.borrow_mut().retain(|b| b.0 != key);
-            let made = self.create(&name, msg::WRITES, msg::SHARE_READ, msg::EMPTY, msg::NO_FOLDER).await?;
-            let new = self.keep(user, path, msg::Opened { size: 0, ..made }, true, None).await;
+            let begin = |access| self.create(&name, access, msg::SHARE_READ, msg::EMPTY, msg::NO_FOLDER);
+            let (made, moves) = match begin(msg::WRITES_AND_MOVES).await {
+                // Perhaps only that it could get another name.
+                Err(Trouble::Fault(why)) if why == status(DENIED) => (begin(msg::WRITES).await?, false),
+                made => (made?, true),
+            };
+            let new = self.keep(user, path, msg::Opened { size: 0, ..made }, (true, moves), None).await;
             // Also an empty one has to be stored.
             new.dirty.set(true);
             open = Some(new);
@@ -498,7 +510,7 @@ impl Core {
                     return Err(other(why).into());
                 }
                 let made = self.create(&known(path)?, msg::WRITES, msg::SHARE_READ, msg::OPEN, msg::NO_FOLDER).await?;
-                self.keep(user, path, made, true, patches.then_some(made.written)).await
+                self.keep(user, path, made, (true, false), patches.then_some(made.written)).await
             }
         };
         let end = from.checked_add(data.len() as u64).ok_or(Fault::BadName)?;
@@ -611,8 +623,31 @@ impl Core {
         Ok(out)
     }
 
+    /// One that was just written here gets its name first and is stored then, so nobody has to wait for the server's disk: nothing is lost if that never
+    /// happens but this file. False: it isn't one of those.
+    async fn rename_new(&self, a: &str, b: &str, to: &str) -> Res<bool> {
+        let found = self.opens.borrow().iter().find(|o| o.moves && o.path == a && Rc::strong_count(o) == 1).cloned();
+        let Some(open) = found.filter(|_| !to.is_empty()) else { return Ok(false) };
+        // It has to be the only one there.
+        self.quiet(|o| !core::ptr::eq(o, &*open) && (is_inside(&o.path, a) || is_inside(&o.path, b))).await;
+        if let Some(why) = self.trouble(a) {
+            return Err(other(why).into());
+        }
+        self.all([msg::rename(&open.id, to, false)], &[]).await?;
+        self.forget(&open);
+        self.put_away(match Rc::try_unwrap(open) {
+            Ok(open) => Rc::new(Open { path: b.into(), ..open }),
+            Err(open) => open,
+        });
+        self.room().await;
+        Ok(true)
+    }
+
     async fn rename(&self, from: &str, to: &str, over: bool) -> Res<()> {
         let (a, b) = (key(from), key(to));
+        if !over && self.rename_new(&a, &b, &there(to)?).await? {
+            return Ok(());
+        }
         self.quiet(|o| is_inside(&o.path, &a) || is_inside(&o.path, &b)).await;
         if let Some(why) = self.trouble(&a) {
             return Err(other(why).into());

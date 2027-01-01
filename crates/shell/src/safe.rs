@@ -114,6 +114,8 @@ pub struct Writer {
     to: String,
     /// Where it is written: beside an old one or its own place in the network, or there at once.
     path: String,
+    /// There is an old one.
+    over: bool,
     at: u64,
     begun: bool,
     /// `Err`: somebody else writes it. `None`: it is done.
@@ -131,7 +133,7 @@ impl Writer {
         if !(over && guests) && end.is_ok() {
             ctx.port.borrow_mut().unfinished.push(path.clone());
         }
-        Self { ctx: ctx.clone(), to: to.into(), path, at: 0, begun: false, end: Some(end) }
+        Self { ctx: ctx.clone(), to: to.into(), path, over, at: 0, begun: false, end: Some(end) }
     }
 
     /// Beside its place as `name.part`, and behind the first `from` bytes that are there of it. If it isn't finished it stays, for the next time.
@@ -171,11 +173,19 @@ impl Writer {
             self.write(Vec::new()).await?;
         }
         if self.path != self.to {
-            // A disk stores in an order of its own: the new name mustn't be there before what it names.
-            let p = self.path.clone();
-            self.ctx.world(move |w| w.settle(&p)).await?;
             let (from, to) = (self.path.clone(), self.to.clone());
-            self.ctx.world(move |w| w.replace(&from, &to)).await?;
+            // In the network a new one only needs its name when it has come there whole. Storing it takes the server's disk a second, if that is busy.
+            let done = if self.over { Err(Fault::Exists) } else { self.ctx.world(move |w| w.rename(&from, &to)).await };
+            match done {
+                Err(Fault::Exists) => {
+                    // A disk stores in an order of its own: the new name mustn't be there before what it names.
+                    let p = self.path.clone();
+                    self.ctx.world(move |w| w.settle(&p)).await?;
+                    let (from, to) = (self.path.clone(), self.to.clone());
+                    self.ctx.world(move |w| w.replace(&from, &to)).await?;
+                }
+                done => done?,
+            }
         }
         self.forget();
         Ok(())
