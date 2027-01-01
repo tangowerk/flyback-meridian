@@ -510,12 +510,12 @@ fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
             ("Display", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
         // Not the address, where a video shows it to everybody.
-        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, {}", facts.mbit.unwrap_or(0), if facts.is_fixed { "fixed" } else { "DHCP" }), true),
+        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{}, {}", pace(facts.mbit.unwrap_or(0)), if facts.is_fixed { "fixed" } else { "DHCP" }), true),
         6 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
             (None, _) => ("Network", "no cable".into(), false),
-            (Some(mbit), None) => ("Network", format!("{mbit} Mbit/s, DHCP gave no address yet"), true),
-            (Some(mbit), Some(address)) => ("Network", format!("{address} ({}), {mbit} Mbit/s", if facts.is_fixed { "fixed" } else { "DHCP" }), true),
+            (Some(mbit), None) => ("Network", format!("{}, DHCP gave no address yet", pace(mbit)), true),
+            (Some(mbit), Some(address)) => ("Network", format!("{address} ({}), {}", if facts.is_fixed { "fixed" } else { "DHCP" }, pace(mbit)), true),
         },
         _ => match date::now() {
             0 if !last => return None,
@@ -535,4 +535,8 @@ fn standard(mode: Mode, mhz: u64) -> &'static str {
         _ if mode.height() >= 720 => "HD",
         _ => "SD",
     }
+}
+
+fn pace(mbit: u32) -> String {
+    if mbit == flyback_home::BY_AIR { "Wi-Fi".into() } else { format!("{mbit} Mbit/s") }
 }

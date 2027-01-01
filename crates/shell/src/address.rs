@@ -10,7 +10,7 @@ use crate::{
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::Poll;
-use flyback_home::{Fixed, Ink, Ipv4Addr, Link, Move, TRIAL_US, Wired, mask, prefix};
+use flyback_home::{BY_AIR, Fixed, Ink, Ipv4Addr, Link, Move, TRIAL_US, Wired, mask, prefix};
 
 /// What `ip get` knows, in the order in which `ip` shows it.
 pub const VALUES: &str = "address mask gateway names from left link mac name";
@@ -69,7 +69,7 @@ impl Now {
                 (None, None) => "dhcp".into(),
             }),
             "left" => self.left().map(|n| n.to_string()),
-            "link" => self.wired.cable.map(|(mbit, _)| mbit.to_string()),
+            "link" => self.wired.cable.map(|(mbit, _)| if mbit == BY_AIR { "wifi".into() } else { mbit.to_string() }),
             "mac" => Some(self.wired.mac.map(|b| format!("{b:02x}")).join(":")),
             "name" => Some(self.name.clone()),
             _ => None,
@@ -95,7 +95,7 @@ async fn show(ctx: &Ctx) -> Vec<String> {
                 Some(n) => format!("on trial: {n} s, then {} is back. ip keep keeps it", before(&now.wired)),
                 None => continue,
             },
-            "link" => now.wired.cable.map_or("no cable".into(), |(mbit, both)| format!("Ethernet, {mbit} Mbit/s{}", if both { "" } else { ", half duplex" })),
+            "link" => now.wired.cable.map_or("no cable".into(), |(mbit, both)| if mbit == BY_AIR { "Wi-Fi".into() } else { format!("Ethernet, {mbit} Mbit/s{}", if both { "" } else { ", half duplex" }) }),
             _ => match now.value(what) {
                 Some(value) => value,
                 None => continue,

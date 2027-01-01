@@ -8,7 +8,7 @@ use flyback_home::bar::{Bar, BarSpot, Hanging, Kind as Is};
 use flyback_home::Ink;
 
 /// Darker than the bar, and lighter than the shell's ground.
-const MENU: u32 = 0x1A_1206;
+pub const MENU: u32 = 0x1A_1206;
 /// Letters of a program's name that are left at least.
 const NAME: usize = 4;
 
@@ -39,12 +39,12 @@ fn cut(text: &str, width: usize) -> Vec<u8> {
 }
 
 /// Where the titles begin and how long they are, letters between them, and whether there is room for the clock.
-struct Row {
+pub struct Row {
     /// Titles that are left out at the beginning.
-    skip: usize,
-    titles: Vec<(usize, usize)>,
-    gap: usize,
-    clock: bool,
+    pub skip: usize,
+    pub titles: Vec<(usize, usize)>,
+    pub gap: usize,
+    pub clock: bool,
 }
 
 /// Where the titles are, and the end of the last one. The first `skip` are left out.
@@ -61,7 +61,7 @@ fn place(skip: usize, long: &[usize], gap: usize) -> (Vec<(usize, usize)>, usize
 
 /// Room is made in this order: the titles come closer, a program's name is cut off, the clock goes, our own name is cut to `Fly`, and then the first titles go.
 #[inline(never)]
-fn arrange(bar: &Bar, columns: usize) -> Row {
+pub fn arrange(bar: &Bar, columns: usize) -> Row {
     let mut long: Vec<usize> = bar.titles.iter().map(|t| t.chars().count()).collect();
     let clock = if bar.clock.is_empty() { 0 } else { bar.clock.chars().count() };
     let open = bar.open.as_ref().map_or(0, |o| o.title);

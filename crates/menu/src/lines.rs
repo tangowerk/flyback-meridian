@@ -11,7 +11,7 @@ use flyback_home::{PLACE, SHAPE, Zone};
 use flyback_proto::Mode;
 
 /// The commands of these names do something else, or say something.
-const COMMANDS: [&str; 2] = ["saver", "bluetooth"];
+const COMMANDS: [&str; 3] = ["saver", "bluetooth", "wifi"];
 
 impl Knob {
     /// The setting that this one is a part of, and its word behind that: `tick` and `volume`.

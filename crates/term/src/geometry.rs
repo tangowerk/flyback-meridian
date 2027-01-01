@@ -22,6 +22,8 @@ pub struct Geometry {
     pub top: usize,
     /// Where the text begins: at the margin, or below the bar.
     pub first: usize,
+    /// Lines below the text: the margin, or the status line with its own.
+    pub last: usize,
     /// Pixels of a line that can be seen on every tube.
     pub seen: usize,
     /// Lines per pixel of width for a 4:3 picture, as a fraction.
@@ -57,7 +59,7 @@ impl Geometry {
             // 16:9, whatever the pixels are.
             (height as u64 * 4, width as u64 * 3)
         };
-        Self { width, height, columns, rows: view / pitch, cell, dot, pitch, left: (width - columns * cell) / 2, top: margin, first: margin, seen, shape }
+        Self { width, height, columns, rows: view / pitch, cell, dot, pitch, left: (width - columns * cell) / 2, top: margin, first: margin, last: margin, seen, shape }
     }
 
     /// Lines of a 4:3 picture so many pixels wide: pixels are hardly ever square.
@@ -65,9 +67,9 @@ impl Geometry {
         ((width as u64 * self.shape.0 + self.shape.1 / 2) / self.shape.1) as usize
     }
 
-    /// From the first line of text to the lower margin.
+    /// From the first line of text to the end of the last one.
     pub fn view(&self) -> usize {
-        self.height - self.top - self.first
+        self.height - self.last - self.first
     }
 
     /// Of the lines that are thick enough for every tube.
@@ -84,6 +86,12 @@ impl Geometry {
     pub fn below_bar(&self) -> Self {
         let below = Self { first: self.bar() + 3 * self.dot, ..*self };
         Self { rows: below.view() / self.pitch, ..below }
+    }
+
+    /// The same with the status line below the text: as high as the bar.
+    pub fn above_status(&self) -> Self {
+        let above = Self { last: self.bar() + 2 * self.dot, ..*self };
+        Self { rows: above.view() / self.pitch, ..above }
     }
 
     /// Pixels of a line from top to bottom that looks as thick as a dot is high.

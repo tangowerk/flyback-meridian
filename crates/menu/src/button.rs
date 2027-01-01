@@ -33,6 +33,8 @@ pub enum Button {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Music goes on, or stops.
+    Play,
     /// The right button of a mouse: what else there is. In the menu it goes back.
     Context,
     /// The one in the middle.
@@ -70,6 +72,7 @@ impl Button {
             Key::Consumer(0xE9) => Self::VolumeUp,
             Key::Consumer(0xEA) => Self::VolumeDown,
             Key::Consumer(0xE2) => Self::Mute,
+            Key::Consumer(0xCD) => Self::Play,
             Key::Pad(key) => match key {
                 PadKey::Up => Self::Up,
                 PadKey::Down => Self::Down,

@@ -419,7 +419,7 @@ impl Tube {
             self.number = self.number.wrapping_add(1);
             self.part = match target {
                 Part::Page(page) => Some(Part::Page(Page { rows: vec![Row::default(); all], status: vec![Line::new(); page.status.len()], ..*page })),
-                Part::Cells(cells) => Some(Part::Cells(Cells { cells: vec![EMPTY; cells.columns * cells.rows], status: vec![Line::new(); cells.status.len()], colours: cells.colours.clone(), ..**cells }.into())),
+                Part::Cells(cells) => Some(Part::Cells(Cells { cells: vec![EMPTY; cells.columns * cells.rows], status: vec![Line::new(); cells.status.len()], colours: cells.colours.clone(), photo: None, ..**cells }.into())),
                 _ => None,
             };
         }

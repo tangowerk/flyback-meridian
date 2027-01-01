@@ -1,7 +1,7 @@
 //! Who may come in from the network, and what this device needs to go to others. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
 //! the card.
 
-use crate::{Air, Gift, Passes, Visits, Wired};
+use crate::{Air, Gift, Passes, Visits, Wifi, Wired};
 use alloc::{string::String, vec::Vec};
 
 /// A computer that is let in.
@@ -93,6 +93,8 @@ pub struct Door {
     pub wired: Wired,
     /// Controllers without a cable.
     pub air: Air,
+    /// The network without one.
+    pub wifi: Wifi,
 }
 
 impl Door {
@@ -103,7 +105,7 @@ impl Door {
 
     /// Whether the card has all that was changed here.
     pub fn is_stored(&self) -> bool {
-        !self.ready || !(self.storing || self.changed || self.hosts_changed || self.shares_changed || self.passes.changed || self.visits.changed || self.air.changed || self.wired.changed)
+        !self.ready || !(self.storing || self.changed || self.hosts_changed || self.shares_changed || self.passes.changed || self.visits.changed || self.air.changed || self.wifi.changed || self.wired.changed)
     }
 
     pub fn finds(&self, key: &[u8; 32]) -> Option<&Known> {

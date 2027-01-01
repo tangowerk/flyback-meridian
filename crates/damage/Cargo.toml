@@ -15,6 +15,7 @@ ed25519-dalek = { version = "3", default-features = false }
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 flyback-package = { path = "../app" }
 flyback-bluetooth = { path = "../bluetooth" }
+flyback-wifi = { path = "../wifi" }
 flyback-catalog = { path = "../catalog" }
 flyback-classic = { path = "../classic" }
 flyback-control = { path = "../control" }

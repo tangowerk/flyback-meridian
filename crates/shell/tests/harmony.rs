@@ -51,6 +51,7 @@ fn at(command: &str) -> At {
         "mount" | "umount" | "ssh" | "ip" => Page(Sheet::Network),
         "allow" => Page(Sheet::Passes),
         "bluetooth" => Page(Sheet::Bluetooth),
+        "wifi" => Page(Sheet::Network),
         "pads" => Page(Sheet::Pads),
         "mode" => Page(Sheet::Mode),
         "geometry" => Page(Sheet::Position),
@@ -122,6 +123,8 @@ fn of_wish(wish: &Wish) -> &'static str {
         Wish::Hurry => "fast",
         Wish::Rewind => "rewind",
         Wish::End => "stop",
+        // A click on the sign before the song; its value in the folder of the player does the same.
+        Wish::Pause => "echo",
         Wish::Start(_) => "run",
         Wish::Try(_) => "mode",
         Wish::Place => "geometry",

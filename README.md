@@ -28,7 +28,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 - A Raspberry Pi 4 Model B with 2 GB or more, and an SD card. Other models don't work.
 - For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Else a display with HDMI.
 - A USB keyboard: German, US, British, French, Italian or Spanish. For games and menus a [controller](docs/controller.md) or a wireless remote will do.
-- Ethernet for all that has to do with the network. There is no Wi-Fi.
+- Ethernet for all that has to do with the network, or [Wi-Fi](docs/network.md#without-a-cable), which is new and wants three files of the chip's maker.
 - For the C64, the Amiga, the Macintosh, the Neo Geo and the Vectrex their system ROMs, for the Macintosh a system, too, and for the PC a DOS. They are not included, and neither are games, except some free ones for the Vectrex. A NES and a Super Nintendo need nothing.
 
 ## Install
@@ -85,7 +85,7 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 
 **Early: version 0.3.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
 
-- No Wi-Fi.
+- Wi-Fi was only tried between two Raspberry Pis, not yet with a router. WPA3 alone doesn't work.
 - https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](docs/https.md#what-it-doesnt-promise).
 - HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
 - Shares were only tried with Samba and one NAS, not yet with Windows.

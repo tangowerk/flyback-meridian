@@ -1,10 +1,10 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use flyback_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Place, Point, Row, Span, Stands, Transcript};
+use flyback_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Place, Playing, Point, Row, Span, Stands, Status, Transcript};
 use flyback_home::bar::{Entry, Hanging, Kind};
 
-pub const NAMES: [&str; 15] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64", "marked"];
+pub const NAMES: [&str; 16] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64", "marked", "status"];
 
 pub fn transcript(name: &str) -> Transcript {
     let program = matches!(name, "guest" | "program" | "machine").then_some("lanterns.crt");
@@ -22,6 +22,14 @@ pub fn transcript(name: &str) -> Transcript {
                 block("rm maze.crt", vec![Part::Text(vec![vec![span(Ink::Bright, "Really delete?")]]), Part::Buttons(vec!["Yes".into(), "No".into()])]),
             ];
             t.focus = Some(Place { block: 0, part: 0, choice: 4 });
+        }
+        "status" => {
+            t = transcript("states");
+            t.folder = "/usb/STICK/music/modules/1992".into();
+            t.blocks.iter_mut().for_each(|b| b.folder = t.folder.clone());
+            t.bar.clock.clear();
+            let playing = Playing { title: "A Song for the Lighthouse Keeper".into(), paused: false, at: 97, all: 290 };
+            t.status = Status { folder: t.folder.clone(), playing: Some(playing), notes: vec!["exit 1".into(), "2 open".into()], clock: "18:52".into() };
         }
         "marked" => {
             t = transcript("files");

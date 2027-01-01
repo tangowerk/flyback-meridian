@@ -65,6 +65,7 @@ mod usb;
 #[cfg(feature = "usb-sim")]
 mod usb_sim;
 mod v3d;
+mod wifi;
 mod world;
 mod xhci;
 mod zipped;

@@ -139,6 +139,8 @@ pub enum Wish {
     Rewind,
     /// The program in front ends.
     End,
+    /// The song behind the shell stops where it is, or goes on.
+    Pause,
     /// This path is started, without the shell between.
     Start(String),
     /// The picture in the mode of this name, on trial: somebody has to say that it stays.

@@ -14,7 +14,7 @@ use crate::{
 use alloc::{collections::BTreeMap, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cmp::Reverse;
 use flyback_classic::text::clean;
-use flyback_home::{Cell, Cells, Letters};
+use flyback_home::{Cell, Cells, Letters, Photo};
 use flyback_pictures::{Decoder, Goal, Picture, look};
 use flyback_tty::{Kind, Terminal};
 use flyback_web::{Json, Url};
@@ -62,6 +62,7 @@ struct Drawn {
     cells: Vec<Cell>,
     colours: Vec<u32>,
     about: Vec<String>,
+    photo: Option<Photo>,
 }
 
 pub async fn art(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>) -> Res<Input> {
@@ -115,7 +116,8 @@ fn mixed(n: u64) -> u64 {
 fn room(ctx: &Ctx) -> (usize, usize, usize) {
     let port = ctx.port.borrow();
     match port.terminal {
-        Some((columns, rows)) => (columns.clamp(20, 100), rows.saturating_sub(6).clamp(8, 40), 50),
+        // The bar and the status line take two of them.
+        Some((columns, rows)) => (columns.clamp(20, 100), rows.saturating_sub(if port.dressed { 8 } else { 6 }).clamp(8, 40), 50),
         None if ctx.columns < 60 => (ctx.columns.clamp(20, 40), HEIGHT_LARGE, 83),
         None => (80, HEIGHT, 42),
     }
@@ -131,7 +133,7 @@ impl Drawn {
         for (to, from) in cells.chunks_mut(columns).zip(self.cells.chunks(self.columns.max(1))) {
             to[left..left + from.len()].copy_from_slice(from);
         }
-        Cells { columns, rows, cells, colours: self.colours.clone(), border: 0, letters: Letters::Ansi, cursor: None, status: Vec::new(), open: false }
+        Cells { columns, rows, cells, colours: self.colours.clone(), border: 0, letters: Letters::Ansi, cursor: None, status: Vec::new(), open: false, photo: self.photo.as_ref().map(|p| Arc::new(Photo { left, ..p.clone() })) }
     }
 
     fn lines(&self) -> Vec<String> {
@@ -205,7 +207,9 @@ async fn of_picture(ctx: &Ctx, data: Vec<u8>) -> Res<Drawn> {
     let (columns, all) = averages(&picture, (columns, rows), wide).await;
     let (cells, colours) = letters(&all, columns).await;
     let about = if picture.damaged { vec!["The picture is damaged: not all of it is there".into()] } else { Vec::new() };
-    Ok(Drawn { columns, cells, colours, about })
+    let is_empty = picture.width == 0 || picture.height == 0 || picture.pixels.len() < picture.width * picture.height;
+    let photo = if ctx.port.borrow().dressed && !is_empty { Some(photo(&picture, columns, cells.len() / columns).await) } else { None };
+    Ok(Drawn { columns, cells, colours, about, photo })
 }
 
 /// The colours of the parts of the picture that each letter stands for, two beside each other and three rows of them. It is as large as there is room, and keeps
@@ -218,16 +222,22 @@ async fn averages(p: &Picture, most: (usize, usize), wide: usize) -> (usize, Vec
     let (w, h) = (p.head.width * p.head.pixel.0 as usize * 100, p.head.height * p.head.pixel.1 as usize * wide);
     let columns = (most.1 * w / h.max(1)).clamp(1, most.0);
     let rows = (columns * h).div_ceil(w.max(1)).clamp(1, most.1);
+    let out = smaller(p, columns * 2, rows * 3).await;
+    (columns, out)
+}
+
+/// A picture of so many parts beside each other and above each other, each with the mean of its dots.
+async fn smaller(p: &Picture, columns: usize, rows: usize) -> Vec<[u8; 3]> {
     let part = |i: usize, all: usize, of: usize| {
         let from = (i * of / all).min(of - 1);
         from..((i + 1) * of / all).clamp(from + 1, of)
     };
-    let mut out = Vec::with_capacity(columns * rows * 6);
-    for row in 0..rows * 3 {
-        for column in 0..columns * 2 {
+    let mut out = Vec::with_capacity(columns * rows);
+    for row in 0..rows {
+        for column in 0..columns {
             let (mut sum, mut n) = ([0u32; 3], 0);
-            for y in part(row, rows * 3, p.height) {
-                for pixel in &p.pixels[y * p.width..][part(column, columns * 2, p.width)] {
+            for y in part(row, rows, p.height) {
+                for pixel in &p.pixels[y * p.width..][part(column, columns, p.width)] {
                     (0..3).for_each(|c| sum[c] += pixel[c] as u32);
                     n += 1;
                 }
@@ -236,7 +246,21 @@ async fn averages(p: &Picture, most: (usize, usize), wide: usize) -> (usize, Vec
         }
         pause().await;
     }
-    (columns, out)
+    out
+}
+
+/// The same for a terminal that can show more than letters.
+async fn photo(p: &Picture, columns: usize, rows: usize) -> Photo {
+    let (mut width, mut height) = (p.width, p.height);
+    if width * height > Photo::MOST {
+        width = (width * Photo::MOST / height).isqrt().clamp(1, p.width.min(Photo::MOST));
+        height = (Photo::MOST / width).clamp(1, p.height);
+    }
+    let dots = smaller(p, width, height).await.into_flattened();
+    let colour = |c: [u8; 3]| c.iter().fold(0, |all, c| all << 8 | *c as u32);
+    let halves = smaller(p, columns, rows * 2).await;
+    let halves = halves.chunks(2 * columns).flat_map(|two| (0..columns).map(|i| [colour(two[i]), colour(two[columns + i])])).collect();
+    Photo { left: 0, columns, width, height, dots, halves }
 }
 
 fn light([r, g, b]: [u8; 3]) -> u32 {
@@ -377,7 +401,7 @@ async fn of_text(ctx: &Ctx, data: &[u8]) -> Res<Drawn> {
     if used > shown {
         about.push(format!("It is {used} letters wide, and only {shown} fit"));
     }
-    Ok(Drawn { columns: shown, cells, colours: terminal.colours(), about })
+    Ok(Drawn { columns: shown, cells, colours: terminal.colours(), about, photo: None })
 }
 
 /// The ones that are always there. All of them are drawn for Flyback.
@@ -396,7 +420,7 @@ fn own(pick: u64) -> Drawn {
     let cells = rows.iter().flat_map(|r| r.chars().chain(core::iter::repeat(' ')).take(columns)).map(|letter| {
         Cell { letter, ink: some.iter().find(|s| s.0 == letter).map_or(usual, |s| s.1), paper: 0, underline: false, blink: false }
     });
-    Drawn { columns, cells: cells.collect(), colours: core::iter::once(0).chain(NAMES.map(|n| n.1)).collect(), about: vec![title.into(), "Drawn for Flyback (GPL-3.0)".into()] }
+    Drawn { columns, cells: cells.collect(), colours: core::iter::once(0).chain(NAMES.map(|n| n.1)).collect(), about: vec![title.into(), "Drawn for Flyback (GPL-3.0)".into()], photo: None }
 }
 
 #[cfg(test)]

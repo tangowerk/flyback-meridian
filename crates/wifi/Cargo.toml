@@ -1,0 +1,11 @@
+[package]
+name = "flyback-wifi"
+description = "What Flyback says to the Pi's Wi-Fi chip, without the wire itself"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# An access point of our own, for trials between two Pis.
+host = []

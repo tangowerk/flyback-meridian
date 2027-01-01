@@ -51,7 +51,7 @@ impl Net {
     }
 
     fn plug(&mut self, on: bool) {
-        self.addresses.plugged(on.then_some((1000, true)), &mut self.here.sockets, &mut self.door);
+        self.addresses.plugged(on.then_some((1000, true)), MAC, &mut self.here.interface, &mut self.here.sockets, &mut self.door);
     }
 
     fn serve(&mut self) {

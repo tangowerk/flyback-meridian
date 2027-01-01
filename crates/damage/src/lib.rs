@@ -14,6 +14,8 @@ pub mod memory;
 pub mod random;
 pub mod seen;
 mod ssh;
+#[path = "../../wifi/tests/chip/mod.rs"]
+mod wifi_chip;
 #[path = "../../story/tests/common/mod.rs"]
 mod table;
 pub mod targets;

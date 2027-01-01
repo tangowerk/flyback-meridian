@@ -6,7 +6,7 @@
 mod common;
 
 use common::Fake;
-use flyback_home::World;
+use flyback_home::{Playing, Setting, World};
 use flyback_remote::{LINES, Remote, Scene, Stage, Step, Wire};
 use flyback_shell::{Button, Layout, Shell};
 use std::io::{ErrorKind, Read, Write};
@@ -139,6 +139,9 @@ fn main() {
     listener.set_nonblocking(true).unwrap();
     let (mut world, mut shell, mut remote) = (Fake::new(), Shell::new(Layout::German, "/"), Remote::default());
     world.door().ready = false;
+    // As on a device: only a terminal that can show it has the line below the text.
+    world.values.insert("status", Setting { value: 1, min: 0, max: 1, words: &["off", "on"] });
+    world.playing = Some(Playing { title: "Three Voices".into(), paused: false, at: 30, all: 90 });
     let begin = Instant::now();
     let clock = || begin.elapsed().as_micros() as u64;
     // Every look at it takes so long that a turn is over after one or two steps: things that happen between turns happen here.

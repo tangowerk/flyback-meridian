@@ -125,6 +125,9 @@ pub struct Fake {
     pub loses: Option<&'static str>,
     /// What was heard, and whether that was only to try it.
     pub sounds: Vec<(Event, bool)>,
+    /// The song behind the shell, and what slows the processor down.
+    pub playing: Option<Playing>,
+    pub strain: Option<&'static str>,
     /// What plays.
     pub voice: Option<Box<dyn Voice>>,
     /// Path and end of the last writing.
@@ -467,6 +470,8 @@ impl Fake {
             players: false,
             loses: None,
             sounds: Vec::new(),
+            playing: None,
+            strain: None,
             voice: None,
             written: None,
             tools: Vec::new(),
@@ -1189,10 +1194,19 @@ impl World for Fake {
         Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2 - self.players as u8), players: self.players, disks: self.disks.is_some(), options: !self.options.is_empty(), machines: false, buttons: false, hurry: runs.then_some(false) }
     }
 
+    fn playing(&self) -> Option<Playing> {
+        self.playing.clone()
+    }
+
+    fn strain(&self) -> Option<&'static str> {
+        self.strain
+    }
+
     fn wish(&mut self, wish: Wish) {
         match wish {
             Wish::ToShell if self.guest.is_some() => self.freeze(),
             Wish::End => _ = self.end(),
+            Wish::Pause => self.playing.iter_mut().for_each(|p| p.paused = !p.paused),
             Wish::Overlay => self.overlay ^= true,
             _ => (),
         }
@@ -1251,7 +1265,7 @@ impl World for Fake {
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        if self.real.is_some() { &flyback_menu::KNOB_NAMES } else { &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"] }
+        if self.real.is_some() { &flyback_menu::KNOB_NAMES } else { &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode", "status"] }
     }
 
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
