@@ -440,6 +440,24 @@ fn new_files_get_their_name_before_they_are_stored() {
     assert_eq!((t.server.stored, t.server.open.len(), &*t.server.files["f2"]), (61, 0, &b"more"[..]));
 }
 
+/// What went wrong with an old file of that name isn't told of the new one.
+#[test]
+fn a_new_file_is_not_the_one_that_was_lost() {
+    let mut t = Test::new(Way::Busy, 1, None);
+    for i in 0..2 {
+        t.ask(|s| s.write(1, &format!("/f{i}"), 0, b"text")).unwrap();
+    }
+    // The second one is lost, and nobody asks.
+    while t.server.stored < 2 || !t.share.is_quiet() {
+        _ = t.ask(|s| s.list(1, "/"));
+    }
+    t.ask(|s| s.write(1, "/f1.new~", 0, b"once more")).unwrap();
+    t.ask(|s| s.rename(1, "/f1.new~", "/f1", false)).unwrap_err();
+    t.ask(|s| s.rename(1, "/f1.new~", "/f1", true)).unwrap();
+    t.ask(|s| s.settle(1, "/f1")).unwrap();
+    assert_eq!(&*t.server.files["f1"], b"once more");
+}
+
 #[test]
 fn damaged_answers() {
     for seed in 0..1500 {
