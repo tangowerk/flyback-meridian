@@ -13,7 +13,7 @@ while read -r _ file; do
     if [ -n "$from" ]; then
         cp "$from/$file" "$file"
     else
-        curl -fsSL --retry 3 -o "$file" "https://github.com/tangowerk/luneo-beam/releases/download/$tag/$file"
+        curl -fsSL --retry 3 -o "$file" "https://github.com/tangowerk/flyback-meridian/releases/download/$tag/$file"
     fi
 done < "$sums"
 sha256sum --quiet -c "$sums"

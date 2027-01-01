@@ -19,7 +19,7 @@ beam-update, beam-app, beam-mcp, beam-record.
 Whoever has scripts or settings with these names copies the links beside
 flyback, too (cp -P): they go on as before, until version 1.0.
 
-How to use it, and the source: https://github.com/tangowerk/luneo-beam
+How to use it, and the source: https://github.com/tangowerk/flyback-meridian
 
 Free software under the GPL-3.0 (gpl-3.0.txt), without any warranty. What is by
 others is in licenses.txt and licenses-rust-library.html.

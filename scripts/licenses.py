@@ -103,7 +103,7 @@ def main():
     for package in packages_pc() if pc else packages():
         parts.setdefault(texts(package), []).append(package)
     out = ["flyback is free software under the GNU General Public License, version 3: gpl-3.0.txt.", "It comes without any warranty.",
-           "Its source, for every release: https://github.com/tangowerk/luneo-beam", ""]
+           "Its source, for every release: https://github.com/tangowerk/flyback-meridian", ""]
     out += ["This is about flyback, the program for a PC. For Rust's own library see licenses-rust-library.html."] if pc else [(ROOT / "docs/third-party.md").read_text().strip()]
     for text, those in parts.items():
         out += ["", RULE, *(f"{p['name']} {p['version']} ({p['license']}){' ' + p['repository'] if p['repository'] else ''}" for p in those), RULE, "", text]

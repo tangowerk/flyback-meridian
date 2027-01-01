@@ -4,6 +4,6 @@ title: Bad Apple!! on the tube, a fan work
 version: 0.1.1
 author: tangowerk (tune by ZUN, Team Shanghai Alice)
 licence: GPL-3.0-only for the program, see README
-source: https://github.com/tangowerk/luneo-beam
+source: https://github.com/tangowerk/flyback-meridian
 # Pictures a second, as the TV set is.
 option: pictures = *50 60

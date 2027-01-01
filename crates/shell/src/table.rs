@@ -534,7 +534,7 @@ const DEVICE: &[Command] = &[
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
         .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
         .examples("free\nfree -m"),
-    row("ps", "ps", "what is at work: games, apps, programs that stand still, and the parts of Flyback").how(NO_FILES)
+    row("ps", "ps", "what is at work: games, apps, programs that stand still, parts of Flyback").how(NO_FILES)
         .options("!-a -A -e -f -l -u -w -x")
         .examples("ps\nps | grep frozen")
         .more(&["Games and apps have a number, for kill, go and stop. CPU% is the share of one of the four processors in the last second, TIME all of it since the start."]),
