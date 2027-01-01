@@ -6,3 +6,4 @@ program 3d4b68774a235ae4
 disk dd912d2d29fb9b55
 chacha 2e35a11c5cbe2325
 nes ecd5079e7ffa7589
+snes 7317bbb9a24ae630

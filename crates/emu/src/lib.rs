@@ -71,6 +71,7 @@ mod radio;
 pub mod rewind;
 mod ringlet;
 mod rom;
+mod snes;
 pub mod state;
 mod vectrex;
 mod viewer;
@@ -387,6 +388,7 @@ impl Core {
     pub const WEATHER: Core = Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None };
     pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None };
     pub const VECTREX: Core = Core { load: |game, roms, _| Ok(Box::new(vectrex::Vectrex::load(game, roms)?)), changes_in: |_| None };
+    pub const SNES: Core = Core { load: |game, _, changes| Ok(Box::new(snes::Snes::load(game, changes)?)), changes_in: snes::changes_in };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None };
 }
@@ -419,6 +421,7 @@ pub fn all(system: System) -> Option<Core> {
         System::Radio => Some(Core::RADIO),
         System::Weather => Some(Core::WEATHER),
         System::Vectrex => Some(Core::VECTREX),
+        System::Snes => Some(Core::SNES),
         system => built_in(system),
     }
 }

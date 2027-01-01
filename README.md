@@ -7,7 +7,7 @@ One user, one app, every cycle.
 
 **Flyback Meridian**, short Flyback, is an operating system of its own for a Raspberry Pi 4 and a tube. Its name is the moment in which the tube's ray runs back to begin the next picture. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
 Up to version 0.2.0 it was called Beam, or luneo-beam.
-It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
+It plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
 
@@ -29,7 +29,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 - For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Else a display with HDMI.
 - A USB keyboard: German, US, British, French, Italian or Spanish. For games and menus a [controller](docs/controller.md) or a wireless remote will do.
 - Ethernet for all that has to do with the network. There is no Wi-Fi.
-- For the C64, the Amiga, the Macintosh, the Neo Geo and the Vectrex their system ROMs, for the Macintosh a system, too, and for the PC a DOS. They are not included, and neither are games, except some free ones for the Vectrex. A NES needs nothing.
+- For the C64, the Amiga, the Macintosh, the Neo Geo and the Vectrex their system ROMs, for the Macintosh a system, too, and for the PC a DOS. They are not included, and neither are games, except some free ones for the Vectrex. A NES and a Super Nintendo need nothing.
 
 ## Install
 
@@ -66,7 +66,7 @@ scp game.nes ADDRESS:/games/nes/
 
 | More about | In short |
 |---|---|
-| [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo, Vectrex, a Macintosh with a 68040 and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
+| [Games](docs/games.md) | C64, Amiga 500, NES, Super Nintendo, Neo Geo, Vectrex, a Macintosh with a 68040 and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
 | [Text adventures](docs/stories.md) | Zork I to III are on the card, and it takes any other story for the Z-machine. In amber or green, if you like |
 | [Shell](docs/shell.md) | commands, pipes and scripts as [POSIX](docs/posix.md) has them, an editor and `vi`. What it answers stays alive: open a folder, start a game, move a slider |
 | [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and size of the picture, test images, effects over HDMI |
