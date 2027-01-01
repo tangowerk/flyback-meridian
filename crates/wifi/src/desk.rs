@@ -97,6 +97,11 @@ impl Desk {
         frame
     }
 
+    /// Whether one waits to go out.
+    pub(crate) fn has_more(&self) -> bool {
+        !self.going.is_empty()
+    }
+
     pub(crate) fn up(&mut self, is_up: bool) {
         self.is_up = is_up;
         self.coming.clear();

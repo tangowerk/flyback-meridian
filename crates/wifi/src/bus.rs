@@ -76,6 +76,8 @@ pub enum Error {
     Deaf(u32),
     /// The firmware says no to a command, with this number.
     No(u32, i32),
+    /// It takes no frames any more.
+    Full,
     /// The firmware has stopped.
     Halted,
 }
@@ -93,6 +95,7 @@ impl fmt::Display for Error {
             Self::Memory => write!(f, "the chip didn't keep its firmware"),
             Self::Deaf(command) => write!(f, "the chip's firmware doesn't answer ({command})"),
             Self::No(command, why) => write!(f, "the chip's firmware refuses {command}, error {why}"),
+            Self::Full => write!(f, "the chip's firmware takes nothing any more"),
             Self::Halted => write!(f, "the chip's firmware has stopped"),
         }
     }

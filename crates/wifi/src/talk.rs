@@ -29,6 +29,8 @@ const SET: u32 = 263;
 
 /// The chip may take its time with a country or a start; most answers come within a ms.
 const PATIENCE_US: u64 = 2_000_000;
+/// So long it may take no frames although some wait. It has crashed then, and can't say so.
+const FULL_US: u64 = 10_000_000;
 /// It is asked so often, even if it doesn't call: a call may get lost.
 const LOOK_US: u64 = 50_000;
 /// Frames in one go, before we send again.
@@ -57,12 +59,14 @@ pub(crate) struct Talk {
     answer: Option<(u16, i32, Vec<u8>)>,
     events: Vec<Event>,
     looked: u64,
+    /// Since when frames wait because the chip has no room.
+    full: Option<u64>,
     faults: u32,
 }
 
 impl Talk {
     pub fn new(bus: Bus, desk: Rc<RefCell<Desk>>) -> Self {
-        Self { bus, desk, number: 0, until: 0, id: 0, answer: None, events: Vec::new(), looked: 0, faults: 0 }
+        Self { bus, desk, number: 0, until: 0, id: 0, answer: None, events: Vec::new(), looked: 0, full: None, faults: 0 }
     }
 
     /// Whether the chip has room for a frame. Numbers go round.
@@ -171,8 +175,11 @@ impl Talk {
     /// A frame of the network, if there is one and room for it.
     pub async fn send_next(&mut self) -> Result<bool, Error> {
         if !self.has_room() {
-            return Ok(false);
+            let now = self.bus.now();
+            let is_dead = self.desk.borrow().has_more() && now > *self.full.get_or_insert(now) + FULL_US;
+            return if is_dead { Err(Error::Full) } else { Ok(false) };
         }
+        self.full = None;
         let Some(data) = self.desk.borrow_mut().leaves() else { return Ok(false) };
         self.send(frame::network(self.number, &data)).await?;
         Ok(true)
