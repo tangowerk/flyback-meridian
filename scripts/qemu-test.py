@@ -9689,8 +9689,12 @@ def stan(me, model, again, qmp_path, wait, port):
     # A task without a question: the script is written, it runs, and he hears what it said.
     there.type("ask write it\r")
     there.until(r"^Stan writes ~/bin/hello\.sh\n(.*\n)*It says hello twice\.$", 60)
-    # The second time it would replace the first, and Enter alone isn't a yes to that.
+    # Another one doesn't get its name. Somebody who wants it replaced is asked, and Enter alone isn't a yes to that.
+    there.type("clear\r")
+    there.until(r"\A/\Z")
     there.type("ask write it\r")
+    there.until(r"^Stan writes ~/bin/hello-2\.sh\n(.*\n)*It says hello twice\.$", 60)
+    there.type("ask replace it and write it\r")
     there.until(r"Stan wants to write ~/bin/hello\.sh", 30)
     # Nobody reads as quickly as that.
     time.sleep(1)
