@@ -552,18 +552,20 @@ fn a_question_that_nobody_answers() {
     let asks = |d: &Desk| d.shell.question().is_some_and(|q| q.contains("Flash has loaded Elite.d64") && q.ends_with("<Yes, and start it> <Yes> <No>"));
     d.run("run /games/c64/Other.d64");
     let ms = |d: &mut Desk, n: usize| (0..n).for_each(|_| d.turn());
-    d.world.freeze();
-    ms(&mut d, 50);
-    let starts = d.world.started.len();
-    // What is pressed before the question comes was meant for the app, and doesn't lead back to it.
+    // As the kernel does it: the line first, then the app stands still, and the shell would go on with it.
     let waiting = give(&mut d);
-    assert!(!asks(&d));
+    d.world.freeze();
+    while d.shell.transcript().focus.is_none() {
+        d.turn();
+    }
+    assert!(!asks(&d), "too late for this test");
+    // What is pressed before the question comes was meant for the app, and doesn't lead back to it.
     d.shell.key(ENTER, true);
     d.shell.key(ENTER, false);
     d.shell.button(flyback_shell::Button::Ok, true);
     d.shell.button(flyback_shell::Button::Ok, false);
     until(&mut d, "question", asks);
-    assert!(d.world.started.len() == starts && d.shell.transcript().typing.is_empty());
+    assert!(d.world.guest.as_ref().is_some_and(|g| g.frozen), "back in the app");
     // In front again: nothing goes on here, and the question is there afterwards.
     d.world.guest.as_mut().unwrap().frozen = false;
     ms(&mut d, 3000);
