@@ -2866,12 +2866,12 @@ def one_disk(two):
                 assert time.monotonic() < end, f"{line}: never {want}"
                 time.sleep(0.1)
 
-        def line(port, text, yes=True):
+        def line(wait, port, text, yes=True):
             time.sleep(0.5)
             keys.press("127.0.0.1", *typed(text), "=28", port=port)
             if yes:
                 # Until it has looked at all files and asks.
-                question(asker(wait, port)[1], wait)
+                question(asker(wait, port)[1], wait, timeout=patience)
                 keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
 
         def up(wait, port):
@@ -2909,10 +2909,10 @@ def one_disk(two):
             quiet(answered)
             turned(wait, answered, "longest turn with a game")
 
-        def formats(answered, port):
+        def formats(answered, wait, port):
             """Asked for twice, the second time by the name of the device."""
             begun = time.monotonic()
-            line(port, "format 1 system T7")
+            line(wait, port, "format 1 system T7")
             keys.press("127.0.0.1", "@1", *typed("made up stick of nothing"), "=28", port=port)
             by(answered, "list|/usb", f'Ok("{volumes}")')
             print(f"    formatted in {time.monotonic() - begun:.1f} s", flush=True)
@@ -2920,10 +2920,10 @@ def one_disk(two):
         def moves(qmp_path, wait, port):
             up(wait, port)
             if two:
-                formats(asker(wait, port)[0], port)
+                formats(asker(wait, port)[0], wait, port)
             by(asker(wait, port)[0], "list|/usb", f'Ok("{volumes}")')
             plays(wait, port, 0, 15)
-            line(port, "home T7")
+            line(wait, port, "home T7")
             restarts(qmp_path, wait)
 
         def copies(qmp_path, wait, port):
@@ -2932,7 +2932,7 @@ def one_disk(two):
             answered, ask = asker(wait, port)
             turned(wait, answered, "longest turn until the home is there")
             plays(wait, port, 15, 25)
-            line(port, f"bootdisk {system}")
+            line(wait, port, f"bootdisk {system}")
             # A busy computer may stop QEMU for a moment, and a turn takes longer than anybody waits for whoever is late: from where the files get
             # their names on each one does, and somebody else always wants something of the same disk.
             assert wait("STOP: done", timeout=patience), "it never reads again what it has written"
@@ -3010,7 +3010,7 @@ def one_disk(two):
             (tmp / "copy/files/home/first.txt").write_text("TEXT")
             copy_disk("check", tmp / "copy", good=False)
             (tmp / "copy/files/home/first.txt").write_text("text")
-            line(port, "home card")
+            line(wait, port, "home card")
             restarts(qmp_path, wait)
 
         def copy_disk(what, folder, good=True):
@@ -3021,11 +3021,11 @@ def one_disk(two):
         def back(qmp_path, wait, port):
             up(wait, port)
             if two:
-                formats(asker(wait, port)[0], port)
+                formats(asker(wait, port)[0], wait, port)
             by(asker(wait, port)[0], "list|/usb", f'Ok("{volumes}")')
             me.call(ssh_ports[port])
             copy_disk("back", tmp / "copy")
-            line(port, "home T7")
+            line(wait, port, "home T7")
             restarts(qmp_path, wait)
 
         def again(qmp_path, wait, port):
