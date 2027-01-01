@@ -30,6 +30,11 @@ pub fn is_part(all: &[&str], name: &str) -> bool {
     all.iter().any(|whole| part_of(name, whole).is_some())
 }
 
+/// The one that `$name` and `name=` mean. Scripts call too many things `status` (`status=$?`): that one is theirs, and the line is only set by its command.
+pub fn as_variable(all: &'static [&'static str], name: &str) -> Option<&'static str> {
+    all.iter().copied().find(|s| *s == name && name != "status")
+}
+
 /// The words that may stand behind a setting, for Tab: after `before` others, of which this is the first.
 pub fn words(world: &dyn World, name: &'static str, first: &str, before: usize) -> Vec<String> {
     let parts: Vec<_> = parts(world.settings(), name).filter(|p| world.setting(p.1).is_some()).map(|p| p.0).collect();

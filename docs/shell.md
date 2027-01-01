@@ -52,7 +52,7 @@ The line below the text says where you are, so the prompt only has the name of t
 - `2 open`: so many games and programs stand still. `open` lists them.
 
 Where there is little room the bar of the song goes first, then long names and paths are made short. A program that fills the screen has all of it, without this line and without the menu bar. `set status off`, or *Status line* in the menu *View*, switches it off: then the clock is in the
-menu bar again and the prompt shows the whole path.
+menu bar again and the prompt shows the whole path. In a script `status=...` and `$status` are an ordinary variable, unlike `volume=15`: too many scripts call one so.
 
 ### Several programs
 
