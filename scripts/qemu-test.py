@@ -8935,6 +8935,8 @@ def onward(me, guest):
     terminal.until(r"^/$")
     terminal.type(f"ssh -p {guest[0]} guest@10.0.2.2\r")
     terminal.until("isn't known yet", 20)
+    # Enter within a tenth of a second after the last one is taken for the same one, held.
+    time.sleep(0.3)
     terminal.type("\r")
     terminal.until("Password for guest@10.0.2.2", 20)
     # The answer to a question, not the end of the connection.
