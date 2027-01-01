@@ -188,6 +188,51 @@ fn a_damaged_block_is_no_good_one() {
     }
 }
 
+/// What the real ROM leaves behind, as Mark Woodmass' tape test shows it: A and flags, how far it got, how much is left.
+#[test]
+fn the_quick_way_ends_like_the_slow_one() {
+    let data: Vec<u8> = (0..0x40).collect();
+    let sum = (0..=0x20).fold(0xFF, |all, b| all ^ b);
+    for (flag, size, wants, ends) in [
+        (0xFF, 0x40, 0x40, (0x0093, 0x40, 0)),
+        // The next byte isn't the sum.
+        (0xFF, 0x40, 0x20, ((sum as u16) << 8 | 0x82, 0x20, 0)),
+        (0xFE, 0x20, 0x20, (0x0100, 0, 0x20)),
+        // Nothing is wanted: the first byte is the sum.
+        (0xFF, 0x20, 0, (0xFF82, 0, 0)),
+        // Too short: the last byte is the sum, and none comes after it.
+        (0xFF, 0x1E, 0x20, (0x0050, 0x1F, 1)),
+    ] {
+        let mut m = with(Model::K48, 0x0556, &[], 0);
+        let block = made::block(flag, &data[..size]);
+        m.board.tape = Some(Tape::new(&[&(block.len() as u16).to_le_bytes()[..], &block].concat()).unwrap());
+        m.quick = true;
+        (m.cpu.a, m.cpu.f, m.cpu.ix, m.cpu.sp) = (0xFF, 1, 0xA000, 0xBFF0);
+        m.cpu.set_pair(2, wants);
+        // Where it ends nothing happens any more.
+        let mut rom = made::rom(Model::K48);
+        rom[0x053F] = 0x76;
+        let mut seen = Spectrum::new(Model::K48, rom.into(), false);
+        (seen.cpu, seen.quick, seen.board.tape) = (m.cpu.clone(), true, m.board.tape.clone());
+        run(&mut seen, 1);
+        let cpu = &seen.cpu;
+        assert_eq!(((cpu.a as u16) << 8 | cpu.f as u16, cpu.ix - 0xA000, cpu.pair(2)), ends, "{flag:x} {size:x} {wants:x}");
+    }
+}
+
+#[test]
+fn whoever_reads_the_port_of_the_banks_writes_it() {
+    // IN A,(C) with BC = 7FFD, outside of the picture: FF is on the bus, which also locks it.
+    let mut m = with(Model::K128, 0x9000, &[0xED, 0x78], 0);
+    m.cpu.set_pair(0, 0x7FFD);
+    clocks(&mut m, 1);
+    assert_eq!((m.cpu.a, m.board.paging()), (0xFF, 0xFF));
+    let mut m = with(Model::K48, 0x9000, &[0xED, 0x78], 0);
+    m.cpu.set_pair(0, 0x7FFD);
+    clocks(&mut m, 1);
+    assert_eq!(m.board.paging(), 0);
+}
+
 #[test]
 fn keys_and_joysticks_arrive() {
     let s = snapshot::open(&made::z80(Model::K128, made::PROBE), false).unwrap();

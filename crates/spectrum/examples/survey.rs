@@ -1,5 +1,6 @@
-//! Runs snapshots and tapes, one after the other, and says what became of each: `survey roms=FOLDER [shots=FOLDER] [pictures=N] [press] FILE...`
-//! In the folder 48.rom has the ROM of a 48K, 128.rom both of a 128K. With `press` the fire button and some keys are held in turns. Eight run at the same time. A line for each: the machine, colours in the last picture,
+//! Runs snapshots and tapes, one after the other, and says what became of each: `survey roms=FOLDER [shots=FOLDER] [pictures=N] [press] [128] [type=KEYS] FILE...`
+//! In the folder 48.rom has the ROM of a 48K, 128.rom both of a 128K. With `press` the fire button and some keys are held in turns, and with `128` tapes run on that. `type` presses keys from picture 600 on, one in two
+//! seconds; `_` is Enter. Eight run at the same time. A line for each: the machine, colours in the last picture,
 //! pictures that differ, whether it can be heard, time for a picture, and what is wrong.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +25,7 @@ fn typed(model: Model, i: usize) -> Matrix {
     keys
 }
 
-fn run(file: &str, roms: &Roms, shots: Option<&str>, pictures: usize, press: bool) -> (String, Vec<String>) {
+fn run(file: &str, roms: &Roms, shots: Option<&str>, pictures: usize, press: bool, large: bool, types: &str) -> (String, Vec<String>) {
     let name = std::path::Path::new(file).file_stem().unwrap().to_string_lossy().into_owned();
     let data = std::fs::read(file).expect("a file");
     let ending = file.rsplit('.').next().unwrap().to_lowercase();
@@ -41,7 +42,7 @@ fn run(file: &str, roms: &Roms, shots: Option<&str>, pictures: usize, press: boo
         },
         _ => match Tape::new(&data) {
             Ok(tape) => {
-                let model = tape.wants.unwrap_or(Model::K48);
+                let model = if large { Model::K128 } else { tape.wants.unwrap_or(Model::K48) };
                 let mut machine = Spectrum::new(model, rom(model), false);
                 (machine.board.tape, machine.quick) = (Some(tape), true);
                 (machine, true, vec![format!("{model:?}")])
@@ -56,6 +57,8 @@ fn run(file: &str, roms: &Roms, shots: Option<&str>, pictures: usize, press: boo
         let mut hold = Hold { keys: Matrix::default(), kempston: Some(0) };
         if is_tape && i < 300 {
             hold.keys = typed(machine.board.model(), i);
+        } else if let Some(c) = i.checked_sub(600).filter(|i| i % 100 < 6).and_then(|i| types.chars().nth(i / 100)) {
+            hold.keys.press_all(&[if c == '_' { ENTER } else { c }]);
         } else if press {
             hold.kempston = Some([0, stick::FIRE, 0, stick::RIGHT, stick::FIRE, stick::LEFT, stick::UP, stick::DOWN][i / 15 % 8]);
             let keys: [&[char]; 12] = [&[], &[' '], &[], &[ENTER], &[], &['1'], &[], &['s'], &[], &['0'], &[], &['5']];
@@ -94,13 +97,15 @@ fn run(file: &str, roms: &Roms, shots: Option<&str>, pictures: usize, press: boo
 }
 
 fn main() {
-    let (mut shots, mut pictures, mut press, mut files, mut roms) = (None, 600, false, Vec::new(), None);
+    let (mut shots, mut pictures, mut press, mut large, mut files, mut roms, mut types) = (None, 600, false, false, Vec::new(), None, String::new());
     for word in std::env::args().skip(1) {
         match word.split_once('=') {
             Some(("roms", folder)) => roms = Some(["48.rom", "128.rom"].map(|n| Arc::from(std::fs::read(format!("{folder}/{n}")).expect("a ROM")))),
             Some(("shots", folder)) => shots = Some(folder.to_string()),
+            Some(("type", keys)) => types = keys.to_string(),
             Some(("pictures", n)) => pictures = n.parse().expect("a number"),
             _ if word == "press" => press = true,
+            _ if word == "128" => large = true,
             _ => files.push(word),
         }
     }
@@ -110,7 +115,7 @@ fn main() {
         for _ in 0..8 {
             scope.spawn(|| {
                 while let Some(file) = files.get(next.fetch_add(1, Relaxed)) {
-                    let (line, kinds) = run(file, &roms, shots.as_deref(), pictures, press);
+                    let (line, kinds) = run(file, &roms, shots.as_deref(), pictures, press, large, &types);
                     println!("{line}");
                     let mut counts = counts.lock().unwrap();
                     kinds.into_iter().for_each(|k| *counts.entry(k).or_insert(0) += 1);

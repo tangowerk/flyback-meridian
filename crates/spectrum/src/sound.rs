@@ -6,10 +6,10 @@ use flyback_ay::steps::Steps;
 
 use crate::state::{Keep, Keeper};
 
-/// The 16 levels of an AY-3-8912 as they were measured (Matthew Westcott, comp.sys.sinclair, December 2001): not as far apart as the data sheet says. One voice at its
+/// The 16 levels of an AY-3-8912 as they were measured (Matthew Westcott, comp.sys.sinclair, December 2001, as Russell Marks made them fit what a Spectrum does behind the chip): not as far apart as the data sheet says. One voice at its
 /// loudest is a bit less than the square wave of a 48K.
 pub const LOUD: [i32; 16] = {
-    const MEASURED: [i32; 16] = [0, 137, 205, 291, 424, 618, 847, 1369, 1691, 2647, 3527, 4499, 5704, 6873, 8482, 10000];
+    const MEASURED: [i32; 16] = [0, 137, 205, 291, 423, 618, 847, 1369, 1691, 2647, 3527, 4499, 5704, 6873, 8482, 10000];
     let (mut all, mut i) = ([0; 16], 0);
     while i < 16 {
         all[i] = MEASURED[i] * 7 / 10;

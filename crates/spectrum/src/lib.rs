@@ -345,7 +345,22 @@ impl Board {
         if self.model == Model::K128 && port & 0xC002 == 0xC000 {
             return self.psg.read(0xFF);
         }
-        fetched(self.timing, at).map_or(0xFF, |from| self.ram[self.shown() * PAGE + from])
+        let value = fetched(self.timing, at).map_or(0xFF, |from| self.ram[self.shown() * PAGE + from]);
+        // The one for the banks doesn't look whether somebody reads or writes: it takes what is on the bus.
+        if self.model == Model::K128 && port & 0x8002 == 0 {
+            self.choose_banks(value);
+        }
+        value
+    }
+
+    /// Until somebody locks it.
+    fn choose_banks(&mut self, value: u8) {
+        if self.paging & 0x20 == 0 {
+            if (self.paging ^ value) & 8 != 0 {
+                self.draw_to(self.now);
+            }
+            self.page(value);
+        }
     }
 
     fn write_port(&mut self, port: u16, value: u8) {
@@ -365,12 +380,7 @@ impl Board {
             return;
         }
         match port >> 14 {
-            0 | 1 if self.paging & 0x20 == 0 => {
-                if (self.paging ^ value) & 8 != 0 {
-                    self.draw_to(self.now);
-                }
-                self.page(value);
-            }
+            0 | 1 => self.choose_banks(value),
             3 => self.psg.choose(value),
             2 => {
                 self.hear_to(self.now);
@@ -554,31 +564,35 @@ impl Spectrum {
         let model = board.model;
         let Some(block) = board.tape.as_mut().and_then(|t| t.whole_block(model)).map(Vec::from) else { return false };
         let cpu = &mut self.cpu;
-        let (flag, loads, wanted) = (cpu.a, cpu.f & flyback_z80::C != 0, cpu.pair(2));
+        let (flag, loads, mut left, mut sum) = (cpu.a, cpu.f & flyback_z80::C != 0, cpu.pair(2), 0);
+        // What the ROM leaves in A and the flags: of an XOR that isn't 0, of the time that is up, or of the sum compared with 1, which only 0 is below.
+        let differs = |by: u8| (by, by & 0xA8 | if by.count_ones() % 2 == 0 { flyback_z80::P } else { 0 });
+        const LATE: (u8, u8) = (0, 0x50);
+        let mut is_first = true;
         let mut bytes = block.iter().copied();
-        let mut is_good = bytes.next() == Some(flag);
-        let (mut sum, mut left) = (flag, wanted);
-        while is_good && left > 0 {
-            let Some(b) = bytes.next() else {
-                is_good = false;
-                break;
-            };
+        (cpu.a, cpu.f) = loop {
+            let Some(b) = bytes.next() else { break LATE };
+            sum ^= b;
+            if left == 0 {
+                let less = sum.wrapping_sub(1);
+                break (sum, less & 0x80 | (less == 0) as u8 * 0x40 | (sum & 15 == 0) as u8 * 0x10 | (sum == 0x80) as u8 * flyback_z80::P | 2 | (sum == 0) as u8 * flyback_z80::C);
+            }
+            if is_first {
+                is_first = false;
+                if b != flag {
+                    break differs(b ^ flag);
+                }
+                continue;
+            }
             if loads {
                 board.poke(cpu.ix, b);
             } else if board.peek(cpu.ix) != b {
-                is_good = false;
-                break;
+                break differs(board.peek(cpu.ix) ^ b);
             }
-            (sum, left, cpu.ix) = (sum ^ b, left - 1, cpu.ix.wrapping_add(1));
-        }
-        if is_good {
-            // The last byte is the sum of all others.
-            is_good = bytes.next().is_some_and(|b| b == sum);
-            sum = 0;
-        }
+            (left, cpu.ix) = (left - 1, cpu.ix.wrapping_add(1));
+        };
         cpu.set_pair(2, left);
-        (cpu.a, cpu.r[4]) = (sum, sum);
-        cpu.f = if is_good { flyback_z80::C } else { 0 };
+        cpu.r[4] = sum;
         cpu.pc = LOADED;
         true
     }
