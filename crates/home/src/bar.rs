@@ -145,6 +145,10 @@ pub enum Wish {
     Try(&'static str),
     /// The picture goes where the settings have it now.
     Place,
+    /// It starts again, with this one of `OUTPUTS`, with this one of `CLOCKS` on trial, or with the kernel before on trial.
+    Output(&'static str),
+    Clock(&'static str),
+    Previous,
 }
 
 /// An app that can be started, or wants a file.

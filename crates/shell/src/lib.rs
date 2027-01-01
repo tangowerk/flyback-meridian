@@ -68,6 +68,7 @@ mod query;
 mod rare;
 mod regex;
 mod sed;
+mod settings;
 mod texts;
 mod safe;
 mod scp;
@@ -119,6 +120,7 @@ use work::{Ctx, Port, Res, Target, pause};
 pub use aside::{MOST as MOST_ASIDE, Seat, Standing, next as next_seat};
 pub use keys::{Button, Key, Keyboard, Layout};
 pub use flyback_tty::{MouseAct, MouseButton};
+pub use marks::MOST as MOST_PASTED;
 pub use text::size;
 pub use work::Heard;
 
@@ -228,6 +230,8 @@ pub struct Shell {
     past: Past,
     /// Lines that the card doesn't have yet.
     unwritten: String,
+    /// Came from a terminal while a command reads lines, and wasn't read yet.
+    pasted: VecDeque<char>,
     waiting: VecDeque<Waiting>,
     wants: Vec<Want>,
     /// Something to be heard.
@@ -282,6 +286,7 @@ impl Shell {
             tidy: None,
             past: Past::Unread,
             unwritten: String::new(),
+            pasted: VecDeque::new(),
             waiting: VecDeque::new(),
             wants: Vec::new(),
             event: None,
@@ -855,6 +860,7 @@ impl Shell {
         if is_next && let Some(next) = self.waiting.pop_front() {
             self.start(next);
         }
+        self.tell_pasted();
         aside::drop_lines(&self.port, world);
         self.keep(context);
         self.look(context);
@@ -1049,6 +1055,7 @@ impl Shell {
             self.port.borrow_mut().heard.done = Some(STOPPED);
         }
         self.waiting.clear();
+        self.pasted.clear();
         if let Some(job) = self.job.take() {
             if job.startup {
                 self.state.borrow_mut().started();
@@ -1571,7 +1578,7 @@ impl Shell {
 
     fn entries(&self, spot: &Spot) -> Option<&[Entry]> {
         let folder = spot.folder(&self.folder);
-        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names() && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
+        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names(self.settings) && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
     }
 
     fn lists_root(&self) -> bool {
@@ -1612,7 +1619,8 @@ impl Shell {
     /// Names of settings, and of what a line may begin with, if this is its first word.
     fn words(&self, spot: &complete::Spot) -> Vec<&str> {
         let programs = self.listing.as_ref().filter(|_| spot.is_command()).and_then(|l| l.programs.as_deref()).unwrap_or_default();
-        self.settings.iter().copied().chain(programs.iter().map(String::as_str)).collect()
+        let settings = self.settings;
+        settings.iter().copied().filter(|s| !settings::is_part(settings, s)).map(|s| -> &str { s }).chain(programs.iter().map(String::as_str)).collect()
     }
 
     /// Fetches the names that Tab and the hint need.
@@ -1637,7 +1645,7 @@ impl Shell {
         if self.entries(&spot).is_none() {
             let folder = spot.folder(&self.folder);
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
-            let (apps, names) = (spot.wants_apps(), spot.names());
+            let (apps, names) = (spot.wants_apps(), spot.names(self.settings));
             let places = spot.is_command().then(|| self.state.borrow().places());
             self.looking = Some(Box::pin(async move {
                 if let Some(names) = names {

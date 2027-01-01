@@ -341,7 +341,7 @@ fn month(year: u64, month: u64, title: &str, today: Option<u64>, sunday: bool) -
 pub async fn cal(ctx: &Ctx, words: &[&str], sunday: bool, whole: bool) -> Res<Input> {
     let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
     let today = if now == 0 { None } else { Some(flyback_home::day(zone.local(now))) };
-    let year = |w: &str| w.parse().ok().filter(|y| (1753..=9999).contains(y)).ok_or_else(|| format!("cal: {w} isn't a year from 1753 to 9999"));
+    let year = |w: &str| w.parse().ok().filter(|y| (1753..=9999).contains(y)).map_or_else(|| ctx.misused(format!("cal: {w} isn't a year from 1753 to 9999")), Ok);
     let unset = || String::from("cal: the clock isn't set. Which year? cal 2027");
     let (y, m) = match words {
         [] => today.map(|t| (t.0, (!whole).then_some(t.1))).ok_or_else(unset)?,

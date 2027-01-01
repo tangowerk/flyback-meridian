@@ -18,6 +18,19 @@ pub enum Tone {
     Beep,
 }
 
+impl Tone {
+    /// Those that go on, by their names for the shell.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let at = flyback_home::TONES.iter().position(|t| *t == name)?;
+        Some([Self::Left, Self::Right, Self::Both, Self::Sweep][at])
+    }
+
+    /// So many seconds are enough to hear all of it.
+    pub fn seconds(self) -> u32 {
+        if self == Self::Sweep { SWEEP as u32 } else { 3 }
+    }
+}
+
 /// Makes the samples of a tone.
 #[derive(Clone, Copy, Default)]
 pub struct Player {
@@ -47,6 +60,12 @@ impl Player {
             }
             None => self.left = 0,
         }
+    }
+
+    /// The same, but it ends by itself.
+    pub fn play_for(&mut self, tone: Tone, seconds: u32) {
+        self.play(Some(tone));
+        self.left = seconds * RATE as u32;
     }
 
     pub fn is_silent(&self) -> bool {

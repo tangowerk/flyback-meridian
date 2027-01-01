@@ -25,7 +25,12 @@ flyback-zip = { path = "../zip" }
 sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
+flyback-gpu = { path = "../gpu" }
+flyback-menu = { path = "../menu" }
 flyback-pc = { path = "../pc" }
 flyback-proto = { path = "../proto" }
+flyback-saver = { path = "../saver" }
+flyback-signal = { path = "../signal" }
 flyback-term = { path = "../term" }
+flyback-usb = { path = "../usb" }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

@@ -224,7 +224,10 @@ impl Page {
     /// Of the clipboard, in place of what is marked. vi takes it only where letters are typed.
     pub fn paste(&mut self, text: &str) {
         self.touched();
-        if self.naming.is_some() || self.find.is_some() {
+        if self.vi.as_ref().is_some_and(|vi| vi.line().is_some()) {
+            // Below the text, a word that is looked for.
+            text.lines().next().unwrap_or("").chars().for_each(|c| self.key(Key::Char(c), false, false, &mut String::new()));
+        } else if self.naming.is_some() || self.find.is_some() {
             text.lines().next().unwrap_or("").chars().for_each(|c| self.type_key(Key::Char(c), false, false, &mut String::new()));
         } else if self.vi.as_ref().is_some_and(|vi| !vi.types()) {
             self.note = "i first, then paste".into();

@@ -4,7 +4,7 @@
 use alloc::{boxed::Box, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::task::Poll;
 use flyback_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Nonsense, Packer, Scene, State, Step, Tiles, different, take};
-use flyback_home::{Fault, Picture, World};
+use flyback_home::{Fault, Layout, Picture, World};
 
 /// Longest piece of work in one turn: the sound of a game waits for nobody.
 const TURN_US: u64 = 400;
@@ -32,7 +32,7 @@ pub trait Stage {
         self.menu()
     }
     /// The shell's keyboard is a US one.
-    fn us(&self) -> bool;
+    fn keyboard(&self) -> Layout;
     /// Of the page on the screen, in pixels.
     fn size(&self) -> (usize, usize);
     /// Its number: another one as soon as something else is shown.
@@ -335,7 +335,7 @@ fn state(world: &mut dyn World, stage: &dyn Stage) -> State {
     let guest = world.guest();
     let games = world.opened().into_iter().map(|o| Game { id: o.id, title: o.title, folder: o.folder, front: o.front, whole: o.whole });
     State {
-        scene: stage.scene(), menu: stage.menu(), us: stage.us(), paused: stage.paused().map_or(0, ms), frozen: guest.as_ref().is_some_and(|g| g.frozen),
+        scene: stage.scene(), menu: stage.menu(), keyboard: stage.keyboard() as u8, paused: stage.paused().map_or(0, ms), frozen: guest.as_ref().is_some_and(|g| g.frozen),
         disks: disks.as_ref().map_or(0, |d| small(d.count)), drives: disks.map_or(Vec::new(), |d| d.drives.into_iter().map(|d| d.map(small)).collect()), games: games.collect(), system: guest.map_or(String::new(), |g| g.folder),
     }
 }

@@ -233,6 +233,8 @@ fn as_text() {
     assert!(all.contains("several files") && all.contains("get archive:many/a%20one.d64  3"), "{all}");
     assert_eq!(run(&mut d, "x=$(get https://archive.org/details/many/a%20one.d64); echo =$x="), "=/games/c64/a one.d64=");
     assert_eq!(run(&mut d, "get -o /home/as.is archive:two"), "saved: ~/as.is, 499");
+    d.world.put("/net/pub", Kind::Folder, b"");
+    assert_eq!(run(&mut d, "get -o /net/pub/as.is archive:two"), "saved: /net/pub/as.is, 499");
     for (line, says) in [
         ("get nothing | cat", "has nothing for nothing"), ("get archive:none", "there is no none"), ("get archive:lent", "can't be loaded"), ("get archive:astray", "it leads to evil.example"), ("get archive:wrong", "isn't what the server says"),
         ("get archive:a/../b -l", "there is no a"), ("get archive:..", "no such names"), ("get -l csdb:11", "only answers people"), ("get -s csdb -l red", "only answers people"), ("get -l https://csdb.dk/getinternalfile.php/1/red.prg", "only answers people"),

@@ -8,9 +8,9 @@ The short way is in the [README](../README.md#install).
 - **CRT**: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21) are untested.
 - **HDMI**: the port next to USB-C.
 - **Network**: gigabit ethernet with DHCP. There is no Wi-Fi. Without any network games can be put on the card in a PC.
-- **A USB keyboard**, at least to let a PC in and for DOS games, German or US. For all else a wireless remote with a USB receiver will do, too (one was tested, 1915:1025), or a controller: which ones is in
+- **A USB keyboard**, at least to let a PC in and for DOS games: German, US, British, French, Italian or Spanish. For all else a wireless remote with a USB receiver will do, too (one was tested, 1915:1025), or a controller: which ones is in
   [controller.md](controller.md). Guide, or Start and Back together, is the menu key. Two controllers are two players, whichever kinds they are.
-- **System ROMs** for the C64, the Amiga, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES needs nothing.
+- **System ROMs** for the C64, the Amiga, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES and a Super Nintendo need nothing.
 
 ## The card
 
@@ -40,6 +40,6 @@ It takes a little longer: the files get the whole card, a page tells how far tha
 After that the device tells how it is: processor, graphics chip, memory, all storage (`boot` is what it was started from, `home` where games and what you save are), keyboards, mice and controllers, and its address.
 Another key gets past that at once. And then there is [a shell](shell.md).
 
-With a keyboard plugged in it asks once which one that is, German or US; `keyboard German` and `keyboard US` change it later, or *Keyboard* on the page *System*. Whoever has only a remote or a controller, or comes over the network, isn't asked.
+With a keyboard plugged in it asks once which one that is: German, US, British, French, Italian or Spanish. `keyboard French` changes it later, or *Keyboard* on the page *System*. Whoever has only a remote or a controller, or comes over the network, isn't asked.
 
 Put games on the card after this first start: before it there is room for about 16 MB only.

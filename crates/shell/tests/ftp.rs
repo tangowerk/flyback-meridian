@@ -48,6 +48,17 @@ fn in_one_line() {
 }
 
 #[test]
+fn onto_a_share() {
+    let (servers, mut d) = (Servers::start(), desk(80));
+    d.world.put("/net", Kind::Folder, b"");
+    d.world.put("/net/pub", Kind::Folder, b"");
+    let at = format!("ftp://192.168.7.9:{}", servers.port("ftp"));
+    let said = run(&mut d, &format!("cd /net/pub; ftp {at}/pub/big.bin"));
+    assert!(said.starts_with("big.bin, 0.9M, ") && d.world.nodes["/net/pub/big.bin"].data == big(), "{said}");
+    assert!(!d.world.has("/net/pub/big.bin.part"));
+}
+
+#[test]
 fn line_that_breaks() {
     let (servers, mut d) = (Servers::start(), desk(80));
     let at = format!("ftp://192.168.7.9:{}", servers.port("ftp"));

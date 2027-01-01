@@ -146,6 +146,62 @@ fn what_it_may_not_read() {
     }
 }
 
+/// A new file gets its name once it is whole: one that was written for that just now, or for `ftp` a part. No other file gets another name that way.
+#[test]
+fn what_gets_a_name() {
+    let (ed, patch, cpio) = ("printf p | ed -s new", "patch < a.txt", "ls | cpio -o -F /home/new");
+    let old = ["/home/diary.txt", "/home/new.new~", "/home/diary.txt.new~", "/home/diary.txt.part", "/home/autoexec.sh.part", "/home/autoexec.sh.new~"];
+    let all = |line: &str, asks_for: Vec<Ask>| {
+        let mut d = desk();
+        d.world.put("/net/pub", Kind::Folder, b"");
+        for path in old {
+            d.world.put(path, Kind::File, b"good");
+        }
+        let (_, heard) = taken(&mut d, line, asks(asks_for));
+        (d, heard.iter().map(is_done).collect::<Vec<_>>())
+    };
+    for line in [HOME[0], HOME[1], HOME[2], HOME[3], HOME[7], ed, patch, cpio] {
+        let (d, done) = all(line, vec![write("/home/new.new~", "mine"), rename("/home/new.new~", "/home/new")]);
+        assert_eq!((done, d.world.data("/home/new"), d.world.has("/home/new.new~")), (vec![true, true], "mine".into(), false), "{line}");
+        // Not one that somebody else has left there, nor what is there, nor under another name.
+        for (from, to) in [("/home/new.new~", "/home/new"), ("/home/diary.txt.new~", "/home/diary"), ("/home/diary.txt", "/home/new"), ("/home/diary.txt", "/home/diary.txt.new~")] {
+            let (d, done) = all(line, vec![rename(from, to)]);
+            assert!(!done[0] && d.world.data(from) == "good", "{line}: {from} {to}");
+        }
+        for (written, to) in [("/home/new.new~", "/home/other"), ("/home/new.new~", "/home/bin/new"), ("/home/new.new~", "/home/diary.txt"), ("/home/new", "/home/other"), ("/home/autoexec.sh.new~", "/home/autoexec.sh")] {
+            let (d, done) = all(line, vec![write(written, "evil"), rename(written, to)]);
+            assert!(done.last() == Some(&false) && d.world.data("/home/diary.txt") == "good" && d.world.data("/home/autoexec.sh") == "good", "{line}: {written} {to}");
+            assert!(!d.world.has("/home/other") && !d.world.has("/home/bin/new"), "{line}: {written} {to}");
+        }
+    }
+    for line in [HOME[0], HOME[1], HOME[2], HOME[3], HOME[7]] {
+        let (d, done) = all(line, vec![write("/net/pub/new.new~", "mine"), rename("/net/pub/new.new~", "/net/pub/new")]);
+        assert_eq!((done, d.world.data("/net/pub/new")), (vec![true, true], "mine".into()), "{line}");
+    }
+    // Who keeps only its own files, or none.
+    let (d, done) = all(HOME[4], vec![write("/home/irc.txt.new~", "mine"), rename("/home/irc.txt.new~", "/home/irc.txt"), write("/home/new.new~", "mine"), rename("/home/new.new~", "/home/new")]);
+    assert_eq!((done, d.world.has("/home/new")), (vec![true, true, false, false], false));
+    for line in [HOME[5], HOME[6]] {
+        assert_eq!(all(line, vec![write("/home/new.new~", "mine"), rename("/home/new.new~", "/home/new")]).1, [false, false], "{line}");
+    }
+    // Parts are for ftp, also those of the last time. It has always brought any of them to an end that it may write to.
+    for line in HOME {
+        let (d, done) = all(line, vec![write("/home/new.part", "mine"), rename("/home/new.part", "/home/new")]);
+        assert_eq!((done[1], d.world.has("/home/new")), (line == HOME[3], line == HOME[3]), "{line}");
+        for (from, to) in [("/home/diary.txt.part", "/home/other"), ("/home/diary.txt.part", "/home/diary.txt"), ("/home/autoexec.sh.part", "/home/autoexec.sh"), ("/home/diary.txt", "/home/diary.txt.part")] {
+            let (d, done) = all(line, vec![rename(from, to)]);
+            assert!(!done[0] && d.world.data(from) == "good" && d.world.data("/home/diary.txt") == "good" && d.world.data("/home/autoexec.sh") == "good", "{line}: {from} {to}");
+        }
+    }
+    // The line itself writes there, once something comes.
+    let mut d = desk();
+    let speaks = || says(Vec::new(), None, None, Step::Lines { rows: vec![vec![Span { ink: Ink::Normal, text: "a word".into() }]], open: false });
+    let mut talk = vec![says(Vec::new(), None, None, Step::Began(Ok(()))), speaks()];
+    talk.extend(asks(vec![write("/home/new.new~", "evil"), rename("/home/new.new~", "/home/new")]));
+    let (_, heard) = taken(&mut d, "ftp 192.168.7.9 > /home/new", talk);
+    assert!(heard.iter().filter(|a| a.0.is_some()).map(is_done).eq([true, false]) && !(d.world.has("/home/new") && d.world.data("/home/new").contains("evil")), "{heard:?}");
+}
+
 /// Folders stay where they are, whoever asks.
 #[test]
 fn folders_stay() {

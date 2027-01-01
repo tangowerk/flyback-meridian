@@ -1,7 +1,7 @@
 //! The Neo Geo of `crates/neogeo`: gets the game and the board's chips into memory, its controllers, its sound, and what its batteries keep.
 
 mod loader;
-mod sound;
+pub(crate) mod sound;
 mod values;
 
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
@@ -9,7 +9,7 @@ use core::mem::take;
 
 use flyback_neogeo::board::{Bios, Held};
 use flyback_neogeo::cart::Cart;
-use flyback_neogeo::{CLOCK, HEIGHT, NeoGeo as Core, TICKS, WIDTH};
+use flyback_neogeo::{CLOCK, HEIGHT, NeoGeo as Core, SOUND, TICKS, WIDTH};
 use flyback_term::font::{self, DOTS};
 
 use crate::state::{self, Reader};
@@ -77,7 +77,7 @@ impl NeoGeo {
         let country = game.option(System::NeoGeo, COUNTRY);
         Ok(Self {
             core: Core::new(Arc::new(Cart::default()), Arc::new(Bios::default())), loader: Some(Box::new(Loader::new(game.name, country))), progress: Progress::Starting, sum: 0, state: None, changes: changes.map(Vec::from), clock_is_set: false, fetched: 0, rate: 0,
-            resampler: Rate::default(),
+            resampler: Rate::new(SOUND),
         })
     }
 

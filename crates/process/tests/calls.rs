@@ -39,6 +39,9 @@ impl Host for Memory {
     fn room(&self) -> usize {
         self.units.iter().filter(|u| u.is_none()).count()
     }
+    fn all(&self) -> usize {
+        self.units.len()
+    }
     fn bytes(&mut self, unit: u16) -> &mut [u8] {
         self.units[unit as usize].as_mut().unwrap()
     }
@@ -462,6 +465,29 @@ fn memory_comes_when_it_is_touched() {
         at += UNIT as u64;
     }
     assert_eq!(b.p.end().unwrap(), &End { code: 137, why: Some("there is no more memory".into()) });
+}
+
+/// `sysinfo`: what all tools share, and what is left of it for this one.
+#[test]
+fn how_much_memory_there_is() {
+    let mut b = Bench::new();
+    let look = |b: &mut Bench| {
+        assert_eq!(b.ask(179, &[SPARE]), 0);
+        let all = b.m.see(SPARE, 112);
+        assert_eq!((all[0], all[104]), (5, 1));
+        [32, 40].map(|at| u64::from_le_bytes(all[at..at + 8].try_into().unwrap()) as usize / UNIT)
+    };
+    b.put(SPARE, &[7; 112]);
+    let [whole, free] = look(&mut b);
+    // Its own data that it has not touched yet is taken already.
+    assert!(whole == b.m.units.len() && free <= b.m.room() && free > b.m.room() - 32, "{whole} {free}");
+    // What it has ordered counts, touched or not, and it gets no more than that.
+    let map = |b: &mut Bench, units: usize| b.ask(222, &[0, (units * UNIT) as u64, 3, 0x22, u64::MAX, 0]);
+    assert!(map(&mut b, 20) > 0);
+    assert_eq!(look(&mut b), [whole, free - 20]);
+    assert!(map(&mut b, free - 19) == -12 && map(&mut b, free - 20) > 0);
+    assert_eq!(look(&mut b), [whole, 0]);
+    assert_eq!(b.ask(179, &[1]), -14);
 }
 
 /// What was code once, or is now, never becomes memory to write to, however its places are taken again.

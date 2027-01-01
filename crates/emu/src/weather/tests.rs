@@ -31,6 +31,7 @@ impl Outside {
             let Some(wish) = self.app.wants() else { continue };
             let told = match wish {
                 Wish::Notes => Told::Notes(self.notes.clone()),
+                Wish::Layout => Told::Layout(Default::default()),
                 Wish::Time => Told::Time { now: if self.now == 0 { 0 } else { self.now + self.pictures * MICROS as u64 / 1_000_000 }, zone: 3600 },
                 Wish::Note(text) => {
                     self.notes = text;

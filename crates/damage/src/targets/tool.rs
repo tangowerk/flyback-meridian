@@ -35,6 +35,10 @@ impl Host for Memory {
         UNITS - self.units.len()
     }
 
+    fn all(&self) -> usize {
+        UNITS
+    }
+
     fn bytes(&mut self, unit: u16) -> &mut [u8] {
         self.units.get_mut(&unit).expect("nobody's")
     }

@@ -18,4 +18,6 @@ sunset = { path = "../../vendor/sunset", features = ["alloc"] }
 [dev-dependencies]
 # The world of the shell's tests.
 flyback-package = { path = "../app" }
+flyback-menu = { path = "../menu" }
+flyback-proto = { path = "../proto" }
 sunset = { path = "../../vendor/sunset", features = ["std"] }

@@ -504,7 +504,7 @@ impl Answer for Told {
                 }
                 Told::Noise(noise)
             }
-            12 => Told::Layout(if from.byte()? == crate::Layout::Us as u8 { crate::Layout::Us } else { crate::Layout::German }),
+            12 => Told::Layout(crate::Layout::of(from.byte()?)),
             13 => Told::Words(own_text(from)?),
             14 => Told::Given { path: own_text(from)?, started: bool::get(from)? },
             15 => Told::Knows(many(from, own_text)?),

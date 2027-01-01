@@ -15,12 +15,12 @@ fn devices(which: &str) -> (Vec<Row>, Vec<Row>) {
     let card = |marks| Row::disk(Link::Sd, card_name([0x0012_3456, 0x4780_0000, 0x5343_3634, 0x0003_5344]), 64 * GB, "FAT32", Some(51 * GB), marks);
     let disk = |link, name: &str, tenths: u64, kind, free: u64, marks| Row::disk(link, name.into(), tenths * GB / 10, kind, Some(free * GB / 100), marks);
     let hand = |link, name: &str, words: &str, short| Row::hand(link, name.into(), words.into(), short);
-    let (keyboard, pad) = (functions(true, false, false), "gamepad, player 1, XInput");
+    let (keyboard, pad) = (&*functions(true, false, "German"), "gamepad, player 1, XInput");
     match which {
         "one" => (vec![card(Marks { boot: true, home: true, locked: false })], vec![hand(Link::Usb2, "Apple Magic Keyboard", keyboard, "keyboard")]),
         "usual" => (
             vec![card(boot), disk(Link::Usb3, "Samsung PSSD T7", 20_000, "exFAT", 120_000, home)],
-            vec![hand(Link::Receiver, "Logitech USB Receiver", functions(true, true, false), "keyboard"), hand(Link::Usb2, "8BitDo Ultimate 2C Wireless Controller", pad, "player 1")],
+            vec![hand(Link::Receiver, "Logitech USB Receiver", &functions(true, true, "Italian"), "keyboard"), hand(Link::Usb2, "8BitDo Ultimate 2C Wireless Controller", pad, "player 1")],
         ),
         "none" => (vec![Row::refused(Link::Sd, String::new(), 0, "", "no card")], vec![Row::refused(Link::None, String::new(), 0, "", "no keyboard")]),
         _ => (
@@ -29,7 +29,7 @@ fn devices(which: &str) -> (Vec<Row>, Vec<Row>) {
                 Row::refused(Link::Usb2, "Kingston DataTraveler 3.0".into(), 16 * GB, "NTFS", "can't be read yet"),
             ],
             vec![
-                hand(Link::Usb2, "Cherry GmbH CHERRY Corded Device", keyboard, "keyboard"), hand(Link::Receiver, "Logitech USB Receiver", functions(false, true, false), "mouse"),
+                hand(Link::Usb2, "Cherry GmbH CHERRY Corded Device", keyboard, "keyboard"), hand(Link::Receiver, "Logitech USB Receiver", &functions(false, true, ""), "mouse"),
                 hand(Link::Usb2, "8BitDo Ultimate 2C Wireless Controller", pad, "player 1"), hand(Link::Bluetooth, "Xbox Wireless Controller", "paired, not connected", "paired"),
             ],
         ),
