@@ -229,21 +229,25 @@ fn translated<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
             c.blocks.plain(&o)(c, o)
         }
         FOLLOW => {
-            let (linear, from) = (c.linear(), c.current_block());
+            // Near the end of its segment code comes here without having looked for a way.
+            let (linear, from, has_way) = (c.linear(), c.current_block(), !c.near_end());
             match c.following() {
                 Some(next) => {
                     let to = c.current_block();
-                    c.blocks.go_on(back.at as usize, linear, c.flat, from, to);
+                    if has_way {
+                        c.blocks.go_on(back.at as usize, linear, c.flat, from, to);
+                    }
                     next.go(c)
                 }
                 None => {
                     if c.count < c.chain
-                        && !c.near_end()
                         && let Some(to) = c.find(false)
                     {
                         // Not one of the last two: whoever comes here again finds it at once.
                         c.blocks.link(c.current_block(), linear, to);
-                        c.blocks.go_on(back.at as usize, linear, c.flat, from, to);
+                        if has_way {
+                            c.blocks.go_on(back.at as usize, linear, c.flat, from, to);
+                        }
                     }
                     Some(())
                 }

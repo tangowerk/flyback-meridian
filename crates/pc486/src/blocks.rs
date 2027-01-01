@@ -95,7 +95,7 @@ impl<B: Bus> Step<B> {
 const MOST: usize = 40;
 /// And no block goes on over such a border: long loops that are entered anywhere have the same blocks soon after.
 const BORDER: u32 = 128;
-/// So near the end of a segment instructions run one by one.
+/// So near the end of a segment a block may go over it: there each is looked at.
 pub(crate) const NEAR_END: u32 = BORDER + decode::LONGEST as u32;
 const OPS: usize = 1 << 16;
 const BLOCKS: usize = 1 << 14;
@@ -357,6 +357,13 @@ impl<B: Bus> Blocks<B> {
 
     pub fn page_has_code(&self, page: u32) -> bool {
         self.pages.get(page as usize).is_some_and(|p| *p != 0)
+    }
+
+    /// How long it is, up to the instruction that ends it now.
+    #[inline(never)]
+    fn bytes_of(&self, at: u32) -> u32 {
+        let b = &self.blocks[at as usize];
+        self.ops[b.first as usize + b.count as usize - 1].next as u32
     }
 
     /// Nothing was decoded from these bytes, up to 8. False if that isn't easy to tell.
@@ -645,14 +652,14 @@ impl<B: Bus> Cpu<B> {
         let linear = cs.base.wrapping_add(self.eip);
         let kind = cs.big() as u32 | (self.user as u32) << 1;
         let was = self.blocks.places[Blocks::<B>::place(linear)];
-        if !single && (was.linear, was.kind, was.epoch) == (linear, kind, self.blocks.epoch) && self.blocks.blocks[was.block as usize].key != DEAD {
+        if !single && (was.linear, was.kind, was.epoch) == (linear, kind, self.blocks.epoch) && self.blocks.blocks[was.block as usize].key != DEAD && self.fits(was.block) {
             return Some(was.block);
         }
-        let limit = cs.limit;
         let at = self.find_block(cs.big(), linear, single)?;
         // Over the end of the segment, or around it. The block may have been made for another one.
-        if single && self.eip as u64 + self.blocks.blocks[at as usize].len as u64 - 1 > limit as u64 {
-            return self.gp(0);
+        if !self.fits(at) {
+            // Up to there its instructions run one by one.
+            return if single { self.gp(0) } else { self.find(true) };
         }
         if !single {
             self.blocks.places[Blocks::<B>::place(linear)] = Place { linear, kind, epoch: self.blocks.epoch, block: at };
@@ -711,6 +718,10 @@ impl<B: Bus> Cpu<B> {
                 decoded = decode::decode(&bytes, big, 0);
             }
             let Decoded::Op(op, ends) = decoded else {
+                if count > 0 {
+                    // What is before it runs first.
+                    break;
+                }
                 // Longer than any may be.
                 return self.gp(0);
             };
@@ -741,7 +752,13 @@ impl<B: Bus> Cpu<B> {
         self.blocks.add(Block { key, single, first: first as u32, ops: ops as u16, count, whole: count, len: len as u16, second, neighbours: [NONE; 2], same: NONE, links: [(0, NONE); 2], epoch: self.blocks.epoch, changes: 0 })
     }
 
-    /// So near the end of the code segment that a block might go over it: there instructions run one by one, and each is looked at.
+    /// Whether all of this block, which begins at EIP, is in the code segment.
+    #[inline(always)]
+    pub(crate) fn fits(&self, block: u32) -> bool {
+        !self.near_end() || self.eip as u64 + self.blocks.bytes_of(block) as u64 - 1 <= self.seg[CS].limit as u64
+    }
+
+    /// So near the end of the code segment that a block might go over it.
     #[inline(always)]
     pub(crate) fn near_end(&self) -> bool {
         self.eip.saturating_add(NEAR_END) > self.seg[CS].limit
@@ -759,7 +776,7 @@ impl<B: Bus> Cpu<B> {
     /// Its first instruction. The block counts as begun.
     #[inline(always)]
     pub(crate) fn following(&mut self) -> Option<Step<B>> {
-        if self.count >= self.chain || self.near_end() {
+        if self.count >= self.chain {
             return None;
         }
         let linear = self.linear();
@@ -767,6 +784,9 @@ impl<B: Bus> Cpu<B> {
         let b = blocks.blocks.get(blocks.current.get() as usize)?;
         let to = if b.links[0].0 == linear { b.links[0].1 } else if b.links[1].0 == linear { b.links[1].1 } else { return None };
         let next = blocks.blocks.get(to as usize)?;
+        if !self.fits(to) {
+            return None;
+        }
         let first = blocks.ops.get(next.first as usize)?;
         if b.epoch != blocks.epoch || next.key == DEAD {
             return None;

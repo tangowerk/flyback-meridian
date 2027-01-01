@@ -372,7 +372,7 @@ impl<B: Bus> Cpu<B> {
     /// From block to block, until something has to be looked at.
     fn go<const ONE: bool>(&mut self) {
         // An interrupt comes between two blocks: only if one waits already, the next instruction has to be alone.
-        let single = self.shadow && self.intr || self.flags.trap() || self.near_end();
+        let single = self.shadow && self.intr || self.flags.trap();
         self.shadow = false;
         let trap = self.flags.trap();
         let Some(mut at) = self.find(single) else { return self.no_code() };
@@ -395,12 +395,12 @@ impl<B: Bus> Cpu<B> {
                 }
                 return;
             }
-            if ONE || self.count >= self.until || self.intr && self.flags.interrupts() || self.near_end() {
+            if ONE || self.count >= self.until || self.intr && self.flags.interrupts() {
                 return;
             }
             at = self.current_block();
             let linear = self.seg[CS].base.wrapping_add(self.eip);
-            at = match self.blocks.linked(at, linear) {
+            at = match self.blocks.linked(at, linear).filter(|next| self.fits(*next)) {
                 Some(next) => next,
                 None => match self.find(false) {
                     Some(next) => {
