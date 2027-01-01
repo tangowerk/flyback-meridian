@@ -10258,7 +10258,7 @@ subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 make_key("other")
 make_key("test")
-os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
+os.environ["FLYBACK_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
@@ -10311,7 +10311,7 @@ except BlockingIOError:
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.process_cpu_count() or 1)) as pool:
     tests = [pool.submit(attempt, test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
-del os.environ["LUNEO_BEAM_UPDATE_PUB"]
+del os.environ["FLYBACK_UPDATE_PUB"]
 # Before the last build, which may fail, too.
 for e in failed:
     traceback.print_exception(e)

@@ -14,7 +14,7 @@ The short way is in the [README](../README.md#install).
 
 ## The card
 
-Get `luneo-beam.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it and write `luneo-beam.img` to the SD card, with the Raspberry Pi Imager ("Use custom") or `dd`.
+Get `flyback.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it and write `flyback.img` to the SD card, with the Raspberry Pi Imager ("Use custom") or `dd`.
 This deletes everything on the card. [Formatting a card yourself](storage.md#the-sd-card) works, too.
 
 ## CRT or HDMI

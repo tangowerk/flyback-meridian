@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn reads_what_the_docs_say() {
-        let lines = read(include_str!("../../../docs/demo.beamscript")).unwrap();
+        let lines = read(include_str!("../../../docs/demo.script")).unwrap();
         assert!(lines.len() > 10);
         let one = |line: &str| read(line).map(|l| l[0].action.clone());
         assert_eq!(one("until game pac man within 12"), Ok(Action::Until(Until::Game(Some("pac man".into())), 12.0)));

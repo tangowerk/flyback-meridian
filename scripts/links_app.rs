@@ -1,4 +1,4 @@
-//! An app that takes words and links and hands files to Beam: qemu-test.py and app_test.py build it over the folder that `beam-app new` makes, with
+//! An app that takes words and links and hands files to Beam: qemu-test.py and app_test.py build it over the folder that `flyback-app new` makes, with
 //! `opens: http https` and `uses: give colours` in its app.txt. It shows how that goes together, too.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 

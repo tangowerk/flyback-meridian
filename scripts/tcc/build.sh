@@ -45,7 +45,7 @@ if [ ! -d "$work/src/.git" ]; then
     git clone -q "$from" "$work/src"
 fi
 git -C "$work/src" checkout -qf "$commit"
-git -C "$work/src" apply "$PWD/scripts/tcc/beam.patch"
+git -C "$work/src" apply "$PWD/scripts/tcc/flyback.patch"
 
 rm -rf "$card" "$work/made"
 mkdir -p "$card/home/bin" "$own/include" "$own/lib" "$own/licences" "$work/made"
@@ -99,14 +99,14 @@ for name in m pthread rt; do printf '!<arch>\n' > "$own/lib/lib$name.a"; done
 
 # The source: TinyCC as it was, what is changed in it, and what builds it. The same each time.
 rm -rf "$work/source"
-mkdir -p "$work/source/tinycc-for-beam"
-git -C "$work/src" archive --format=tar --prefix=tinycc-for-beam/tinycc/ "$commit" | tar -xf - -C "$work/source"
-cp scripts/tcc/beam.patch scripts/tcc/build.sh scripts/tcc/atomic.c "$work/source/tinycc-for-beam/"
-cat > "$work/source/tinycc-for-beam/README.txt" <<END
+mkdir -p "$work/source/tinycc-for-flyback"
+git -C "$work/src" archive --format=tar --prefix=tinycc-for-flyback/tinycc/ "$commit" | tar -xf - -C "$work/source"
+cp scripts/tcc/flyback.patch scripts/tcc/build.sh scripts/tcc/atomic.c "$work/source/tinycc-for-flyback/"
+cat > "$work/source/tinycc-for-flyback/README.txt" <<END
 The source of the C compiler tcc on the card image of luneo-beam: TinyCC, $from,
 commit $commit, under the LGPL-2.1-or-later (tinycc/COPYING).
-beam.patch is what is changed in it, atomic.c is there instead of tinycc/lib/atomic.S, build.sh how it was built: scripts/tcc/build.sh in https://github.com/tangowerk/luneo-beam,
+flyback.patch is what is changed in it, atomic.c is there instead of tinycc/lib/atomic.S, build.sh how it was built: scripts/tcc/build.sh in https://github.com/tangowerk/luneo-beam,
 where it finds what else it needs. The C library beside it on the card is musl $musl_version (MIT), https://musl.libc.org, unchanged.
 END
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C "$work/source" tinycc-for-beam | gzip -n -9 > "$work/tinycc-source.tar.gz"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C "$work/source" tinycc-for-flyback | gzip -n -9 > "$work/tinycc-source.tar.gz"
 du -sh "$card" | cut -f1

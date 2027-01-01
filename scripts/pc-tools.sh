@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds flyback, the program for a PC (crates/tool), for any Linux, static, with the licenses of what is in it: scripts/pc-tools.sh DIR
-# makes DIR/beam-tools-x86_64-linux.tar.gz and DIR/beam-tools-aarch64-linux.tar.gz.
+# makes DIR/flyback-tools-x86_64-linux.tar.gz and DIR/flyback-tools-aarch64-linux.tar.gz.
 # Needs the targets x86_64-unknown-linux-musl and aarch64-unknown-linux-musl of Rust, and no compiler for C: Rust brings musl and a linker.
 set -eu
 out=$(realpath -m "${1:?output directory}")
@@ -13,7 +13,7 @@ export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="$flags" CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="$flags"
 for cpu in x86_64 aarch64; do
     cargo build --quiet --release --locked --target $cpu-unknown-linux-musl --target-dir target -p flyback-tool
-    name=beam-tools-$cpu-linux
+    name=flyback-tools-$cpu-linux
     dir=target/pc-tools/$name
     rm -rf "$dir"
     mkdir "$dir"

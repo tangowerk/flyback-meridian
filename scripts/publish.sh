@@ -1,5 +1,5 @@
 #!/bin/sh
-# Signs the kernel and the apps of a release that CI has left as a draft, adds them as luneo-beam.update and NAME.app.update and publishes the release:
+# Signs the kernel and the apps of a release that CI has left as a draft, adds them as flyback.update and NAME.app.update and publishes the release:
 # scripts/publish.sh vX.Y.Z. The secret key never leaves this computer.
 set -eu
 cd "$(dirname "$0")/.."
@@ -20,7 +20,7 @@ apps=target/apps-$tag
 rm -rf "$apps"
 python3 -m zipfile -e "$dir/apps.zip" "$apps"
 [ "$(cd "$apps" && ls)" = "$(cargo run --quiet --release --package flyback-tool -- update apps | sort | sed 's/$/.app/')" ] || { echo "apps.zip has other apps than this version" >&2; exit 1; }
-cargo run --quiet --release --package flyback-tool -- update pack --key "$key" "$dir/luneo-beam.update" --kernel "$dir/kernel8.img"
+cargo run --quiet --release --package flyback-tool -- update pack --key "$key" "$dir/flyback.update" --kernel "$dir/kernel8.img"
 for app in "$apps"/*.app; do
     cargo run --quiet --release --package flyback-tool -- update pack --key "$key" "$dir/${app##*/}.update" --app "$app"
 done

@@ -135,7 +135,7 @@ fn picture(folder: &Path) -> Result<Vec<u8>> {
         }
         return Ok(small(&picture.pixels.iter().map(|[r, g, b]| u32::from_be_bytes([0, *r, *g, *b])).collect::<Vec<_>>(), picture.width));
     }
-    let to = std::env::temp_dir().join(format!("beam-app-{}", std::process::id()));
+    let to = std::env::temp_dir().join(format!("flyback-app-{}", std::process::id()));
     let n = PICTURE_AT.to_string();
     let done = cargo(folder).args(["run", "--quiet", "--release", "--", "--shots"]).arg(&to).arg(&n).stdin(std::process::Stdio::null()).status()?;
     let made = read_ppm(&to.join(format!("{n}.ppm")));

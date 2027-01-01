@@ -8,7 +8,7 @@ publish = false
 # The release that this folder comes from. A version that isn't released yet has no such tag: then { path = "..." } with crates/flyback-app of its source.
 flyback-app = { git = "https://github.com/tangowerk/luneo-beam", tag = "v0.2.0" }
 
-# For the Pi: small, and with all of beam-app looked at together.
+# For the Pi: small, and with all of flyback-app looked at together.
 [profile.release]
 opt-level = "s"
 lto = "fat"

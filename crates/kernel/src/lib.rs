@@ -137,7 +137,7 @@ extern "C" fn main(tree: usize) -> ! {
     });
     // A kernel for a test in RAM may have another output than the card says.
     #[cfg(feature = "test-keys")]
-    let output = option_env!("LUNEO_BEAM_OUTPUT").and_then(Output::from_name).or(output);
+    let output = option_env!("FLYBACK_OUTPUT").and_then(Output::from_name).or(output);
     let said = Said { output, start: first, chosen: settings.start.and_then(Mode::from_name) };
     let (chosen, mut mode) = choose(said, found);
     println!("output {chosen}: {found:?} on the pins, {said:?}");

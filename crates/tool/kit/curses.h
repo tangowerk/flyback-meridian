@@ -3,8 +3,8 @@
 
    SPDX-License-Identifier: MIT-0
    Copyright 2026 tangowerk. Do with it whatever you like. */
-#ifndef BEAM_CURSES_H
-#define BEAM_CURSES_H
+#ifndef FLYBACK_CURSES_H
+#define FLYBACK_CURSES_H
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define BEAM_CURSES 1
+#define FLYBACK_CURSES 1
 #ifndef TRUE
 #define TRUE 1
 #define FALSE 0
@@ -25,10 +25,10 @@ extern "C" {
 /* A letter (21 bits), its pair of colours (6) and how it looks (5). */
 typedef unsigned int chtype;
 typedef unsigned int attr_t;
-typedef struct beam_window WINDOW;
-typedef struct beam_screen SCREEN;
+typedef struct flyback_window WINDOW;
+typedef struct flyback_screen SCREEN;
 
-struct beam_window {
+struct flyback_window {
     int _cury, _curx, _maxy, _maxx, _begy, _begx;
     attr_t _attrs;
     chtype _bkgd;
@@ -223,20 +223,20 @@ int wgetch(WINDOW *w), ungetch(int key), wgetnstr(WINDOW *w, char *text, int n);
 #define setscrreg(t, b) wsetscrreg(stdscr, t, b)
 #define scrl(n) wscrl(stdscr, n)
 
-#define BEAM_AT(w, y, x, does) (wmove(w, y, x) == ERR ? ERR : (does))
-#define mvwaddch(w, y, x, c) BEAM_AT(w, y, x, waddch(w, c))
-#define mvwaddstr(w, y, x, s) BEAM_AT(w, y, x, waddnstr(w, s, -1))
-#define mvwaddnstr(w, y, x, s, n) BEAM_AT(w, y, x, waddnstr(w, s, n))
-#define mvwinsch(w, y, x, c) BEAM_AT(w, y, x, winsch(w, c))
-#define mvwdelch(w, y, x) BEAM_AT(w, y, x, wdelch(w))
+#define FLYBACK_AT(w, y, x, does) (wmove(w, y, x) == ERR ? ERR : (does))
+#define mvwaddch(w, y, x, c) FLYBACK_AT(w, y, x, waddch(w, c))
+#define mvwaddstr(w, y, x, s) FLYBACK_AT(w, y, x, waddnstr(w, s, -1))
+#define mvwaddnstr(w, y, x, s, n) FLYBACK_AT(w, y, x, waddnstr(w, s, n))
+#define mvwinsch(w, y, x, c) FLYBACK_AT(w, y, x, winsch(w, c))
+#define mvwdelch(w, y, x) FLYBACK_AT(w, y, x, wdelch(w))
 #define mvwinch(w, y, x) (wmove(w, y, x) == ERR ? (chtype)ERR : winch(w))
-#define mvwinnstr(w, y, x, s, n) BEAM_AT(w, y, x, winnstr(w, s, n))
-#define mvwgetch(w, y, x) BEAM_AT(w, y, x, wgetch(w))
-#define mvwgetstr(w, y, x, s) BEAM_AT(w, y, x, wgetnstr(w, s, -1))
-#define mvwgetnstr(w, y, x, s, n) BEAM_AT(w, y, x, wgetnstr(w, s, n))
-#define mvwhline(w, y, x, c, n) BEAM_AT(w, y, x, whline(w, c, n))
-#define mvwvline(w, y, x, c, n) BEAM_AT(w, y, x, wvline(w, c, n))
-#define mvwchgat(w, y, x, n, a, pair, none) BEAM_AT(w, y, x, wchgat(w, n, a, pair, none))
+#define mvwinnstr(w, y, x, s, n) FLYBACK_AT(w, y, x, winnstr(w, s, n))
+#define mvwgetch(w, y, x) FLYBACK_AT(w, y, x, wgetch(w))
+#define mvwgetstr(w, y, x, s) FLYBACK_AT(w, y, x, wgetnstr(w, s, -1))
+#define mvwgetnstr(w, y, x, s, n) FLYBACK_AT(w, y, x, wgetnstr(w, s, n))
+#define mvwhline(w, y, x, c, n) FLYBACK_AT(w, y, x, whline(w, c, n))
+#define mvwvline(w, y, x, c, n) FLYBACK_AT(w, y, x, wvline(w, c, n))
+#define mvwchgat(w, y, x, n, a, pair, none) FLYBACK_AT(w, y, x, wchgat(w, n, a, pair, none))
 #define mvaddch(y, x, c) mvwaddch(stdscr, y, x, c)
 #define mvaddstr(y, x, s) mvwaddstr(stdscr, y, x, s)
 #define mvaddnstr(y, x, s, n) mvwaddnstr(stdscr, y, x, s, n)

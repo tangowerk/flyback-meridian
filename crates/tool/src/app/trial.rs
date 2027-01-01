@@ -200,7 +200,7 @@ pub fn run(parts: &Parts, plan: &Plan, numbers: &[u32]) -> Result<Ran> {
         pieces.push((constants, parts.constants, parts.constants.len(), 4));
     }
     pieces.push((data, parts.data, BASE + ROOM - data, 6));
-    let file = std::env::temp_dir().join(format!("beam-app-{}.elf", std::process::id()));
+    let file = std::env::temp_dir().join(format!("flyback-app-{}.elf", std::process::id()));
     std::fs::write(&file, linux(AT, &pieces))?;
     std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     let said = listen(Command::new(QEMU).args(["-cpu", "cortex-a72"]).arg(&file));

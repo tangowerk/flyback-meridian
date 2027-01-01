@@ -52,7 +52,7 @@ if [ "${1-}" = --check ]; then
         sed -i "s/^lto = .*/lto = \"$(sed -n 's/^lto = "\(.*\)"/\1/p' crates/$of/Cargo.toml)\"/" "$raw/$of.toml"
     done
     for of in "" kernel $apps; do
-        LUNEO_BEAM_PROFILE=${of:+$PWD/$(folder "$of")/$of.profdata} scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$(settings "$of")" \
+        FLYBACK_PROFILE=${of:+$PWD/$(folder "$of")/$of.profdata} scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$(settings "$of")" \
             2> "$raw/says.txt" || { cat "$raw/says.txt" >&2; exit 1; }
         program check
         qemu-aarch64 -cpu cortex-a72 "$build/check" $(words "$of") "$@" > "$raw/sums$of.txt"
@@ -65,7 +65,7 @@ if [ "${1-}" = --check ]; then
 fi
 # RUSTC_BOOTSTRAP only for no-profiler-runtime: there is none for this target, that of Linux is linked to it.
 for of in kernel apps; do
-    RUSTC_BOOTSTRAP=1 LUNEO_BEAM_PROFILE= LUNEO_BEAM_FLAGS="-C profile-generate=$raw -Z no-profiler-runtime" scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$(settings $of)"
+    RUSTC_BOOTSTRAP=1 FLYBACK_PROFILE= FLYBACK_FLAGS="-C profile-generate=$raw -Z no-profiler-runtime" scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$(settings $of)"
     program "train-$of" "-u __llvm_profile_runtime"
 done
 version=$(rustc --version)
@@ -92,6 +92,6 @@ PY
     "$bin/llvm-profdata" merge --sparse -o "$(folder "$of")/$of.profdata" "$raw/$of.txt"
     printf '%s\n0\n' "$version" > "$(folder "$of")/made-by.txt"
 done
-LUNEO_BEAM_PROFILE_NOTE=note scripts/build.sh
-LUNEO_BEAM_PROFILE_NOTE=note scripts/apps.sh $apps
+FLYBACK_PROFILE_NOTE=note scripts/build.sh
+FLYBACK_PROFILE_NOTE=note scripts/apps.sh $apps
 ls -l crates/kernel/profile/kernel.profdata crates/apps/profile/*/*.profdata

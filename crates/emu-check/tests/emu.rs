@@ -348,11 +348,11 @@ fn can_go_to_another_core() {
     sendable::<Roms>();
 }
 
-/// The same with Commodore's ROMs, which can't be here: LUNEO_BEAM_ROMS is a directory with them.
+/// The same with Commodore's ROMs, which can't be here: FLYBACK_ROMS is a directory with them.
 #[test]
 fn starts_with_the_real_roms() {
-    let Some(dir) = std::env::var_os("LUNEO_BEAM_ROMS") else {
-        eprintln!("skipped: LUNEO_BEAM_ROMS names no directory with the C64's ROMs");
+    let Some(dir) = std::env::var_os("FLYBACK_ROMS") else {
+        eprintln!("skipped: FLYBACK_ROMS names no directory with the C64's ROMs");
         return;
     };
     let mut real = Roms::default();

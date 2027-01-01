@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the apps that are files of their own (crates/apps), each as target/apps/NAME.app: program, name, picture, version, licence.
 # With "probe": the one for tests, and nothing else, with "probe chip" one that may use the graphics chip. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
-# are printed. With "https-test": target/apps-test/https.app, the helper that only believes the made-up root of the tests. In LUNEO_BEAM_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
+# are printed. With "https-test": target/apps-test/https.app, the helper that only believes the made-up root of the tests. In FLYBACK_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
 set -eu
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-none
@@ -9,8 +9,8 @@ target=aarch64-unknown-none
 align=,-strict-align
 rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
 flags="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
-# Those that compute much have a profile, each its own (crates/apps/profile, made by scripts/profile.sh). LUNEO_BEAM_APPS_PROFILE= builds without.
-profiles=${LUNEO_BEAM_APPS_PROFILE-$PWD/crates/apps/profile}
+# Those that compute much have a profile, each its own (crates/apps/profile, made by scripts/profile.sh). FLYBACK_APPS_PROFILE= builds without.
+profiles=${FLYBACK_APPS_PROFILE-$PWD/crates/apps/profile}
 busy="amiga c64 neogeo nes pc"
 . scripts/profile-use.sh
 names="--cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
@@ -55,7 +55,7 @@ app() {
                 --target $target --bin "$name" --config profile.release.package.flyback-emu.opt-level=3 "$@" 2> "target/said-$name.txt" || { cat "target/said-$name.txt" >&2; exit 1; } ;;
         *) CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags" cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@" ;;
     esac
-    cargo run --quiet --release -p flyback-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
+    cargo run --quiet --release -p flyback-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${FLYBACK_DATA:+$(ls "$FLYBACK_DATA/$name.bin" 2>/dev/null)} $needs
 }
 # A helper isn't an app: crates/NAME, a folder for the file, features. The one for https has parts in C and assembler (vendor/ring).
 helper() {
@@ -97,7 +97,7 @@ APPS
 for name in $busy; do
     [ "target/apps/$name.app" -nt "$begun" ] || continue
     if [ -n "$profiles" ]; then
-        scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} "$profiles/$name/$name.profdata" "target/said-$name.txt" "target/$target/release/$name" >&2
+        scripts/profile-fits.py ${FLYBACK_PROFILE_NOTE:+--note} "$profiles/$name/$name.profdata" "target/said-$name.txt" "target/$target/release/$name" >&2
     else
         cat "target/said-$name.txt" >&2
     fi

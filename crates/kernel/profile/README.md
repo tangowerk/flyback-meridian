@@ -40,7 +40,7 @@ It is time for that when `scripts/build.sh` or `scripts/apps.sh` warns, and afte
 - A function that has changed or has another name is compiled as without a profile. Both scripts say how many still fit, and warn below 90 % of those that did at first.
 - With another version of Rust none fits, as the names of functions depend on it: both warn and build without. CI installs the version in
   `made-by.txt`. After an update of Rust: `scripts/profile.sh`.
-- `cargo build`, `LUNEO_BEAM_PROFILE= scripts/build.sh` and `LUNEO_BEAM_APPS_PROFILE= scripts/apps.sh` don't use it.
+- `cargo build`, `FLYBACK_PROFILE= scripts/build.sh` and `FLYBACK_APPS_PROFILE= scripts/apps.sh` don't use it.
 - `scripts/rustc-names.sh` gives functions names that don't depend on the folder or on our version, and hands the profile only to the crates that compute
   pictures of games. In the shell, the terminal and the kernel's own crate it made 156 KB more of code that nobody waits for, and Ringlet, which is built
   for size, was 18 % slower with it. A new system has to be added to the list there, and if it is an app, to `busy` in `scripts/apps.sh` and to `apps` and `words` in

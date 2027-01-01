@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/kernel8.img. Arguments go to cargo (e.g. --features fault-test). LUNEO_BEAM_OUTPUT=hdmi or crt with --features test-keys: a kernel
+# Builds target/kernel8.img. Arguments go to cargo (e.g. --features fault-test). FLYBACK_OUTPUT=hdmi or crt with --features test-keys: a kernel
 # for tests from RAM that has this output, whatever the card and the pins say.
 set -eu
 cd "$(dirname "$0")/.."
@@ -10,23 +10,23 @@ target=aarch64-unknown-none
 align=,-strict-align
 rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
 # How often each branch is taken when games run (crates/kernel/profile): a C64 takes a fifth less time with it. What has changed since is compiled as
-# without. LUNEO_BEAM_PROFILE= builds without.
+# without. FLYBACK_PROFILE= builds without.
 . scripts/profile-use.sh
-profile_use "${LUNEO_BEAM_PROFILE-$PWD/crates/kernel/profile/kernel.profdata}"
+profile_use "${FLYBACK_PROFILE-$PWD/crates/kernel/profile/kernel.profdata}"
 # With its sum, too: cargo doesn't see that names have changed.
 export RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh"
 use="$use --cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
-export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --cfg getrandom_backend=\"custom\" --remap-path-prefix=$HOME=/home/user$use ${LUNEO_BEAM_FLAGS-}"
-# LUNEO_BEAM_SONG=FILE: another XM module for the start screen, LUNEO_BEAM_SONG_CREDIT= the line that says what it is. Never in the repository.
+export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --cfg getrandom_backend=\"custom\" --remap-path-prefix=$HOME=/home/user$use ${FLYBACK_FLAGS-}"
+# FLYBACK_SONG=FILE: another XM module for the start screen, FLYBACK_SONG_CREDIT= the line that says what it is. Never in the repository.
 song_size=0
-[ -z "${LUNEO_BEAM_SONG-}" ] || song_size=$(stat -c %s "$LUNEO_BEAM_SONG")
+[ -z "${FLYBACK_SONG-}" ] || song_size=$(stat -c %s "$FLYBACK_SONG")
 # Whatever scripts/apps.sh has built until now is Beam's own: apps first, then the kernel. One that is built later is by others for this kernel, unless
 # a signed update brings it.
 mkdir -p target
 also=
 case " $* " in *test-keys*|*qemu-card*) also=target/apps-test ;; esac
 scripts/programs.py target/programs.bin target/apps $also
-export LUNEO_BEAM_PROGRAMS="$PWD/target/programs.bin"
+export FLYBACK_PROGRAMS="$PWD/target/programs.bin"
 # Another crate with the kernel's settings: scripts/profile.sh.
 if [ "${1-}" = --crate ]; then
     manifest=$2
@@ -37,7 +37,7 @@ said=target/said.txt
 mkdir -p target
 if [ -t 2 ]; then export CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}; fi
 cargo build --quiet --release --manifest-path crates/kernel/Cargo.toml --target-dir target --target $target "$@" 2> $said || { cat $said >&2; exit 1; }
-if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} crates/kernel/profile/kernel.profdata $said target/$target/release/flyback-kernel; else cat $said >&2; fi
+if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py ${FLYBACK_PROFILE_NOTE:+--note} crates/kernel/profile/kernel.profdata $said target/$target/release/flyback-kernel; else cat $said >&2; fi
 objcopy=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy
 "$objcopy" -O binary target/$target/release/flyback-kernel target/kernel8.img
 ls -l target/kernel8.img

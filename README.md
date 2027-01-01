@@ -33,7 +33,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 
 ## Install
 
-1. Get `luneo-beam.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it, and write `luneo-beam.img` to the SD card with the Raspberry Pi Imager ("Use custom") or `dd`.
+1. Get `flyback.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it, and write `flyback.img` to the SD card with the Raspberry Pi Imager ("Use custom") or `dd`.
    This deletes everything on the card.
 2. Put the card in, connect the network, switch on. With a SCART adapter the picture is on the TV set, without one on the HDMI port next to USB-C. If it stays dark: [One output](docs/screen.md#one-output).
 3. The first start gives the files the whole card and restarts once by itself. Then the start screen stays until you press a key.
@@ -103,7 +103,7 @@ It needs Rust with the target `aarch64-unknown-none` and the component `llvm-too
 cargo test              # on the host
 scripts/build.sh        # target/kernel8.img
 scripts/qemu-test.py    # boots it in QEMU
-scripts/sdcard.sh       # target/luneo-beam.img, for an SD card
+scripts/sdcard.sh       # target/flyback.img, for an SD card
 ```
 
 [docs/build.md](docs/build.md) has all scripts, and what is in which crate.

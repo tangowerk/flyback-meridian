@@ -6,13 +6,13 @@ Nothing is filmed or guessed: the device sends the pixels it shows, and the samp
 ## Use
 
 1. Pair the PC, as for SSH: `ssh pair` at the device, `ssh ADDRESS` on the PC, yes at the device.
-2. Get it: `flyback` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p flyback-tool`, then it is `target/release/flyback`. It needs `ssh` and `ffmpeg`.
+2. Get it: `flyback` is in `flyback-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p flyback-tool`, then it is `target/release/flyback`. It needs `ssh` and `ffmpeg`.
 3. Record:
 
    ```sh
    flyback record ADDRESS video.mkv                                             # until Ctrl+C
    flyback record --restart --seconds 60 ADDRESS video.mp4                      # restarts the device, begins with its first picture
-   flyback record --restart --script docs/demo.beamscript ADDRESS video.mkv     # and lets a script work with it
+   flyback record --restart --script docs/demo.script ADDRESS video.mkv     # and lets a script work with it
    ```
 
 ADDRESS is whatever `ssh` takes; `-i KEY`, `-F FILE` and `-o OPTION` are those of `ssh`. `flyback help record` lists all options. `--next` waits for a start that somebody else causes, such as `flyback update run` with a new kernel.
@@ -29,7 +29,7 @@ of the video, too (not in QEMU), and so is the device's address in its self test
 
 ## Scripts
 
-One thing in each line, one after the other; `#` begins a comment. [demo.beamscript](demo.beamscript) is an example.
+One thing in each line, one after the other; `#` begins a comment. [demo.script](demo.script) is an example.
 
 | Line | |
 |---|---|

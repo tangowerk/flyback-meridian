@@ -5,7 +5,7 @@ A film of three minutes for luneo-beam, https://github.com/tangowerk/luneo-beam
                        packed as the app reads it
   LICENSE-FluidR3.txt  licence of the SoundFont whose choir is in the music
 
-This is no program and nothing to install: luneo-beam.img has the film in it,
+This is no program and nothing to install: flyback.img has the film in it,
 and showcase.zip of the same release is for a card that is there already.
 Here is what scripts/sdcard.sh of the source needs to build the same image:
 scripts/film-data.sh fetches it and compares it with its checksums.

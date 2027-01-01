@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, free games for the Vectrex, Rogue and a C compiler, the licenses and folders for games, music and pictures on one FAT32 partition.
+# Builds target/flyback.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, free games for the Vectrex, Rogue and a C compiler, the licenses and folders for games, music and pictures on one FAT32 partition.
 # The film is in it if scripts/film-data.sh has fetched its data before, and then its package for other cards is made, too: target/showcase.zip.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=480i60 or another mode: what the receiver shows after
 # power on, which fixes its output, too. Without it an adapter for a CRT means 576i50, and none 480p60 over HDMI.
@@ -11,7 +11,7 @@ firmware=target/firmware/$version
 # A commit of github.com/RPi-Distro/bluez-firmware: what the Bluetooth chip needs from its maker, and the licence of that. Checked against boot/bluetooth.sha256.
 radio_version=924fde7d1f0613d796e4512ac44ac33e4b91c4e3
 radio=target/firmware/bluetooth-$radio_version
-image=target/luneo-beam.img
+image=target/flyback.img
 sectors=131072 # 64 MiB
 start=2048
 config=target/config.txt
@@ -62,7 +62,7 @@ echo "start=$start, type=c, bootable" | sfdisk --quiet --label dos "$image"
 printf 'luneo-beam: fresh card, may grow' | dd of="$image" bs=1 seek=256 conv=notrunc status=none
 mkfs.fat -F 32 -s 1 -n FLYBACK --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
 files=$(ls -d "$firmware"/* | grep -v LICENCE)
-mcopy -i "$image@@$((start * 512))" $files $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
+mcopy -i "$image@@$((start * 512))" $files $config "${FLYBACK_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
 mcopy -i "$image@@$((start * 512))" target/stories/games/*.z3 ::/games/story/
 mmd -i "$image@@$((start * 512))" ::/apps ::/system ::/system/ssh ::/system/firmware ::/system/licenses

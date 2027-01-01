@@ -439,7 +439,7 @@ mod tests {
     use std::net::TcpListener;
 
     fn world(name: &str, uses: &[&str], file: &str) -> (World, PathBuf) {
-        let card = std::env::temp_dir().join(format!("beam-app-{name}-{}", std::process::id()));
+        let card = std::env::temp_dir().join(format!("flyback-app-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&card);
         fs::create_dir_all(card.join("texts/deep")).unwrap();
         for file in ["texts/a.txt", "texts/b.TXT", "texts/c.key", "other.txt"] {
@@ -545,7 +545,7 @@ mod tests {
         fs::remove_dir_all(card).unwrap();
     }
 
-    /// With a computer out there: `cargo test -p beam-app -- --ignored`.
+    /// With a computer out there: `cargo test -p flyback-app -- --ignored`.
     #[test]
     #[ignore]
     fn calls_with_tls() {

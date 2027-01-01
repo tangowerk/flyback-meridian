@@ -5,7 +5,7 @@ A new version of Beam comes over the network, from a PC with Linux. It is signed
 ## Send one
 
 ```sh
-flyback update send luneo-beam.update *.app.update ADDRESS   # from the release
+flyback update send flyback.update *.app.update ADDRESS   # from the release
 flyback update log ADDRESS                                   # what the receiver has to say, also after a crash
 ```
 
@@ -27,11 +27,11 @@ Who copies `kernel8.img` onto the card by hand has to copy these files, too: `ap
 ## flyback, the program for the PC
 
 `flyback` runs on a PC with Linux, and its first word says what it does: `flyback update` is this here, [`flyback app`](apps.md) makes apps, [`flyback mcp`](mcp.md) lets an AI at the keys, [`flyback record`](record.md) makes videos.
-`flyback help update` lists all options, `flyback --version` says which release it is of. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM). It needs nothing installed to start:
+`flyback help update` lists all options, `flyback --version` says which release it is of. Each release has it in `flyback-tools-x86_64-linux.tar.gz` (`aarch64` for ARM). It needs nothing installed to start:
 
 ```sh
-tar xzf beam-tools-x86_64-linux.tar.gz
-beam-tools-x86_64-linux/flyback update status ADDRESS   # or copy it to a folder of your PATH, ~/.local/bin for example
+tar xzf flyback-tools-x86_64-linux.tar.gz
+flyback-tools-x86_64-linux/flyback update status ADDRESS   # or copy it to a folder of your PATH, ~/.local/bin for example
 ```
 
 Until version 0.2.0 these were four programs: `beam-update`, `beam-app`, `beam-mcp`, `beam-record`. In the archive these names are links to `flyback`, and it does the same when it is called by one of them, so scripts

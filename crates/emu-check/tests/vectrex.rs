@@ -111,7 +111,7 @@ fn a_film_beside_it() {
 
 fn folder() -> Option<PathBuf> {
     let usual = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/luneo-beam/vectrex"));
-    std::env::var_os("LUNEO_BEAM_VECTREX").map(PathBuf::from).or_else(usual).filter(|p| p.join("bios").is_dir() && p.join("games").is_dir())
+    std::env::var_os("FLYBACK_VECTREX").map(PathBuf::from).or_else(usual).filter(|p| p.join("bios").is_dir() && p.join("games").is_dir())
 }
 
 /// The first file in it that is a game.
@@ -132,12 +132,12 @@ fn unpacked(zip: &[u8]) -> Option<Vec<u8>> {
     Some(unpack.finish())
 }
 
-/// All games of a folder with `bios` and `games`, `LUNEO_BEAM_VECTREX` or the usual one, with buttons and sticks that are used: none ends, each draws something,
+/// All games of a folder with `bios` and `games`, `FLYBACK_VECTREX` or the usual one, with buttons and sticks that are used: none ends, each draws something,
 /// and one that goes on from its state is the same. `SHOTS`, a folder, gets pictures, `MODE` says in which mode; `PICTURES`: so many of each.
 #[test]
 fn real_games() {
     let Some(folder) = folder() else {
-        eprintln!("skipped: LUNEO_BEAM_VECTREX names no folder with a Vectrex's ROM and games");
+        eprintln!("skipped: FLYBACK_VECTREX names no folder with a Vectrex's ROM and games");
         return;
     };
     let mut roms = Roms::default();
@@ -183,7 +183,7 @@ fn free_games_are_cartridges() {
 #[test]
 fn free_games_play() {
     let Some(folder) = folder() else {
-        eprintln!("skipped: LUNEO_BEAM_VECTREX names no folder with a Vectrex's ROM");
+        eprintln!("skipped: FLYBACK_VECTREX names no folder with a Vectrex's ROM");
         return;
     };
     let mut roms = Roms::default();

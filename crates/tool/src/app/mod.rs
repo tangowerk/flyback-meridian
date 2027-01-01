@@ -46,7 +46,7 @@ Apps for Beam, and programs for its shell (docs/apps.md, docs/tools.md):
   --data FILE           build, pack: a file of any size behind the program, which
                         the app reads in pieces
   --shots FOLDER N,N    check: writes these of its pictures
-  --local KIT           new: takes the crate beam-app from this folder and not
+  --local KIT           new: takes the crate flyback-app from this folder and not
                         from the release: crates/flyback-app of Beam's source
 
 Apps need Rust, programs in C a compiler for ARM; FLYBACK_CC names another one.";
@@ -116,8 +116,8 @@ fn new(folder: &Path, local: Option<PathBuf>) -> Result<()> {
     for (file, text) in HELLO {
         let mut text = text.replace("name: hello", &format!("name: {name}")).replace("name = \"hello\"", &format!("name = \"{name}\""));
         if let (Some(local), "Cargo.toml") = (&local, file) {
-            // To try a change of beam-app itself.
-            let line = text.lines().find(|l| l.starts_with("flyback-app = ")).ok_or("no beam-app in the template")?.to_string();
+            // To try a change of flyback-app itself.
+            let line = text.lines().find(|l| l.starts_with("flyback-app = ")).ok_or("no flyback-app in the template")?.to_string();
             text = text.replace(&line, &format!("flyback-app = {{ path = {:?} }}", fs::canonicalize(local)?));
         }
         fs::write(folder.join(file), text)?;
@@ -147,7 +147,7 @@ fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<(
     let meta = pack::metadata(folder)?;
     let target = PathBuf::from(meta["target_directory"].as_str().ok_or("cargo doesn't say where it builds")?);
     fs::create_dir_all(&target)?;
-    let link = target.join("beam-app.ld");
+    let link = target.join("flyback-app.ld");
     fs::write(&link, LINK)?;
     // Not a word of who has built it, and where.
     let root = fs::canonicalize(folder)?;

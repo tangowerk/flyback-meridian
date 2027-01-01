@@ -10,7 +10,7 @@ dir=target/showcase
 rm -rf "$dir"
 mkdir -p "$dir/data" "$dir/showcase"
 ln -s "$data" "$dir/data/meridian.bin"
-LUNEO_BEAM_DATA=$dir/data scripts/apps.sh meridian
+FLYBACK_DATA=$dir/data scripts/apps.sh meridian
 cp target/apps/meridian.app "$dir/showcase/"
 cp LICENSE "$dir/showcase/LICENSE.txt"
 cat > "$dir/showcase/README.txt" <<'TEXT'

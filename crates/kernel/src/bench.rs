@@ -54,7 +54,7 @@ mod on {
     static MODE: Global<Option<Mode>> = Global::new(None);
 
     /// A stick, made by scripts/bench.py: blocks with their numbers, all others are zero.
-    static STICK: &[u8] = include_bytes!(env!("LUNEO_BEAM_BENCH"));
+    static STICK: &[u8] = include_bytes!(env!("FLYBACK_BENCH"));
     const STICK_AT: usize = 0x4000_0000;
     const STICK_KB: u64 = 64 << 10;
     /// RAM for `alone`, behind the sticks.

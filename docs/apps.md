@@ -1,14 +1,14 @@
 # Write an app for Beam
 
 An app is one file, `NAME.app`: a program for the Pi with its name, picture and licences. You write it in Rust, in a repository of your own and under a licence of
-your choice: what your program links, the crate `beam-app`, is MIT OR Apache-2.0, not Beam's GPL.
+your choice: what your program links, the crate `flyback-app`, is MIT OR Apache-2.0, not Beam's GPL.
 
 For something that reads and writes text in the shell a [program in C or Rust](tools.md) is less work.
 
 ## In five minutes
 
 You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/luneo-beam/releases) `flyback`, the program in
-`beam-tools-x86_64-linux.tar.gz` (or `cargo run -p flyback-tool --` in Beam's repository).
+`flyback-tools-x86_64-linux.tar.gz` (or `cargo run -p flyback-tool --` in Beam's repository).
 
 ```sh
 flyback app new hello                    # a folder with a small app
@@ -22,7 +22,7 @@ If `qemu-aarch64` is there (package `qemu-user`), `flyback app build` also start
 FOLDER 1,50` writes what it shows in these pictures. `cargo run -- --shots FOLDER 1,50 --press 10=28,30=fire+left` does so on the PC, without a window, and presses keys and
 buttons of a controller meanwhile; `cargo run -- --help` has all of it.
 
-The folder's `Cargo.toml` takes the crate `beam-app` from the release that `flyback` is of. For a version that isn't released yet there is no such tag in the repository, and cargo says so:
+The folder's `Cargo.toml` takes the crate `flyback-app` from the release that `flyback` is of. For a version that isn't released yet there is no such tag in the repository, and cargo says so:
 `flyback app new --local PATH/crates/flyback-app hello` takes it from a folder with Beam's source instead, and so does that path in a `Cargo.toml` that is there already.
 
 Copy the file to `/apps` on the card (`scp hello.app beam:/apps/`, or put the card into a PC). It is there at once: in the menu, and in the shell as `/apps/hello`. A newer file with the
@@ -115,7 +115,7 @@ In the window the question comes in the terminal, and the file goes to `target/c
 
 With `uses: chip` there is `Crew::chip` in `draw`: the app writes the control lists and the programs of the chip (VideoCore VI) itself, into its own memory, and `Chip::draw` runs up to 16 of them in one go.
 The chip sees only this memory: so what it has drawn has to be copied into the picture, which may lie outside, and a list that goes elsewhere or takes too long ends the app. There is no
-library for triangles or shaders in the kit, and no chip in the window, in `beam-app check` or on other computers: there `chip` is missing or the app ends. Try it on a Pi.
+library for triangles or shaders in the kit, and no chip in the window, in `flyback-app check` or on other computers: there `chip` is missing or the app ends. Try it on a Pi.
 
 ## app.txt
 
@@ -154,6 +154,6 @@ A new app can't have the name of one of Beam's. Up to 16 apps by others have a p
 
 ## What stays
 
-`beam-app` 3.x belongs to contract 3 between Beam and apps. While that number stays, things are only added, and a file that runs today runs with every later Beam. An app that says `words`, `opens`,
+`flyback-app` 3.x belongs to contract 3 between Beam and apps. While that number stays, things are only added, and a file that runs today runs with every later Beam. An app that says `words`, `opens`,
 `uses: give` or `uses: colours` needs a Beam that knows them: an older one says that the app is for a newer Beam. If the number ever has to go up,
 Beam says that the app is too old and leaves it alone.

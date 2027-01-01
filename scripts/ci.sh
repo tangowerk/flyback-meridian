@@ -48,8 +48,8 @@ qemu)
 image)
     out=$(realpath -m "${2:?output directory}")
     mkdir -p "$out"
-    # Or it fails: a release has the film. LUNEO_BEAM_FILM: a folder with its data, to try this before that is published.
-    scripts/film-data.sh ${LUNEO_BEAM_FILM:+"$LUNEO_BEAM_FILM"}
+    # Or it fails: a release has the film. FLYBACK_FILM: a folder with its data, to try this before that is published.
+    scripts/film-data.sh ${FLYBACK_FILM:+"$FLYBACK_FILM"}
     scripts/sdcard.sh
     cp target/kernel8.img target/licenses.txt target/showcase.zip "$out/"
     # Built for the image just now. In one file: GitHub takes none whose name ends with .app.
@@ -58,7 +58,7 @@ image)
     # Rogue, the C compiler and the games for the Vectrex of the image, for cards that are there already, and the sources that their licences want beside them.
     scripts/programs-check.py target/programs.zip
     cp target/programs.zip target/tcc/tinycc-source.tar.gz vendor/vectrex/e-srg-source.tar.gz "$out/"
-    (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
+    (cd target && zip -q -9 "$out/flyback.img.zip" flyback.img)
     rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl >/dev/null
     scripts/pc-tools.sh "$out"
     (cd "$out" && sha256sum -- * > sha256sums.txt && cat sha256sums.txt)

@@ -64,7 +64,7 @@ def make_stick():
 def build(*features):
     make_stick()
     subprocess.run([ROOT / "scripts/build.sh", "--features", ",".join(["bench", *features])], check=True,
-                   env=os.environ | {"LUNEO_BEAM_BENCH": str(STICK)})
+                   env=os.environ | {"FLYBACK_BENCH": str(STICK)})
     (ROOT / "target/kernel8.img").replace(IMAGE)
     shutil.copy(ROOT / "target/aarch64-unknown-none/release/flyback-kernel", IMAGE.with_suffix(".elf"))
 

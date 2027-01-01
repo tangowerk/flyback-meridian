@@ -18,7 +18,7 @@ scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the s
 scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
 scripts/programs-c.sh       # Rogue and the C compiler of the image, into target/programs, and programs.zip with them and the games for the Vectrex; fetches what it needs, a compiler, too (git, gcc, qemu-user)
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
-scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
+scripts/sdcard.sh           # target/flyback.img; START=480i60 fixes mode and output
 scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
 scripts/pc-tools.sh DIR     # flyback, the program for the PC, as a static one for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
