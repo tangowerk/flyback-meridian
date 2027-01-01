@@ -31,10 +31,10 @@ fn main() {
         for n in 1..=last {
             let held = keys.iter().filter(|(from, _, long)| (*from..from + long).contains(&n)).fold(0, |all, (_, bits, _)| all | bits);
             snes.hold([Device::Pad(held), Device::Pad(0)]);
-            snes.run_picture();
-            loudest = snes.sound().iter().fold(loudest, |l, s| l.max(s[0].unsigned_abs()));
-            samples += snes.sound().len();
-            snes.sound().clear();
+            let mut sound = Vec::new();
+            snes.run_picture(&mut sound);
+            loudest = sound.iter().fold(loudest, |l, s| l.max(s[0].unsigned_abs()));
+            samples += sound.len();
             if when.contains(&n) {
                 let mut out = format!("P6\n{WIDTH} {}\n255\n", 2 * HEIGHT).into_bytes();
                 let mut line = [0; WIDTH];
@@ -48,7 +48,7 @@ fn main() {
             }
         }
         let us = start.elapsed().as_micros() as f64 / last.max(1) as f64;
-        let (bank, pc) = (snes.cpu().pb, snes.cpu().pc);
+        let (bank, pc) = (snes.cpu.pb, snes.cpu.pc);
         println!("  {us:.0} us a picture, {} samples, loudest {loudest}, pc {bank:02x}{pc:04x}", samples / last.max(1));
     }
 }

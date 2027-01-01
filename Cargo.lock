@@ -800,6 +800,7 @@ dependencies = [
  "luneo-beam-quadra",
  "luneo-beam-ringlet",
  "luneo-beam-scene",
+ "luneo-beam-snes",
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tty",

@@ -4,7 +4,7 @@
 //! All times are clocks of 21.48 MHz (PAL: 21.28) since the console was switched on. Every cycle of the processor is one access: it moves the clock by 6, 8 or 12, and if
 //! something was due meanwhile it happens before the next one.
 
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 
 use crate::apu::Apu;
 use crate::cart::{Cart, Kind, Page};
@@ -79,7 +79,8 @@ pub struct Board {
     stage: u8,
     stage_at: u64,
     second_field: bool,
-    pub picture_over: bool,
+    /// Pictures that are over and that nobody has asked for yet: for each how much sound there was at its end. Moving much memory at once takes longer than a picture.
+    pub ends: Vec<u32>,
 
     // Interrupts: since when they are wanted.
     pub nmi_at: u64,
@@ -114,7 +115,7 @@ pub struct Board {
     in_dma: bool,
 }
 kept!(Board {
-    now last event work open chips ppu apu ports line line_start stage stage_at second_field picture_over nmi_at irq_at irq_next in_vblank nmi_flag enable out times fast work_at
+    now last event work open chips ppu apu ports line line_start stage stage_at second_field ends nmi_at irq_at irq_next in_vblank nmi_flag enable out times fast work_at
     factor dividend sum quotient shift steps divides since joypads joypads_until channels dma dma_soon hdma; cart pages region in_dma
 });
 
@@ -135,16 +136,17 @@ impl Board {
             apu: Apu::new(region.sound_speed()),
             ports: Ports::default(),
             region,
-            line: 0,
+            // Where pictures begin here, so that the first one is a whole one.
+            line: 225,
             line_start: 0,
             stage: 0,
             stage_at: VBLANK,
             second_field: false,
-            picture_over: false,
+            ends: Vec::new(),
             nmi_at: NEVER,
             irq_at: NEVER,
             irq_next: NEVER,
-            in_vblank: false,
+            in_vblank: true,
             nmi_flag: false,
             enable: 0,
             out: 0xFF,
@@ -189,8 +191,7 @@ impl Board {
         self.apu.run(self.now);
         self.apu.reset();
         (self.enable, self.out, self.fast, self.dma, self.dma_soon, self.hdma) = (0, 0xFF, false, 0, 0, 0);
-        (self.nmi_at, self.irq_at, self.irq_next, self.nmi_flag, self.in_vblank) = (NEVER, NEVER, NEVER, false, false);
-        (self.line, self.line_start, self.stage, self.stage_at, self.second_field) = (0, self.now, 0, self.now + VBLANK, false);
+        (self.nmi_at, self.irq_at, self.irq_next, self.nmi_flag) = (NEVER, NEVER, NEVER, false);
         self.event = self.now;
         self.chips = Chips::new(self.cart.header.chip);
         self.map();
@@ -333,7 +334,8 @@ impl Board {
         self.ppu.begin_line(self.line);
         if self.line == vblank {
             self.ppu.end_picture();
-            self.picture_over = true;
+            self.apu.run(self.now);
+            self.ends.push(self.apu.sound().len() as u32);
         }
         self.stage = 0;
         if self.irq_next == NEVER {

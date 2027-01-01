@@ -23,6 +23,17 @@ impl Keeper<'_> {
         }
     }
 
+    /// At most `most` of them.
+    pub(crate) fn list<T: Keep + Clone + Default>(&mut self, all: &mut Vec<T>, most: usize) {
+        let mut count = all.len() as u32;
+        count.keep(self);
+        if count as usize > most {
+            return self.refuse_if(true);
+        }
+        all.resize(count as usize, T::default());
+        all.iter_mut().for_each(|one| one.keep(self));
+    }
+
     pub(crate) fn refuse_if(&mut self, is: bool) {
         if let Keeper::In { bad, .. } = self {
             *bad |= is;
@@ -66,6 +77,19 @@ impl<T: Keep, const N: usize> Keep for [T; N] {
 impl<const N: usize> Keep for alloc::boxed::Box<[u8; N]> {
     fn keep(&mut self, k: &mut Keeper) {
         k.bytes(&mut self[..]);
+    }
+}
+
+/// Ends of pictures that wait, and the sound that belongs to them: more than nobody ever has.
+impl Keep for Vec<u32> {
+    fn keep(&mut self, k: &mut Keeper) {
+        k.list(self, 64);
+    }
+}
+
+impl Keep for Vec<[i16; 2]> {
+    fn keep(&mut self, k: &mut Keeper) {
+        k.list(self, 64 * 1024);
     }
 }
 

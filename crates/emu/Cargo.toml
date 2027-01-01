@@ -25,6 +25,7 @@ luneo-beam-proto = { path = "../proto" }
 luneo-beam-quadra = { path = "../quadra" }
 luneo-beam-ringlet = { path = "../ringlet" }
 luneo-beam-scene = { path = "../scene" }
+luneo-beam-snes = { path = "../snes" }
 luneo-beam-systems = { path = "../systems" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-tty = { path = "../tty" }

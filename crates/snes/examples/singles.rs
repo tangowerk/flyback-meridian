@@ -1,4 +1,4 @@
-//! Compares both processors with the public tests of single instructions (SingleStepTests, MIT), which scripts/fetch-snes-tests.sh fetches and packs:
+//! Compares both processors with the public tests of single instructions (SingleStepTests, MIT), packed into one file for each instruction:
 //! `cargo run --release -p luneo-beam-snes --example singles FOLDER/65816/*.bin FOLDER/spc700/*.bin`
 
 use std::collections::HashMap;

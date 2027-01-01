@@ -21,9 +21,9 @@ fn main() {
         for n in 1..=pictures {
             let held = if n > 200 && n % 120 < 6 { buttons::START } else if n > 200 && n % 120 > 60 && n % 120 < 66 { buttons::A } else { 0 };
             snes.hold([Device::Pad(held), Device::Pad(0)]);
-            snes.run_picture();
-            loudest = snes.sound().iter().fold(loudest, |l, s| l.max(s[0].unsigned_abs()));
-            snes.sound().clear();
+            let mut sound = Vec::new();
+            snes.run_picture(&mut sound);
+            loudest = sound.iter().fold(loudest, |l, s| l.max(s[0].unsigned_abs()));
             if n % 50 == 0 {
                 let mut colours = std::collections::HashSet::new();
                 let (mut line, mut sum) = ([0; WIDTH], 0u64);
@@ -40,7 +40,7 @@ fn main() {
         }
         let us = start.elapsed().as_micros() as usize / pictures.max(1);
         let header = snes.cart().header.clone();
-        let cpu = snes.cpu();
+        let cpu = snes.cpu;
         println!("{name} {:?} {:?} colours {most} last {last} changes {changes} loud {loudest} {us} us{}{} pc {:02x}{:04x}", header.map, header.region, if cpu.stopped { " STOPPED" } else { "" }, if most < 2 { " BLACK" } else { "" }, cpu.pb, cpu.pc);
     }
 }

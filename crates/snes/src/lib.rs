@@ -61,7 +61,7 @@ impl Region {
         match (self, interlaced) {
             // One line is four clocks shorter in every second picture.
             (Region::Ntsc, false) => (357_366 * 11 / 2, 118_125_000),
-            (Region::Ntsc, true) => (525 * 1364 * 11 / 4, 118_125_000 / 2),
+            (Region::Ntsc, true) => (525 * 1364 * 11 / 4, 118_125_000),
             (Region::Pal, false) => (312 * 1364, 21_281_370),
             // One line is four clocks longer.
             (Region::Pal, true) => ((625 * 1364 + 4) / 2, 21_281_370),
@@ -79,7 +79,7 @@ impl Region {
 
 #[derive(Clone)]
 pub struct Snes {
-    cpu: Cpu,
+    pub cpu: Cpu,
     board: Board,
     region: Region,
 }
@@ -117,15 +117,17 @@ impl Snes {
         self.board.ppu.wanted = wanted;
     }
 
-    /// Runs until the last line of a picture is over. What was held before counts in the next one.
-    pub fn run_picture(&mut self) {
-        self.board.picture_over = false;
+    /// Runs until the last line of a picture is over, and adds its sound, `SOUND` samples a second. What is held now counts in the next one.
+    pub fn run_picture(&mut self, sound: &mut Vec<[i16; 2]>) {
         // Whatever a program does to the counters, nobody waits for longer than a few pictures.
         let most = self.board.now + 2_000_000;
-        while !self.board.picture_over && self.board.now < most {
+        while self.board.ends.is_empty() && self.board.now < most {
             self.one_instruction();
         }
-        self.board.apu.run(self.board.now);
+        let out = self.board.apu.sound();
+        let count = if self.board.ends.is_empty() { out.len() } else { self.board.ends.remove(0) as usize }.min(out.len());
+        sound.extend(out.drain(..count));
+        self.board.ends.iter_mut().for_each(|end| *end = end.saturating_sub(count as u32));
     }
 
     /// Or an interrupt, or a moment of waiting.
@@ -154,11 +156,6 @@ impl Snes {
         }
     }
 
-    /// The sound since it was taken the last time, `SOUND` samples a second.
-    pub fn sound(&mut self) -> &mut Vec<[i16; 2]> {
-        self.board.apu.sound()
-    }
-
     /// Line `y` of `HEIGHT` as 0x00RRGGBB, `WIDTH` dots.
     pub fn line(&self, y: usize, out: &mut [u32]) {
         self.board.ppu.line(y, out);
@@ -183,8 +180,33 @@ impl Snes {
         self.board.poke(at, value);
     }
 
-    pub fn cpu(&mut self) -> &mut Cpu {
-        &mut self.cpu
+    /// X, Y or the stack pointer, as far as its mode has it.
+    pub fn set_register(&mut self, number: usize, value: u16) {
+        match number {
+            0 => self.cpu.x = value,
+            1 => self.cpu.y = value,
+            _ => self.cpu.s = value,
+        }
+        self.cpu.set_flags(self.cpu.flags());
+    }
+
+    /// Of the memory with a battery; empty: there is none.
+    pub fn battery(&self) -> &[u8] {
+        self.board.cart.battery()
+    }
+
+    /// How bright the picture is, 0 to 15, and its mode.
+    pub fn display(&self) -> (u8, u8) {
+        let regs = &self.board.ppu.regs;
+        (if regs.blank() { 0 } else { regs.display & 15 }, regs.mode & 7)
+    }
+
+    pub fn background(&self) -> u16 {
+        self.board.ppu.cgram[0]
+    }
+
+    pub fn sound_pc(&self) -> u16 {
+        self.board.apu.pc()
     }
 
     /// Brings the sound up to now, to look at it.

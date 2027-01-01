@@ -1,4 +1,4 @@
-//! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
+//! What every system has to do, whatever it is. A new one gets here with its line in `samples`. `SYSTEM=nes cargo test … --test every` tries only that one.
 
 use luneo_beam_emu::{Alone, Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
 use luneo_beam_emu::rewind::{Marked, Ring};
@@ -10,9 +10,15 @@ use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 
+/// Whether somebody wants only one: then not everything can be found.
+fn is_one() -> bool {
+    std::env::var_os("SYSTEM").is_some()
+}
+
 /// All but those that aren't built in and get their games in pieces: tests/neogeo.rs and tests/mac.rs have the same for them. And those that are no machines here.
 fn systems() -> impl Iterator<Item = System> {
-    System::ALL.iter().copied().filter(|s| !matches!(s, System::NeoGeo | System::Mac | System::Meridian) && !s.is_text())
+    let only = std::env::var("SYSTEM").ok();
+    System::ALL.iter().copied().filter(move |s| !matches!(s, System::NeoGeo | System::Mac | System::Meridian) && !s.is_text() && only.as_deref().is_none_or(|o| s.folder() == o))
 }
 
 /// All games of all systems, just loaded, with a name for messages.
@@ -218,7 +224,7 @@ fn goes_back_to_a_mark() {
         }
     }
     for system in ["C64", "Amiga", "Ringlet"] {
-        assert!(able.iter().any(|name| name.starts_with(system)), "{able:?}");
+        assert!(is_one() || able.iter().any(|name| name.starts_with(system)), "{able:?}");
     }
 }
 
@@ -245,7 +251,7 @@ fn goes_back_in_the_ring() {
             assert_eq!(play(&mut e, 2 * i as u32..2 * i as u32 + 2), *after, "{name}: from mark {i}");
         }
     }
-    assert!(with_memory > 0);
+    assert!(with_memory > 0 || is_one());
 }
 
 /// Whoever looks at pictures of later hears the same as without, drives included, and has the same machine, state and disk after it.
@@ -294,7 +300,7 @@ fn pictures_ahead_leave_nothing() {
         }
         tried += 1;
     }
-    assert!(tried > 8, "{tried}");
+    assert!(tried > 8 || is_one(), "{tried}");
 }
 
 #[test]
@@ -497,7 +503,7 @@ fn settings_make_another_machine() {
             tried += 1;
         }
     }
-    assert!(tried > 32);
+    assert!(tried > 32 || is_one());
 }
 
 fn amiga(disks: &[&[u8]], set: &[(&str, &str)], changes: Option<&[u8]>) -> Emulator {
@@ -658,7 +664,7 @@ fn disks_can_be_changed() {
             tried += 1;
         }
     }
-    assert!(tried > 1);
+    assert!(tried > 1 || is_one());
 }
 
 #[test]

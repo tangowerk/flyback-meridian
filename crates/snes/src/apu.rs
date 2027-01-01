@@ -102,7 +102,7 @@ struct Side {
     turn: u8,
     out: Vec<[i16; 2]>,
 }
-kept!(Side { ram dsp time heard timers chosen start_program from_main to_main before since read have; limit early turn out });
+kept!(Side { ram dsp time heard timers chosen start_program from_main to_main before since read have out; limit early turn });
 
 impl Side {
     #[inline(always)]
@@ -322,6 +322,10 @@ impl Apu {
 
     pub fn levels(&self) -> [u8; 8] {
         self.side.dsp.levels()
+    }
+
+    pub fn pc(&self) -> u16 {
+        self.spc.pc
     }
 
     pub fn spc(&mut self) -> &mut Spc {

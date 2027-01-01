@@ -11,6 +11,7 @@ pub mod amiga;
 pub mod ipf;
 pub mod mac;
 pub mod neogeo;
+pub mod snes;
 pub mod songs;
 
 mod cipher;
@@ -146,6 +147,7 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::Meridian => Vec::new(),
         // One that starts without a file, too.
         System::Vectrex => vec![("probe.vec", VECTREX_PROBE.to_vec()), ("", Vec::new()), ("banks.bin", two_banks()), ("heavy.gam", VECTREX_HEAVY.to_vec())],
+        System::Snes => vec![("probe.sfc", snes::probe(false)), ("probe.smc", snes::probe(true)), ("laced.sfc", snes::laced()), ("ground.sfc", snes::ground()), ("heavy.sfc", snes::heavy())],
         System::Story => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
         _ => Vec::new(),

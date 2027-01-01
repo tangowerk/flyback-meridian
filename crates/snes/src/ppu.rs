@@ -136,7 +136,7 @@ impl Ppu {
             latched: [0; 2],
             second: [false; 2],
             new_latch: false,
-            line: 0,
+            line: 225,
             drawn: 0,
             second_field: false,
             blocks_left: 0,
@@ -153,7 +153,7 @@ impl Ppu {
     /// The button was pressed: the memories stay.
     pub fn reset(&mut self) {
         self.regs = Regs { display: 0x80, ..Regs::default() };
-        (self.vmain, self.line, self.drawn, self.second_field) = (0, 0, 0, false);
+        self.vmain = 0;
     }
 
     pub fn in_picture(&self) -> bool {
