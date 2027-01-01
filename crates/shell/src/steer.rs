@@ -182,9 +182,9 @@ pub async fn press(ctx: &Ctx, flags: &Flags, words: Vec<Word>) -> Res<Input> {
 
 async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
     let value = |flag| flags.iter().rfind(|f| f.0 == flag).map(|f| f.1.as_str());
-    let held = match value('h') {
+    let held = match value('d') {
         None => None,
-        Some(typed) => Some(typed.parse::<u16>().ok().filter(|n| (1..=10).contains(n)).ok_or("-h takes 1 to 10 seconds")? * 1000),
+        Some(typed) => Some(typed.parse::<u16>().ok().filter(|n| (1..=10).contains(n)).ok_or("-d takes 1 to 10 seconds")? * 1000),
     };
     let now = in_front(ctx).await?;
     let is_game = now.scene == Scene::Game && !now.menu;
