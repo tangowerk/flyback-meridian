@@ -295,6 +295,32 @@ fn a_key_is_pasted_or_piped_and_never_seen() {
     until(&mut d, "the end", |d| !d.shell.is_busy());
     d.settle();
     assert!(d.world.door.stan.key == format!("{long}x") && typed(&d).is_empty() && !all(&d).contains("second"), "{}", all(&d));
+    // Sooner than the question, pasted and letter by letter: on a slow device that is easily done.
+    for is_marked in [true, false] {
+        for turns in 0..4 {
+            d.world.door.stan.key = String::new();
+            d.shell.text("ask setup key\n");
+            (0..turns).for_each(|_| d.turn());
+            if is_marked { d.shell.paste_text(&format!("{long}y\n")) } else { d.shell.text(&format!("{long}y\n")) }
+            for _ in 0..50 {
+                d.turn();
+                assert!(!all(&d).contains("made-up"), "{turns} turns");
+            }
+            until(&mut d, "the end", |d| !d.shell.is_busy());
+            d.settle();
+            assert!(d.world.door.stan.key == format!("{long}y") && typed(&d).is_empty() && !all(&d).contains("made-up"), "{turns} turns: {}", d.last());
+        }
+    }
+    // And if it never comes to that question it isn't shown either.
+    let stan = std::mem::take(&mut d.world.door.stan);
+    d.world.door.stan.known = true;
+    d.shell.text("ask setup key\n");
+    d.shell.paste_text(&format!("{long}\n"));
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    d.settle();
+    assert!(d.last().contains("the address comes first") && !all(&d).contains("made-up"), "{}", all(&d));
+    assert_eq!(d.run("echo next"), "next");
+    d.world.door.stan = stan;
     // Out of a file.
     d.world.put("/home/key.txt", flyback_home::Kind::File, format!("{KEY}-1  \r\n").as_bytes());
     d.run("ask setup key < key.txt");

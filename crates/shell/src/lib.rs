@@ -295,6 +295,8 @@ pub struct Shell {
     has_stan: bool,
     /// What is typed can't be seen.
     was_secret: bool,
+    /// A line runs that is going to ask for a key. Whoever was quicker than the question hasn't typed it for everybody to see.
+    before_secret: bool,
 }
 
 impl Shell {
@@ -350,6 +352,7 @@ impl Shell {
             ran_offered: false,
             has_stan: false,
             was_secret: false,
+            before_secret: false,
         };
         shell.sync();
         shell
@@ -935,6 +938,13 @@ impl Shell {
             self.editor.show("");
             self.sync();
         }
+        if self.before_secret && (self.port.borrow().secret || self.job.is_none() && self.waiting.is_empty()) {
+            self.before_secret = false;
+            if !self.port.borrow().secret {
+                // It was never asked for.
+                self.pasted.clear();
+            }
+        }
         self.tell_pasted();
         aside::drop_lines(&self.port, world);
         self.keep(context);
@@ -1194,6 +1204,7 @@ impl Shell {
         }
         self.editor.remember(&line);
         self.editor.show("");
+        self.before_secret |= stan::asks_key(&line);
         self.ran_offered = self.offering.take().is_some_and(|word| line.split(' ').next() == Some(&*word));
         if !self.ran_offered {
             self.offered.clear();
@@ -1294,6 +1305,10 @@ impl Shell {
     /// A command wants a line or a password: what is typed is meant for it.
     pub fn is_reading(&self) -> bool {
         self.port.borrow().reading
+    }
+
+    fn is_before_secret(&self) -> bool {
+        self.before_secret && !self.is_reading() && !self.answers.is_question()
     }
 
     fn write(&mut self, key: Key) {
@@ -1402,6 +1417,9 @@ impl Shell {
     }
 
     fn press(&mut self, key: Key) {
+        if self.is_before_secret() && let Key::Char(c) = if key == Key::Enter { Key::Char('\n') } else { key } {
+            return self.paste_text(c.encode_utf8(&mut [0; 4]));
+        }
         let now = self.port.borrow().now;
         self.look_at_question();
         if let Some(key) = self.perhaps.due(Some(key), now) {

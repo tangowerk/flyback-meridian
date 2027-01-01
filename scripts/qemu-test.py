@@ -9516,11 +9516,17 @@ def stan(me, model, again, qmp_path, wait, port):
     # By hand: nothing of it is seen, and it counts.
     says("ask setup key", data=b"another-one")
     assert "key" in says("ask hello", False)
-    there.type("ask setup key\r")
-    there.until(r"^The key for 10\.0\.2\.2.*:?")
-    time.sleep(1)
-    there.paste(f"{key}\n")
-    there.until(r"kept\.", 30)
+    there.type("clear\r")
+    there.until(r"\A/\Z")
+    # Once it is asked for, and quicker than that.
+    for wait_for_it in (True, False):
+        there.type("ask setup key\r")
+        if wait_for_it:
+            there.until(r"^The key for 10\.0\.2\.2.*typed or pasted")
+        there.paste(f"{key}\n")
+        there.until(r"kept\.", 30)
+        there.type("clear\r")
+        there.until(r"\A/\Z")
     there.type("ask how full is my card?\r")
     there.until(r"^ +df\n(.*\n)*/ df$", 30)
     # It stands there until Enter, and then it runs.

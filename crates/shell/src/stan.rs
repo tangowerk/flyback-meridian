@@ -53,6 +53,13 @@ fn has_key(line: &str) -> bool {
     matches!(words[..], [ask, "setup", "key", _] if is_ask(ask))
 }
 
+/// Whether this line is going to ask for the key.
+pub fn asks_key(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let is = |word: &str, names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(word));
+    words.windows(2).enumerate().any(|(i, w)| is(w[0], &["ask", "stan"]) && is(w[1], &["setup"]) && words.get(i + 2).is_none_or(|next| is(next, &["key"])))
+}
+
 /// Whether this line is for him.
 pub fn is_his(line: &str) -> bool {
     is_ask(line.split_whitespace().next().unwrap_or_default())

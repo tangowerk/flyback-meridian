@@ -220,7 +220,7 @@ impl Shell {
 
     /// The same as `paste` with what is in the clipboard of a PC, whose terminal says that it wasn't typed.
     pub fn paste_text(&mut self, text: &str) {
-        if self.is_reading() || !self.pasted.is_empty() {
+        if self.is_reading() || self.is_before_secret() || !self.pasted.is_empty() {
             let room = MOST.saturating_sub(self.pasted.len());
             self.pasted.extend(text.chars().take(room));
             return;
