@@ -8076,8 +8076,8 @@ def links(qmp_path, wait, port):
     says("the person said no")
     time.sleep(10)
     # Somebody presses on, as if the app were still there, and then goes back to it. The question is there when they come again.
-    # The question is deaf for 0.7 s, so this looks at the log alone: asking the guest takes longer where many tests run.
-    aside = lambda: wait.log().count("Reader stays open")
+    # The question is deaf for 0.7 s, so this looks at the log alone, for the shell's mode: asking the guest takes longer where many tests run.
+    aside = lambda: wait.log().count("mode 480p60 after")
     before, end = aside(), time.monotonic() + 30
     give("./load/Example.d64 x")
     while aside() == before:
