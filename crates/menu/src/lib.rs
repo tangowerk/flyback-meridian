@@ -15,6 +15,7 @@ mod geometry;
 mod icons;
 mod knobs;
 mod letters;
+mod lines;
 mod image;
 mod menu;
 mod overlay;

@@ -283,6 +283,11 @@ impl Audio {
         self.player.play(tone);
     }
 
+    /// As long as it takes to hear it.
+    pub fn try_tone(&mut self, tone: Tone) {
+        self.player.play_for(tone, tone.seconds());
+    }
+
     fn sample(&mut self) -> Sample {
         let sample = self.mix();
         self.gain += (self.gain_to - self.gain).clamp(-FADE_OUT, FADE_OUT);

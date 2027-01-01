@@ -8505,7 +8505,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "zone cet  # Central Europe, ")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
@@ -9515,6 +9515,11 @@ def test_slow_text():
         # The letters as one likes them, kept too.
         press(*typed("tick beep"), ENTER, *typed("tick-volume 60"), ENTER, *typed("tick-pitch 2000"), ENTER, "@0.5")
         for line in ("tick|, value: 2", "tick-volume|, value: 60", "tick-pitch|, value: 2000"):
+            name, value = line.split("|, ")
+            ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
+        # All in one line, in any order.
+        press(*typed("tick click pitch 800 volume 40"), ENTER, "@0.5")
+        for line in ("tick|, value: 3", "tick-volume|, value: 40", "tick-pitch|, value: 800"):
             name, value = line.split("|, ")
             ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
 
