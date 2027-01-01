@@ -489,6 +489,7 @@ dependencies = [
  "flyback-emu",
  "flyback-emu-check",
  "flyback-files",
+ "flyback-floppy",
  "flyback-games",
  "flyback-grow",
  "flyback-home",
@@ -586,6 +587,10 @@ dependencies = [
  "flyback-home",
  "flyback-menu",
 ]
+
+[[package]]
+name = "flyback-floppy"
+version = "0.3.0"
 
 [[package]]
 name = "flyback-games"
@@ -719,6 +724,7 @@ dependencies = [
  "flyback-remote",
  "flyback-secure",
  "flyback-tls",
+ "flyback-usb",
  "getrandom 0.4.4",
  "rustls",
  "smoltcp",
@@ -867,6 +873,7 @@ dependencies = [
  "flyback-classic",
  "flyback-control",
  "flyback-files",
+ "flyback-floppy",
  "flyback-games",
  "flyback-gpu",
  "flyback-home",

@@ -22,6 +22,7 @@ flyback-control = { path = "../control" }
 flyback-emu = { path = "../emu" }
 flyback-emu-check = { path = "../emu-check" }
 flyback-files = { path = "../files" }
+flyback-floppy = { path = "../floppy" }
 flyback-games = { path = "../games" }
 flyback-grow = { path = "../grow" }
 flyback-home = { path = "../home" }
