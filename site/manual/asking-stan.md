@@ -48,6 +48,20 @@ ssh ADDRESS 'ask setup key' < key.txt
 !!! warning
     He can be wrong. Read a command before you press `Enter`. A line that begins with `!` is from Flyback itself: it says what would be lost.
 
+### Give him a task
+
+```sh
+ask unpack games.zip and tell me what was in it
+```
+
+Before each step Flyback shows the command and asks:
+
+- **Run it** – this one
+- **All of this task** – this one and all others that lose nothing
+- **No** – the task ends
+
+What deletes or replaces something is always asked about one by one. He can write scripts, too: you read the text before it is written.
+
 ### What he gets to know
 
 Your question, the talk, the names of your sticks, shares and apps, with `ask why` the last command and its output, and what he looks at: names of files and games, sometimes the text of a file. Files called like a key or a password stay shut to him. It goes to your own computer and nowhere else: addresses in the internet are refused. [All of it](docs:stan.md)

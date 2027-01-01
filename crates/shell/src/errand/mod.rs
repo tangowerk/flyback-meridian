@@ -24,7 +24,7 @@ use flyback_home::{Ipv4Addr, SocketAddrV4};
 pub use flyback_package::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 /// A story isn't a command of its own.
 pub(crate) const STORY: &str = "story";
 
@@ -41,13 +41,25 @@ pub enum Favour {
     Placed(String),
     /// A link that a person has chosen in it.
     Open(String),
-    /// Commands for the line, one after the other. They only stand there: a person runs them.
-    Offer(Vec<String>),
+    /// What Stan proposes. Nothing of it happens without a person; the answer is `GOES` if something of it runs now.
+    Offer(Plan),
     /// Runs a command that only looks, and tells what it said. The shell decides whether it is one.
     See(String),
     /// Whether what a command is for is there. Otherwise: what is called like it.
     Check(String),
 }
+
+/// What is to be done, in this order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// A text that is to be written: where, and its words.
+    pub file: Option<(String, String)>,
+    pub lines: Vec<String>,
+    /// He wants to know what came of it, and goes on then.
+    pub more: bool,
+}
+
+pub(crate) const GOES: &str = "goes";
 
 /// `ask` opens these, and the shell a line to the computer that the person has named. Neither is an address that anybody has.
 pub(crate) const TO_TALK: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 1);

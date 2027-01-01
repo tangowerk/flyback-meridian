@@ -1244,7 +1244,7 @@ impl Shell {
             let last = stan::last(self.transcript());
             let own = self.state.borrow().names();
             let mut port = self.port.borrow_mut();
-            (port.last, port.own) = (last, own);
+            (port.last, port.last_failed, port.own) = (last, self.status.code != 0, own);
         }
         let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };
         let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);

@@ -1,6 +1,6 @@
 //! What the shell and its commands outside of the kernel say to each other: `Say`, and as the answer `Hear`.
 
-use super::{Favour, pack::{Bytes, Pack, Raw, enums, structs}};
+use super::{Favour, Plan, pack::{Bytes, Pack, Raw, enums, structs}};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use flyback_home::{Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, Photo, SocketAddrV4, Span, Stage, Way, Why, Zone};
 use flyback_tty::{Held, How, Key, Mouse, MouseAct, MouseButton};
@@ -64,6 +64,10 @@ pub struct About {
     pub game: Option<String>,
     /// The line before this one, what it said, and in which folder.
     pub last: Option<(String, String, String)>,
+    /// For `ask next`: what ran since he spoke, and what it said.
+    pub done: Vec<(String, String)>,
+    /// That began in a talk, and goes back there.
+    pub talks: bool,
 }
 
 /// What a command has set in its `Port`, when it has changed.
@@ -212,7 +216,8 @@ as_apps_say_it!(Entry Fault);
 
 structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone, about }
-    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last }
+    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last, done, talks }
+    Plan { file, lines, more }
     State { reading, secret, awake, open, escape, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
     Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, escape, reply }

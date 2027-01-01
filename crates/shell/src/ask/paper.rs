@@ -10,6 +10,8 @@ pub enum Piece {
     Words(String),
     /// Something to be run, that can work here.
     Line(String),
+    /// A text to be written, and where.
+    File(String, String),
     /// Something that can't.
     Wrong,
     /// Not his: about what he said.
@@ -18,6 +20,12 @@ pub enum Piece {
 
 const LOOK: &str = "LOOK";
 const SEE: &str = "SEE";
+/// Behind his commands: he wants to know what they said.
+const MORE: &str = "MORE";
+const FILE: &str = "FILE /";
+const END: &str = "END";
+/// Nobody reads a text as long as this.
+const LARGEST: usize = 16 << 10;
 /// So many of them at once.
 const SIGHTS: usize = 4;
 const LEFT_OUT: &str = "(A command of his doesn't work here and was left out.)";
@@ -28,6 +36,9 @@ pub struct Pieces {
     /// He may still want to look something up, or look at something here.
     looks: bool,
     wanted: Option<String>,
+    pub more: bool,
+    /// The text that he is writing now.
+    file: Option<(String, String)>,
     sees: Vec<String>,
     /// What may be something else than words.
     line: String,
@@ -98,6 +109,10 @@ impl Pieces {
         if self.flows || !self.line.is_empty() {
             self.ends(known, &mut new);
         }
+        if let Some((path, _)) = self.file.take() {
+            self.wrong.push((format!("FILE {path}"), "the line END behind the text is missing".into()));
+            new.push(Piece::Wrong);
+        }
         self.keep(self.all.len(), new)
     }
 
@@ -107,7 +122,7 @@ impl Pieces {
         }
         self.looks &= new.is_empty();
         // Whether what a line is for is there, somebody still has to look.
-        let wrong = new.iter().position(|p| matches!(p, Piece::Wrong | Piece::Line(_)));
+        let wrong = new.iter().position(|p| matches!(p, Piece::Wrong | Piece::Line(_) | Piece::File(..)));
         let was_held = self.held.is_some();
         if let (None, Some(at)) = (self.held, wrong) {
             self.held = Some(from + at);
@@ -118,7 +133,8 @@ impl Pieces {
 
     fn may_be_more(&self) -> bool {
         let line = self.line.trim_start();
-        line.is_empty() || self.fenced || line.starts_with(['$', '`']) || self.looks && [LOOK, SEE].iter().any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
+        let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (word == FILE || line.trim_end() == word);
+        line.is_empty() || self.fenced || self.file.is_some() || begins(MORE) || begins(FILE) || line.starts_with(['$', '`']) || self.looks && [LOOK, SEE].iter().any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
     }
 
     fn word(&mut self, c: char, new: &mut Vec<Piece>) {
@@ -142,6 +158,16 @@ impl Pieces {
     fn ends(&mut self, known: &Known, new: &mut Vec<Piece>) {
         let line = core::mem::take(&mut self.line);
         let words = line.trim();
+        if let Some((_, text)) = &mut self.file {
+            if words != END {
+                if !words.starts_with("```") && text.len() < LARGEST {
+                    *text += &format!("{}\n", line.trim_end());
+                }
+                return;
+            }
+            let Some((path, text)) = self.file.take() else { return };
+            return self.writes(path, text, known, new);
+        }
         if words.is_empty() && !self.flows && self.all.is_empty() && new.is_empty() {
             return;
         }
@@ -164,6 +190,14 @@ impl Pieces {
             if !line.is_empty() && self.sees.len() < SIGHTS && !self.sees.iter().any(|s| s == line) {
                 self.sees.push(line.into());
             }
+            return;
+        }
+        if words == MORE {
+            self.more = true;
+            return;
+        }
+        if words.starts_with(FILE) {
+            self.file = Some((words[FILE.len() - 1..].trim().into(), String::new()));
             return;
         }
         if words.starts_with("```") {
@@ -196,6 +230,22 @@ impl Pieces {
                 new.push(Piece::Wrong);
             }
         }
+    }
+
+    /// One in each answer: a person reads it.
+    fn writes(&mut self, path: String, text: String, known: &Known, new: &mut Vec<Piece>) {
+        let is_first = !self.all.iter().chain(new.iter()).any(|p| matches!(p, Piece::File(..)));
+        match if is_first { known.file(&path, &text) } else { Err("only one FILE in each answer".into()) } {
+            Ok(()) => new.push(Piece::File(path, text)),
+            Err(why) => {
+                self.wrong.push((format!("FILE {path}"), why));
+                new.push(Piece::Wrong);
+            }
+        }
+    }
+
+    pub fn file(&self) -> Option<(String, String)> {
+        self.all.iter().find_map(|p| if let Piece::File(path, text) = p { Some((path.clone(), text.clone())) } else { None })
     }
 
     /// What he says instead of a line, if that is something.
@@ -244,8 +294,12 @@ impl Pieces {
                     said += &format!("$ {line}\n");
                     lines.push(line.clone());
                 }
+                Piece::File(path, text) => said += &format!("FILE {path}\n{text}{END}\n"),
                 Piece::Wrong | Piece::Note(_) => (),
             }
+        }
+        if self.more {
+            said += MORE;
         }
         (said.trim().into(), lines)
     }
@@ -283,6 +337,12 @@ impl Paper {
                 self.flush();
             }
             Piece::Line(line) => self.alone(text::line(Ink::Bright, format!("  {line}"))),
+            // To a person the shell shows it, who then asks.
+            Piece::File(..) if self.ctx.screen && !self.ctx.elsewhere => (),
+            Piece::File(path, text) => {
+                self.alone(text::line(Ink::Bright, format!("  {path}")));
+                text.lines().for_each(|l| self.alone(text::line(Ink::Normal, format!("  {l}"))));
+            }
             Piece::Note(words) => self.alone(text::line(Ink::Dim, *words)),
             Piece::Wrong => (),
         }
@@ -369,6 +429,7 @@ mod tests {
         all.iter().map(|p| match p {
             Piece::Words(w) => w.clone(),
             Piece::Line(l) => format!("<{l}>"),
+            Piece::File(p, t) => format!("<{p}:{t}>"),
             Piece::Wrong => "!".into(),
             Piece::Note(_) => "note".into(),
         }).collect()

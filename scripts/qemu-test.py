@@ -9558,6 +9558,20 @@ def stan(me, model, again, qmp_path, wait, port):
     there.until(r"(free|used|GB|MB)", 20)
     there.type("\x15clear\r")
     there.until(r"\A/\Z")
+    # A task: the script is shown and written, it runs, and he hears what it said. Each with a yes.
+    there.type("ask write it\r")
+    for asked in (r"Stan wants to write ~/bin/hello\.sh", r"Stan wants to run: sh /home/bin/hello\.sh"):
+        there.until(asked, 30)
+        # Nobody reads as quickly as that.
+        time.sleep(1)
+        there.type("\r")
+    there.until(r"^It says hello twice\.$", 30)
+    there.type("rm /home/bin/hello.sh\r")
+    there.until(r"Remove hello\.sh\?", 20)
+    time.sleep(1)
+    there.type("\r")
+    there.type("clear\r")
+    there.until(r"\A/\Z")
     # Slow, and stopped in the middle: by Escape and by Ctrl+C, and the shell is back at once.
     for stop in ("\x1b", "\x03"):
         there.type("ask slow\r")

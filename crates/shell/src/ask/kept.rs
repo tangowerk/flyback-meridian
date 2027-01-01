@@ -40,7 +40,7 @@ impl Kept {
 
     /// The last that somebody has said was.
     pub fn is_german(&self) -> bool {
-        self.0.iter().rev().find(|k| !k.0.starts_with("ask why")).or(self.0.back()).is_some_and(|k| is_german(&k.0) || is_german(&k.1))
+        self.0.iter().rev().find(|k| !k.0.starts_with("ask why") && k.0 != super::NEXT).or(self.0.back()).is_some_and(|k| is_german(&k.0) || is_german(&k.1))
     }
 
     pub fn said(&self) -> impl Iterator<Item = (&str, &str)> {

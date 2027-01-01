@@ -42,6 +42,7 @@ As a word of the line (`ask setup key abc`) it isn't taken, because it would sta
 | `ask how do I copy a disk?` | one answer |
 | `ask` | a talk, until Escape |
 | `ask why` | what went wrong: he gets the last command and what it said. After an error a small line reminds you of it |
+| `ask next` | goes on with a task after 12 steps |
 | `ask new` | he forgets what was said |
 | `ask off`, `ask on` | he goes home, and comes back |
 
@@ -59,6 +60,27 @@ He gets at most 6,000 bytes of what such a command says, and nothing out of file
 
 All other commands come into the line when he is done, one after the other: Enter runs one, Escape takes them away. In the talk they stand below his answer, and Enter alone runs the first one. Flyback looks at each before you see it: whether there is such a command, with these options, and whether the game, the files and the folders are there. If not, he gets the nearest names and has to think again.
 That doesn't make it right. Read before you press Enter. Where something would be lost Flyback says so itself, in a line that begins with `!`; then Enter in the talk only puts the command into the line.
+
+### Tasks
+
+What takes several steps he does one after the other, and looks at what each one said:
+
+```
+/ ask unpack games.zip and tell me what was in it
+  unzip /home/games.zip -d /home/games
+  ls /home/games
+Stan wants to run: unzip /home/games.zip -d /home/games
+[Run it] [All of this task] [No]
+```
+
+- *All of this task* is a yes to everything in it that loses nothing. What would delete or replace something, goes into the network, starts a script or an app, or changes what runs at a start is asked about each time; where something would be lost *No* is the first button. What only looks runs without a question.
+- *No*, Ctrl+C, Escape or another line ends the task. What has run stays as it is.
+- If a step fails the ones behind it don't run: he hears what it said and has to think again.
+- After 12 steps he stops, `ask next` goes on. A game ends the task, as it has the screen then.
+
+He can also write a text or a script, below `/home` or `/tmp`, up to 150 lines. Flyback checks the commands in a script, shows all of it and asks *Write it* or *No*. Running it is a question of its own.
+
+Without somebody in front of it (`ask "..." | cat`, `ssh ADDRESS ask ...`) his commands and texts are only words.
 
 ## What goes where
 

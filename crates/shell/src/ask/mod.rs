@@ -10,12 +10,13 @@ mod offer;
 mod paper;
 mod words;
 
-pub use offer::{MOST as MOST_OFFERED, blank, is_line};
+pub use offer::{MOST as MOST_OFFERED, blank, is_file, is_line};
 
 use crate::{
     commands::{none, say, say_all},
-    errand::{self, Favour, favour, talk::About},
+    errand::{self, Favour, GOES, Plan, favour, talk::About},
     parse::Word,
+    stan,
     streams::Input,
     table::Flags,
     text,
@@ -27,6 +28,9 @@ use kept::Kept;
 use line::Heard;
 use offer::Known;
 use paper::{Paper, Piece, Pieces};
+
+/// As the talk keeps it.
+const NEXT: &str = "ask next";
 
 /// A chapter of the manual: what it is called, and its text.
 pub type Book = (&'static str, &'static str);
@@ -52,7 +56,9 @@ struct Talk<'a> {
     kept: Kept,
     known: Known,
     /// Of his last answer.
-    offered: Vec<String>,
+    plan: Plan,
+    /// What he has wanted to know has run.
+    is_next: bool,
 }
 
 pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>, books: &[Book]) -> Res<Input> {
@@ -66,10 +72,22 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
         return Ok(say("A new talk. What was said is gone."));
     }
     let known = Known::new(&about);
-    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, offered: Vec::new() };
+    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false };
     if asked == "why" {
         let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
         return talk.once(question, short, reads).await;
+    }
+    if asked == stan::NEXT {
+        let (question, talks) = (talk.next(), talk.about.talks);
+        talk.is_next = true;
+        if !talks || !ctx.screen {
+            return talk.once(question, NEXT.into(), None).await;
+        }
+        ctx.port.borrow_mut().escape = Some(false);
+        if !talk.says(&question, NEXT).await {
+            talk.goes_on(false).await?;
+        }
+        return Ok(none());
     }
     if !asked.is_empty() {
         let short = asked.clone();
@@ -78,7 +96,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
     if !ctx.screen {
         return Err("ask: what? A talk needs somebody at the keyboard: ask how do I copy a disk".into());
     }
-    talk.goes_on().await?;
+    talk.goes_on(true).await?;
     Ok(none())
 }
 
@@ -94,6 +112,18 @@ impl Talk<'_> {
         Some((question, format!("ask why: {line}"), first))
     }
 
+    /// What ran, and what it said.
+    fn next(&self) -> String {
+        let each = SAID / self.about.done.len().max(1);
+        let ran: String = self.about.done.iter().map(|(line, said)| {
+            let said = clean(said);
+            let said = said[said.ceil_char_boundary(said.len().saturating_sub(each))..].trim();
+            format!("[{}]\n<output>\n{}\n</output>\n", clean(line), if said.is_empty() { "(it printed nothing)" } else { said })
+        }).collect();
+        let wanted = self.kept.said().filter(|s| !s.0.starts_with("ask ")).last().map_or("", |s| s.0);
+        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\nIs something still to be done for that? Then go on with the next command, and MORE behind it if you need to see what it says. Is it done? Then say in one or two short sentences what came of it, without a command.")
+    }
+
     /// One question, and its answer: on the screen word by word, for everybody else at the end.
     async fn once(mut self, question: String, short: String, reads: Option<String>) -> Res<Input> {
         let mut paper = Paper::new(self.ctx, self.ctx.shown);
@@ -106,18 +136,37 @@ impl Talk<'_> {
     }
 
     /// The shell says what Enter does with the commands, and what would be lost.
-    async fn hands_over(&mut self) {
-        if self.ctx.screen {
-            let _ = favour(self.ctx, Favour::Offer(self.offered.clone())).await;
+    /// `true`: something runs now, and this here ends.
+    async fn hands_over(&mut self) -> bool {
+        if !self.ctx.screen {
+            return false;
+        }
+        match errand::asks(self.ctx, Favour::Offer(self.plan.clone())).await {
+            Ok(said) => said == GOES,
+            Err(why) => {
+                self.ctx.out(Out::Lines([text::line(Ink::Normal, why)].into()));
+                false
+            }
         }
     }
 
+    /// An answer in the talk.
+    async fn says(&mut self, question: &str, short: &str) -> bool {
+        let mut paper = Paper::new(self.ctx, true);
+        if let Err(why) = self.answers(question, short, None, &mut paper).await {
+            self.ctx.out(Out::Lines([text::line(Ink::Normal, why)].into()));
+        }
+        self.hands_over().await
+    }
+
     /// Until somebody leaves.
-    async fn goes_on(&mut self) -> Res<()> {
+    async fn goes_on(&mut self, greets: bool) -> Res<()> {
         let dim = |words: &str| self.ctx.out(Out::Lines([text::line(Ink::Dim, words)].into()));
         let now = self.ctx.port.borrow().now;
-        self.ctx.out(Out::Lines([text::line(Ink::Normal, words::hello(now, self.kept.is_empty()))].into()));
-        dim("Escape ends the talk. ask new forgets it.");
+        if greets {
+            self.ctx.out(Out::Lines([text::line(Ink::Normal, words::hello(now, self.kept.is_empty()))].into()));
+            dim("Escape ends the talk. ask new forgets it.");
+        }
         loop {
             self.ctx.out(Out::Lines([text::line(Ink::Dim, "> ")].into()));
             {
@@ -127,34 +176,38 @@ impl Talk<'_> {
             let Some(asked) = self.ctx.ask_or_leave().await else { return Ok(()) };
             let asked: String = asked.trim().chars().take(QUESTION).collect();
             match asked.as_str() {
-                "" if !self.offered.is_empty() => return Ok(()),
+                "" if !self.plan.lines.is_empty() => return Ok(()),
                 "" => continue,
                 "bye" | "exit" | "quit" | "tschüss" => return Ok(()),
                 _ => (),
             }
             self.ctx.port.borrow_mut().escape = Some(false);
-            let mut paper = Paper::new(self.ctx, true);
-            if let Err(why) = self.answers(&asked, &asked, None, &mut paper).await {
-                self.ctx.out(Out::Lines([text::line(Ink::Normal, why)].into()));
+            if self.says(&asked, &asked).await {
+                return Ok(());
             }
-            self.hands_over().await;
         }
     }
 
     /// Asks, lets him look things up, looks at his commands, and keeps what was said.
     async fn answers(&mut self, question: &str, short: &str, reads: Option<&str>, paper: &mut Paper) -> Res<()> {
         let question: String = clean(question).chars().take(QUESTION + SAID).collect();
-        let system = words::system(&self.about, self.books, words::is_still_german(&question, !self.kept.is_empty() && self.kept.is_german()), &self.kept.said().map(|s| s.1).collect::<String>());
+        let is_next = core::mem::take(&mut self.is_next);
+        let is_german = self.kept.is_german() && !self.kept.is_empty();
+        let is_german = if is_next { is_german } else { words::is_still_german(&question, is_german) };
+        let system = words::system(&self.about, self.books, is_german, &self.kept.said().map(|s| s.1).collect::<String>());
         let mut all: Vec<(&str, String)> = [("system", system)].into();
         all.extend(self.kept.said().flat_map(|(q, a)| [("user", q.into()), ("assistant", a.into())]));
-        self.offered.clear();
+        self.plan = Plan::default();
         let mut pieces = Pieces::new(true);
-        all.push(("user", format!("{question}\n\n{FIRST}")));
-        let heard = line::ask(self.ctx, &self.about, &all, FEW, |words| _ = pieces.feed(words, &self.known)).await?;
-        pieces.end(&self.known);
-        all.pop();
-        if let Heard::Left = heard {
-            return Ok(());
+        // In the middle of something he has just seen what he wanted to.
+        if !is_next {
+            all.push(("user", format!("{question}\n\n{FIRST}")));
+            let heard = line::ask(self.ctx, &self.about, &all, FEW, |words| _ = pieces.feed(words, &self.known)).await?;
+            pieces.end(&self.known);
+            all.pop();
+            if let Heard::Left = heard {
+                return Ok(());
+            }
         }
         // With an error the command that made it is what matters.
         let wanted = pieces.wanted().into_iter().chain(reads.map(|name| format!("help {name}"))).collect::<Vec<_>>().join(", ");
@@ -195,7 +248,10 @@ impl Talk<'_> {
         if said.trim().is_empty() {
             return Err(format!("{}: it had nothing to say. Ask again", self.about.place));
         }
-        self.offered = lines;
+        // Stopped in the middle he proposes nothing. And whoever is at it wants to know how the next one went, whether he says so or not.
+        if !is_left {
+            self.plan = Plan { file: pieces.file(), more: (pieces.more || is_next) && !(lines.is_empty() && pieces.file().is_none()), lines };
+        }
         self.kept.add(short, &said);
         self.kept.save(self.ctx).await;
         Ok(())
@@ -229,7 +285,12 @@ impl Talk<'_> {
 
     /// Games and files that he names have to be there: the shell looks. The first line may bring what the others want.
     async fn checks(&self, pieces: &mut Pieces) {
+        let file = pieces.file();
         for line in pieces.lines().into_iter().take(1) {
+            // That comes only now.
+            if file.as_ref().is_some_and(|(path, _)| line.contains(&**path)) {
+                continue;
+            }
             if let Err(why) = favour(self.ctx, Favour::Check(line.clone())).await {
                 pieces.refuse(&line, why);
             }
@@ -245,7 +306,7 @@ impl Talk<'_> {
             wrong.truncate(MOST_OFFERED);
             let lines: Vec<String> = wrong.iter().map(|(line, why)| format!("$ {line}   ({why})")).collect();
             all.push(("assistant", said));
-            all.push(("user", format!("These lines don't work on Flyback:\n{}\nWrite only the right ones instead, each begins with \"$ \", and nothing else. If there is none, one short sentence says what is missing.", lines.join("\n"))));
+            all.push(("user", format!("These lines don't work on Flyback:\n{}\nWrite only the right ones instead, each begins with \"$ \", and nothing else. A text is written again as a whole, from FILE to END. If there is none, one short sentence says what is missing.", lines.join("\n"))));
             let (mut new, mut heard) = (Pieces::new(false), Vec::new());
             let done = line::ask(self.ctx, &self.about, all, FEW * 4, |words| heard.extend(new.feed(words, &self.known))).await;
             new.end(&self.known);
@@ -254,8 +315,9 @@ impl Talk<'_> {
             }
             self.checks(&mut new).await;
             let lines = new.lines();
-            if !lines.is_empty() || new.wrong.is_empty() {
-                mended = if lines.is_empty() { new.words().into_iter().collect() } else { lines.into_iter().map(Piece::Line).collect() };
+            let file = new.file().map(|(path, text)| Piece::File(path, text));
+            if file.is_some() || !lines.is_empty() || new.wrong.is_empty() {
+                mended = if file.is_some() { file.into_iter().chain(lines.into_iter().map(Piece::Line)).collect() } else if lines.is_empty() { new.words().into_iter().collect() } else { lines.into_iter().map(Piece::Line).collect() };
                 break;
             }
             (wrong, said) = (new.wrong.clone(), new.all().0);

@@ -83,6 +83,7 @@ fn what_it_looks_like() {
     for columns in [40, 80] {
         let mut d = classics::desk(columns);
         lead(&mut d, &servers, "/locked");
+        d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
         d.shell.text("ask setup key\n");
         until(&mut d, "a key", |d| d.shell.is_reading());
         d.shell.paste_text("not-the-right-one\n");
@@ -92,6 +93,17 @@ fn what_it_looks_like() {
         run(&mut d, "cat nothing");
         run(&mut d, "ask how full is my card?");
         classics::picture(&d, "stan");
+        begin(&mut d, "ask tidy up here");
+        say(&mut d, "All of this task");
+        until(&mut d, "the last one", |d| d.shell.question().is_some_and(|q| q.contains("rm ")));
+        classics::picture(&d, "stan-task");
+        say(&mut d, "No");
+        until(&mut d, "the end", rests);
+        begin(&mut d, "ask write it");
+        until(&mut d, "a question", |d| d.shell.question().is_some());
+        classics::picture(&d, "stan-script");
+        say(&mut d, "No");
+        until(&mut d, "the end", rests);
         run(&mut d, "ask setup hello");
         run(&mut d, "help ask");
         classics::picture(&d, "stan-help");
@@ -425,4 +437,123 @@ fn what_enter_starts() {
         d.shell.text(&format!("start the {word}\n"));
         until(&mut d, "the command", |d| d.last().contains(hint) && d.shell.is_reading());
     }
+}
+
+/// Presses a button of the question that is open.
+fn say(d: &mut Desk, button: &str) {
+    until(d, button, |d| d.shell.question().is_some());
+    let question = d.shell.question().unwrap();
+    let buttons: Vec<&str> = question.split_once('<').unwrap().1.trim_end_matches('>').split("> <").collect();
+    let at = buttons.iter().position(|b| *b == button).unwrap_or_else(|| panic!("{button}: {question}"));
+    (0..at).for_each(|_| d.shell.press_key(Key::Right { word: false }, false, false, false));
+    d.shell.text("\n");
+    until(d, "the answer", |d| d.shell.question().is_none_or(|q| q != question));
+}
+
+fn begin(d: &mut Desk, line: &str) {
+    d.shell.press_key(Key::Ctrl('u'), false, true, false);
+    d.shell.text(&format!("{line}\n"));
+}
+
+fn rests(d: &Desk) -> bool {
+    !d.shell.is_busy() && d.shell.question().is_none()
+}
+
+/// Step by step: each with a question, or all that loses nothing with one, and what loses something always by itself.
+#[test]
+fn a_task() {
+    for whole in [false, true] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+        begin(&mut d, "ask tidy up here");
+        until(&mut d, "a question", |d| d.shell.question().is_some());
+        assert!(d.shell.question().unwrap().contains("Stan wants to run: mkdir /home/new <Run it> <All of this task> <No>") && !d.world.has("/home/new"), "{:?}", d.shell.question());
+        say(&mut d, if whole { "All of this task" } else { "Run it" });
+        if !whole {
+            say(&mut d, "Run it");
+            say(&mut d, "Run it");
+        }
+        until(&mut d, "the last one", |d| d.shell.question().is_some_and(|q| q.contains("rm ")));
+        assert!(d.shell.question().unwrap().contains("<No> <Run it>") && d.last().contains("! ~/keep.txt is gone then"), "{}", d.last());
+        assert!(d.world.has("/home/new/a") && d.world.has("/home/new/b") && d.world.has("/home/keep.txt"));
+        say(&mut d, "Run it");
+        // rm asks by itself, too.
+        say(&mut d, "Remove");
+        until(&mut d, "the end", |d| all(d).contains("All of it is tidy.") && rests(d));
+        assert!(!d.world.has("/home/keep.txt") && typed(&d).is_empty());
+        assert!(d.run("ask next").contains("isn't in the middle"));
+    }
+}
+
+#[test]
+fn a_task_that_ends_early() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+    // By a no, by Ctrl+C, and by another line.
+    for how in 0..3 {
+        begin(&mut d, "ask tidy up here");
+        until(&mut d, "a question", |d| d.shell.question().is_some());
+        match how {
+            0 => say(&mut d, "No"),
+            1 => d.shell.press_key(Key::Ctrl('c'), false, true, false),
+            _ => begin(&mut d, "echo else"),
+        }
+        until(&mut d, "the end", rests);
+        d.settle();
+        assert!(!d.world.has("/home/new") && d.run("ask next").contains("isn't in the middle"), "{how}: {}", d.last());
+    }
+    // What comes behind something that failed isn't run: he hears of it first.
+    begin(&mut d, "ask what fails");
+    say(&mut d, "All of this task");
+    until(&mut d, "the end", |d| all(d).contains("So it isn't there.") && rests(d));
+    assert!(d.world.has("/home/keep.txt"));
+    // And nobody goes on for ever. A look needs no yes.
+    begin(&mut d, "ask endless");
+    until(&mut d, "the end", |d| d.last().contains("12 steps") && rests(d));
+    assert_eq!(all(&d).matches("/ echo again").count().max(all(&d).matches("~ echo again").count()), 12, "{}", all(&d));
+}
+
+#[test]
+fn a_script_of_his() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    begin(&mut d, "ask write it badly");
+    until(&mut d, "a question", |d| d.shell.question().is_some());
+    assert!(d.last().contains("~/bin/hello.sh\n  # says hello\n  for i in 1 2; do\n      echo Hello $i\n  done") && !all(&d).contains("brew"), "{}", d.last());
+    assert!(!d.world.has("/home/bin/hello.sh"));
+    say(&mut d, "Write it");
+    // A script is run with a question each time.
+    until(&mut d, "a question", |d| d.shell.question().is_some());
+    assert_eq!(d.world.data("/home/bin/hello.sh"), "# says hello\nfor i in 1 2; do\n    echo Hello $i\ndone\n");
+    say(&mut d, "Run it");
+    until(&mut d, "the end", |d| all(d).contains("It says hello twice.") && rests(d));
+    // Once it is there nothing happens by Enter alone.
+    begin(&mut d, "ask write it");
+    until(&mut d, "a question", |d| d.shell.question().is_some());
+    assert!(d.shell.question().unwrap().contains("<No> <Write it>") && d.last().contains("! ~/bin/hello.sh is there already"), "{}", d.last());
+    say(&mut d, "No");
+    // Somebody behind a pipe gets its words, and nothing is written.
+    assert!(run(&mut d, "ask \"write it\" | cat").contains("echo Hello $i"));
+}
+
+/// Begun in a talk it ends there.
+#[test]
+fn a_task_in_the_talk() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+    begin(&mut d, "ask");
+    until(&mut d, "a line", |d| d.shell.is_reading());
+    d.shell.text("tidy up\n");
+    say(&mut d, "All of this task");
+    until(&mut d, "the last one", |d| d.shell.question().is_some_and(|q| q.contains("rm ")));
+    say(&mut d, "No");
+    until(&mut d, "a line", |d| d.shell.is_reading());
+    d.shell.text("how full is it?\n");
+    until(&mut d, "an answer", |d| d.last().contains("thank you") && d.shell.is_reading());
+    d.shell.press_key(Key::Escape, false, false, false);
+    until(&mut d, "the end", rests);
+    assert!(d.world.has("/home/keep.txt") && d.world.has("/home/new/b"));
 }

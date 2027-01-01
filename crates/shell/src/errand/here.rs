@@ -85,7 +85,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         }
         format!("{name}: {why}")
     })?;
-    let talks = command == "ask" && job.words.is_empty();
+    let talks = command == "ask" && (job.words.is_empty() || job.about.as_ref().is_some_and(|a| a.talks));
     let mut errand = Errand {
         talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
     };
@@ -566,9 +566,9 @@ impl Errand {
             }
             // What they say goes back to it.
             Ask::Favour(Favour::See(line)) => Reply::Favour(Box::pin(crate::stan::see(&ctx, &line)).await),
-            Ask::Favour(Favour::Offer(lines)) => {
-                Box::pin(crate::stan::offers(&ctx, lines, self.talks)).await;
-                granted(Ok(()))
+            Ask::Favour(Favour::Offer(plan)) => {
+                let goes = Box::pin(crate::stan::offers(&ctx, plan, self.talks)).await;
+                Reply::Favour(goes.map(|goes| if goes { super::GOES.into() } else { String::new() }))
             }
             Ask::Favour(Favour::Check(line)) => granted(Box::pin(crate::stan::check(&ctx, &line)).await),
             Ask::Favour(what) => granted(Box::pin(favour(&ctx, what)).await),
@@ -861,12 +861,8 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             pause().await;
             shown
         }
-        Favour::Offer(lines) => {
-            crate::stan::offers(ctx, lines, false).await;
-            Ok(())
-        }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Offer(_) => Ok(()),
     }
 }
 

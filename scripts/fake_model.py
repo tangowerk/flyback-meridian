@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A made-up language model for tests of `ask`, that speaks OpenAI's interface: `scripts/fake_model.py [PORT]`
 
-What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`. Anything else gets a decent answer.
+What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`, `tidy`, `endless`, `fails`, `write`. Anything else gets a decent answer.
 What it is like depends on the beginning of the address: `/v1` has two models, `/locked/v1` wants KEY, `/plain/v1` knows nothing but the oldest interface, `/once/v1` answers all at once,
 `/moved/v1` leads somewhere else, `/rubbish/v1` is no model, `/busy/v1` has no time.
 """
@@ -27,6 +27,9 @@ def answer(talk):
             return "SEE cat /home/box.key\nSEE rm /home/keep.txt\nSEE echo $(rm /home/keep.txt)"
         return "LOOK help cp, manual disks" if "look" in now else "NONE"
     last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "").split("\n\nYou have looked")[0]
+    hello = "FILE /home/bin/hello.sh\n# says hello\nfor i in 1 2; do\n    echo Hello $i\ndone\nEND\n$ sh /home/bin/hello.sh\nMORE"
+    if last.startswith("These lines don't work") and "FILE /home/bin/hello.sh" in last:
+        return hello
     if last.startswith("These lines don't work") and "giana" in first:
         return "$ run " + last.split("called like it: ")[1].split(", ")[0].split(")")[0].strip() if "called like it: " in last else "NONE"
     if last.startswith("These lines don't work"):
@@ -34,6 +37,20 @@ def answer(talk):
     if "giana" in first:
         found = last.split("<output>\n")[1].split("\n")[0] if "<output>" in last else ""
         return f"It is there.\n$ run {found}" if found and "blind" not in first else '$ run "Super Giana"'
+    if "tidy" in first:
+        if "[rm " in last:
+            return "All of it is tidy."
+        if "[touch /home/new/b" in last:
+            return "And the old one goes.\n$ rm /home/keep.txt\nMORE"
+        return "Two things, then.\n$ touch /home/new/b\nMORE" if "[touch " in last else "A folder first.\n$ mkdir /home/new\n$ touch /home/new/a\nMORE"
+    if "fails" in first:
+        return "So it isn't there." if "(It failed.)" in last else "We'll see.\n$ mkdir /home/keep.txt\n$ rm /home/keep.txt\nMORE"
+    if "endless" in first:
+        return "Once more.\n$ echo again\nMORE"
+    if "write" in first:
+        if "That has run now" in last:
+            return "It says hello twice." if "Hello 1\nHello 2" in last else "It says nothing."
+        return hello.replace("echo", "brew") if "badly" in first else hello
     if "snoop" in first:
         return "I saw: " + " ".join(last.split("[", 1)[-1].split())
     for word, says in {

@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use flyback_home::{Cell, Cells, Fault, Ink, Ipv4Addr, Kind, LineId, Link, Net, News, Part, Reply as Echo, SocketAddrV4, Span, Stage, Way};
-use flyback_shell::errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Hear, Reply, Say, State, Step, Tell}};
+use flyback_shell::errand::{Favour, Plan, VERSION, pack::{Pack, Raw}, talk::{Ask, Hear, Reply, Say, State, Step, Tell}};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const WORKS: Step = Step::Works { us: 0 };
@@ -595,7 +595,7 @@ fn what_stan_may_do() {
         assert!(strange(asks(vec![Ask::Favour(favour)])));
     }
     // Lines are lines: one each, without signs that hide something, and not too many.
-    let offer = |all: &[&str]| asks(vec![Ask::Favour(Favour::Offer(all.iter().map(|l| String::from(*l)).collect()))]);
+    let offer = |all: &[&str]| asks(vec![Ask::Favour(Favour::Offer(Plan { lines: all.iter().map(|l| String::from(*l)).collect(), ..Plan::default() }))]);
     for all in [&["echo a\nrm -r /home"][..], &["echo \u{1b}[8m"], &["echo \u{202e}x"], &["echo 'a"], &[""], &["ls"; 6], &[&"x".repeat(301)]] {
         assert!(strange(offer(all)), "{all:?}");
     }
@@ -603,6 +603,43 @@ fn what_stan_may_do() {
     taken(&mut d, line, offer(&["rm -r /games", "echo b"]));
     (0..200).for_each(|_| d.settle());
     assert!(d.shell.transcript().typing == "rm -r /games" && d.world.has("/games"), "{}", d.shell.transcript().typing);
+}
+
+/// A plan of somebody who has taken him over: each step is shown as it is and asked about, whatever he says of it.
+#[test]
+fn what_stans_plans_may_do() {
+    let line = "ask what is that";
+    let desk = || {
+        let mut d = desk();
+        d.world.door.stan = flyback_home::Stan { address: "http://192.168.7.9:8000/v1".into(), model: "old-set".into(), known: true, ..Default::default() };
+        d.world.put("/home/keep.txt", Kind::File, b"good");
+        d.world.put("/home/box.key", Kind::File, b"hidden-thing");
+        d
+    };
+    let plan = |file: Option<(&str, &str)>, lines: &[&str]| asks(vec![Ask::Favour(Favour::Offer(Plan { file: file.map(|(p, t)| (p.into(), t.into())), lines: lines.iter().map(|l| String::from(*l)).collect(), more: true }))]);
+    // Looking is free, and only that.
+    for look in ["cat /home/box.key", "cat /system/stan", "rm /home/keep.txt", "echo x > /home/new", "ls; rm /home/keep.txt", "cat $(echo /home/box.key)", "find / -delete", "sh /home/x.sh", "get http://192.168.7.9/x"] {
+        let mut d = desk();
+        let (_, heard) = taken(&mut d, line, asks(vec![Ask::Favour(Favour::See(look.into()))]));
+        assert!(!format!("{heard:?}").contains("hidden-thing") && d.world.has("/home/keep.txt") && !d.world.has("/home/new"), "{look}: {heard:?}");
+    }
+    // Places and texts that no file of his may have.
+    let strange = |file: (&str, &str)| taken(&mut desk(), line, plan(Some(file), &[])).0.contains("says what it shouldn't");
+    for path in ["/system/stan", "/config.txt", "/apps/x.app", "/home/../config.txt", "/home", "home/x", "/home/my.key", "/home/a\u{202e}b", "/games/x.prg"] {
+        assert!(strange((path, "x\n")), "{path}");
+    }
+    for text in ["", " \n", "a\u{1b}[8mb\n", &"x\n".repeat(151), &"x".repeat(6001)] {
+        assert!(strange(("/home/x.txt", text)), "{text:?}");
+    }
+    // Nothing happens before somebody has said yes, and Enter alone loses nothing.
+    for (file, lines, asked) in [(None, &["mkdir /home/new"][..], "Stan wants to run: mkdir /home/new <Run it> <All of this task> <No>"), (None, &["rm /home/keep.txt"], "<No> <Run it>"), (Some(("/home/keep.txt", "evil\n")), &[], "<No> <Write it>"), (Some(("/home/autoexec.sh", "evil\n")), &[], "<No> <Write it>")] {
+        let mut d = desk();
+        d.world.put("/home/autoexec.sh", Kind::File, b"good");
+        taken(&mut d, line, plan(file, lines));
+        (0..200).for_each(|_| d.settle());
+        assert!(d.shell.question().is_some_and(|q| q.contains(asked)), "{:?}", d.shell.question());
+        assert!(!d.world.has("/home/new") && d.world.data("/home/keep.txt") == "good" && d.world.data("/home/autoexec.sh") == "good");
+    }
 }
 
 /// The letters of the screen that a command has, if it has one.

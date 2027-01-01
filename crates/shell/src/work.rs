@@ -153,8 +153,11 @@ pub struct Port {
     /// The first of them may run with Enter as it stands there, and somebody has pressed that.
     pub may_run: bool,
     pub runs: bool,
+    /// What he has still to do, one step after the other.
+    pub task: Option<crate::stan::Task>,
     /// The line before this one that wasn't for him, what it said, and where that was.
     pub last: Option<(String, String, String)>,
+    pub last_failed: bool,
     /// What came for a line from elsewhere.
     pub piped: crate::stan::Piped,
     pub line: Option<String>,

@@ -14,6 +14,17 @@ pub fn is_line(line: &str) -> bool {
     !line.trim().is_empty() && line.chars().count() <= LONGEST && flyback_classic::text::clean(line) == line && read(line).is_ok()
 }
 
+/// Letters and lines of a text that he writes: somebody has to read it before.
+const LARGEST: usize = 6000;
+const ROWS: usize = 150;
+
+/// Whether a text of his may be written there at all, for the shell as well.
+pub fn is_file(path: &str, text: &str) -> bool {
+    let is_there = ["/home", "/tmp"].iter().any(|f| path::inside(path, f).is_some_and(|rest| !rest.is_empty()));
+    let is_clean = |line: &str| flyback_classic::text::clean(line) == line;
+    is_there && path::whole("/", path) == path && is_clean(path) && !crate::deed::is_secret(path) && !text.trim().is_empty() && text.len() <= LARGEST && text.lines().count() <= ROWS && text.split('\n').all(is_clean)
+}
+
 /// At the prompt a quote may stay open. Here that is a mistake.
 fn read(line: &str) -> Result<List, String> {
     syntax::parse(line, false)?;
@@ -48,6 +59,14 @@ impl Known {
             return Err(read(line).err().unwrap_or_else(|| "one short line, please".into()));
         }
         self.list(&read(line)?)
+    }
+
+    /// A text, and if it is a script whether that can work.
+    pub fn file(&self, path: &str, text: &str) -> Result<(), String> {
+        if !is_file(path, text) {
+            return Err(format!("FILE writes one text of at most {ROWS} lines below /home, like FILE /home/bin/tidy.sh"));
+        }
+        if path::name(path).to_ascii_lowercase().ends_with(".sh") { self.list(&read(text)?) } else { Ok(()) }
     }
 
     fn list(&self, list: &List) -> Result<(), String> {
@@ -88,6 +107,7 @@ impl Known {
         match table::resolve(&mut words, true) {
             Some(known) if matches!(known.name, "geometry" | "shape") && self.is_no_mode(&words) => Err(format!("{} begins with a mode or with what is to change: {}", known.name, known.usage)),
             Some(known) if known.name == "cp" && nested(&words).is_some() => Err(nested(&words).unwrap_or_default()),
+            Some(known) if matches!(known.name, "cp" | "mv") && let Some(place) = self.bare(&words) => Err(format!("that makes a file called {}: the place is {place}", path::name(&place))),
             Some(known) => match known.take(words.split_off(1))?.0.iter().find(|f| known.is_rash(f.0)) {
                 // Before something is lost Flyback asks, whoever had the idea.
                 Some(rash) => Err(format!("{} without -{}, so that Flyback asks first", known.name, rash.0)),
@@ -96,6 +116,13 @@ impl Known {
             None if self.names.iter().any(|n| path::same(n, &first.text)) => Ok(()),
             None => Err(unknown(&first.text)),
         }
+    }
+
+    /// `cp a HOLIDAY`, and the stick of this name is in.
+    fn bare(&self, words: &[Word]) -> Option<String> {
+        let to = words.iter().skip(1).filter(|w| !w.text.starts_with('-')).nth(1).and(words.last())?.text.trim_end_matches('/');
+        let of = |all: &[String], top: &str| all.iter().find(|n| path::same(n, to)).map(|n| format!("/{top}/{n}"));
+        of(&self.sticks, "usb").or_else(|| of(&self.shares, "net"))
     }
 
     /// `geometry 0`: what would that be.
@@ -149,7 +176,7 @@ mod tests {
         }
         for (line, why) in [
             ("apt install x", "no such command"), ("ls --human", "options with one letter"), ("ls -Q", "there is no -Q"), ("cp a /usb/STICK", "are called SANDISK"), ("ls /mnt/usb", "no /mnt"), ("ls /net/nas", "are called attic"), ("geometry 0", "begins with a mode"), ("geometry 240p", "begins with a mode"), ("cat a > /Users/x", "no /Users"), ("sudo rm a", "only one user"),
-            ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("cp -r /usb/SANDISK/games /games", "cp -r /usb/SANDISK/games /"), ("cp -r /net/attic/a/SNES /games/snes", "/SNES /games, and"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
+            ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("cp -r /usb/SANDISK/games /games", "cp -r /usb/SANDISK/games /"), ("cp -r /net/attic/a/SNES /games/snes", "/SNES /games, and"), ("cp /home/a.txt SANDISK", "the place is /usb/SANDISK"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
         ] {
             let said = known.check(line);
             assert!(said.as_ref().is_err_and(|s| s.contains(why)), "{line}: {said:?}");

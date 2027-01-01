@@ -380,7 +380,7 @@ impl Leave {
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             // They come from a stranger: what only looks like a line never gets there.
             ("ask", Favour::See(line) | Favour::Check(line)) => crate::ask::is_line(line),
-            ("ask", Favour::Offer(lines)) => lines.len() <= crate::ask::MOST_OFFERED && lines.iter().all(|l| crate::ask::is_line(l)),
+            ("ask", Favour::Offer(plan)) => plan.lines.len() <= crate::ask::MOST_OFFERED && plan.lines.iter().all(|l| crate::ask::is_line(l)) && plan.file.as_ref().is_none_or(|(path, text)| crate::ask::is_file(path, text)),
             _ => false,
         }
     }

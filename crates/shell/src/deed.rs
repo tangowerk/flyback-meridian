@@ -267,6 +267,8 @@ pub struct Weighed {
     pub losses: Vec<String>,
     /// What else is known for sure.
     pub notes: Vec<String>,
+    /// Something else has the screen after it.
+    pub leaves: bool,
 }
 
 impl Weighed {
@@ -279,9 +281,10 @@ impl Weighed {
 pub async fn weigh(ctx: &Ctx, line: &str) -> Weighed {
     let own = ctx.port.borrow().own.clone();
     let settings = ctx.now(|w| w.settings()).await;
-    let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new() };
+    let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new(), leaves: false };
     let Some(reader) = read(line, &ctx.folder, &own, settings) else { return all };
     all.deed = reader.worst.unwrap_or(Deed::Looks);
+    all.leaves = reader.all.iter().any(|one| one.name == "run");
     for name in &reader.runs {
         let is_one = crate::commands::runs(ctx, name).await.is_ok_and(|found| is_game(&found.path));
         all.deed = all.deed.max(if is_one { Deed::Changes } else { Deed::Grave });
@@ -305,7 +308,11 @@ pub async fn weigh(ctx: &Ctx, line: &str) -> Weighed {
 
 /// A file that is there, as people call it.
 async fn there(ctx: &Ctx, word: &Word) -> Option<String> {
-    let found = ctx.look(&ctx.whole(&word.text)).await.ok()??;
+    is_there(ctx, &word.text).await
+}
+
+pub async fn is_there(ctx: &Ctx, path: &str) -> Option<String> {
+    let found = ctx.look(&ctx.whole(path)).await.ok()??;
     let is_file = matches!(found.entry.kind, Kind::File | Kind::Game) && !found.path.starts_with("/dev/");
     is_file.then(|| path::shown(&found.path))
 }
