@@ -11,7 +11,7 @@ rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>
 flags="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
 # Those that compute much have a profile, each its own (crates/apps/profile, made by scripts/profile.sh). LUNEO_BEAM_APPS_PROFILE= builds without.
 profiles=${LUNEO_BEAM_APPS_PROFILE-$PWD/crates/apps/profile}
-busy="amiga c64 neogeo nes pc"
+busy="amiga c64 neogeo nes pc snes"
 . scripts/profile-use.sh
 names="--cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 mkdir -p target/apps

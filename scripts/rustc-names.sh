@@ -21,7 +21,7 @@ while [ "$n" -gt 0 ]; do
         # and Ringlet, which is built for size, takes 18 % longer on the Pi with it.
         -Cprofile-use=*)
             case "${CARGO_PKG_NAME-}" in
-                badline-core | luneo-beam-a500 | luneo-beam-emu | luneo-beam-jit | luneo-beam-neogeo | luneo-beam-nes | luneo-beam-opl3 | luneo-beam-pc | luneo-beam-pc486 | luneo-beam-proto | luneo-beam-tune | luneo-beam-ym2610 | luneo-beam-z80) ;;
+                badline-core | luneo-beam-a500 | luneo-beam-emu | luneo-beam-jit | luneo-beam-neogeo | luneo-beam-nes | luneo-beam-opl3 | luneo-beam-pc | luneo-beam-pc486 | luneo-beam-proto | luneo-beam-snes | luneo-beam-tune | luneo-beam-ym2610 | luneo-beam-z80) ;;
                 *) arg= ;;
             esac ;;
     esac

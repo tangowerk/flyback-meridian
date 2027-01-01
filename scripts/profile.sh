@@ -7,9 +7,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 # The apps with a profile (`busy` in scripts/apps.sh). `words NAME`: what `train` is to run for one, or for the kernel: all the others.
-apps="amiga c64 neogeo nes pc"
+apps="amiga c64 neogeo nes pc snes"
 words() {
-    case $1 in amiga) echo Amiga/ ;; c64) echo C64/ ;; neogeo) echo NEOGEO/ ;; nes) echo NES/ ;; pc) echo PC/ ;; kernel) for app in $apps; do echo "-$(words "$app")"; done ;; esac
+    case $1 in amiga) echo Amiga/ ;; c64) echo C64/ ;; neogeo) echo NEOGEO/ ;; nes) echo NES/ ;; pc) echo PC/ ;; snes) echo SNES/ ;; kernel) for app in $apps; do echo "-$(words "$app")"; done ;; esac
 }
 folder() {
     if [ "$1" = kernel ]; then echo crates/kernel/profile; else echo "crates/apps/profile/$1"; fi
