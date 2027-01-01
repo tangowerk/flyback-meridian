@@ -128,4 +128,13 @@ mod tests {
         port.write(900_002, 0);
         assert_eq!(port.read(900_003), 0x13);
     }
+
+    #[test]
+    fn an_empty_port_gives_back_its_eighth_bit() {
+        let mut port = Port::default();
+        for v in [0x80, 0] {
+            port.write(0, v);
+            assert_eq!(port.read(10), v | 0x7F);
+        }
+    }
 }

@@ -136,7 +136,8 @@ impl Cart {
         };
         let rom: Arc<[u16]> = if whole == len { rom.into() } else { (0..whole).map(word).collect() };
         let rom_there = len * 2;
-        let saves_on = saves.is_some_and(|s| rom_there <= s.from as usize) || kind.is_some_and(|k| rom_there <= k.wires.read_at as usize);
+        // An EEPROM is always there: at one place only if there is ROM around it.
+        let saves_on = saves.is_some_and(|s| rom_there <= s.from as usize) || kind.is_some();
         Ok(Self { rom, banks: [0, 1, 2, 3, 4, 5, 6, 7], saves, saves_on, wires: kind.map(Eeprom::new), ram: vec![0xFF; size], written: false, region: region(&data[0x1F0..0x1F3]) })
     }
 
@@ -160,7 +161,7 @@ impl Cart {
     fn read_kept(&self, at: u32) -> Option<u16> {
         if let Some(wires) = &self.wires {
             let w = wires.kind.wires;
-            return (at & 0x38_0000 == w.read_at).then(|| (wires.read() as u16 * 0x101) << w.out);
+            return (at & if self.rom.get(w.read_at as usize / 2).is_some() { !1 } else { 0x38_0000 } == w.read_at).then(|| (wires.read() as u16 * 0x101) << w.out);
         }
         let saves = self.saves.filter(|s| (s.from..=s.to).contains(&at))?;
         let i = (at - saves.from) as usize;
@@ -196,7 +197,7 @@ impl Cart {
     /// A register of the cartridge, A130F1h to A130FFh.
     pub fn set(&mut self, at: u32, v: u8) {
         match at & 0xFF {
-            0xF1 => self.saves_on = v & 1 != 0 && !self.ram.is_empty(),
+            0xF1 => self.saves_on = v & 1 != 0 && !self.ram.is_empty() || self.wires.is_some(),
             n @ 0xF3..=0xFF if n & 1 != 0 => self.banks[(n as usize >> 1) & 7] = v & 0x3F,
             _ => {}
         }
@@ -269,5 +270,47 @@ mod tests {
         assert_eq!(cart.read(0x20_1000) >> 8, 4);
         cart.set(0xA1_30F9, 7);
         assert_eq!(cart.read(0x20_1000) >> 8, 7);
+    }
+
+    #[test]
+    fn a_header_may_forget_its_battery() {
+        let mut data = sample();
+        data[0x180..0x18E].copy_from_slice(b"GM T-50086 -00");
+        let mut cart = Cart::new(&data).ok().unwrap();
+        cart.write(0x20_0000, 0x1234, 0xFFFF);
+        assert_eq!((cart.read(0x20_0000), cart.battery().len()), (0x1234, 0x1_0000));
+        // A longer number is another one.
+        data[0x180..0x18E].copy_from_slice(b"GM T-500861-00");
+        assert!(Cart::new(&data).ok().unwrap().battery().is_empty());
+    }
+
+    #[test]
+    fn a_split_one_has_its_second_half_at_1_mb() {
+        let mut data = sample();
+        data.resize(512 << 10, 0);
+        (data[0x1000], data[0x4_1000]) = (1, 2);
+        data[0x1A4..0x1A8].copy_from_slice(&[0, 0x13, 0xFF, 0xFF]);
+        let cart = Cart::new(&data).ok().unwrap();
+        assert_eq!([0x1000, 0x10_1000].map(|at| cart.read(at) >> 8), [1, 2]);
+    }
+
+    #[test]
+    fn nothing_is_above_a_small_one() {
+        let cart = Cart::new(&sample()).ok().unwrap();
+        assert_eq!((cart.read(0x1F_1000), cart.read(0x20_1000), cart.read(0x3F_FFFE)), (0x0800, 0xFFFF, 0xFFFF));
+    }
+
+    #[test]
+    fn an_eeprom_is_there_beside_a_rom_of_any_size() {
+        for size in [1, 3, 4] {
+            let mut data = sample();
+            data.resize(size << 20, 0x55);
+            data[0x180..0x18E].copy_from_slice(b"GM T-81576 -00");
+            let mut cart = Cart::new(&data).ok().unwrap();
+            cart.set(0xA1_30F1, 0);
+            let wires = cart.wires.as_ref().unwrap();
+            assert_eq!(cart.read(0x20_0000), (wires.read() as u16 * 0x101) << wires.kind.wires.out, "{size} MB");
+            assert_eq!(cart.read(0x20_0002), if size > 2 { 0x5555 } else { cart.read(0x20_0000) });
+        }
     }
 }

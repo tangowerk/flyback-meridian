@@ -87,6 +87,8 @@ impl Vdp {
         }
         let Some(row) = self.row(self.line).filter(|r| *r >= 0) else { return };
         self.fetched = 0;
+        // Programs write the next line's value while a line is under way: this one keeps its own.
+        self.down = [self.vsram[0], self.vsram[1]];
         if self.is_on() {
             let row = match self.regs[11] & 3 {
                 0 => 0,
@@ -166,7 +168,7 @@ impl Vdp {
         let scroll = self.scroll[n] as usize;
         let double = self.lace() == Lace::Double;
         let down = if self.regs[11] & 4 == 0 {
-            self.vsram[n]
+            self.down[n]
         } else if place > 0 {
             self.vsram[(2 * (place - 1) + n) % 40]
         } else if self.wide {
