@@ -59,6 +59,8 @@ pub struct About {
     /// Apps and scripts that a line may begin with.
     pub programs: Vec<String>,
     pub settings: Vec<String>,
+    /// Of the picture, as they are called in full.
+    pub modes: Vec<String>,
     pub game: Option<String>,
     /// The line before this one, what it said, and in which folder.
     pub last: Option<(String, String, String)>,
@@ -139,7 +141,8 @@ pub enum Reply {
     Stage(Stage),
     Turn(usize, Vec<News>, Stage),
     Sent(Option<u64>),
-    Favour(Result<(), String>),
+    /// With what there was to be seen, if it was for that.
+    Favour(Result<String, String>),
     /// `None`: that was all.
     Input(Result<Option<Raw>, String>),
 }
@@ -209,7 +212,7 @@ as_apps_say_it!(Entry Fault);
 
 structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone, about }
-    About { place, model, version, folder, tops, sticks, shares, programs, settings, game, last }
+    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last }
     State { reading, secret, awake, open, escape, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
     Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, escape, reply }
@@ -230,7 +233,7 @@ enums! {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     How { 0 Anew; 1 Held; 2 Perhaps; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }

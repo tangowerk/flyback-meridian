@@ -1206,6 +1206,24 @@ impl Parser {
     }
 }
 
+/// Stands for what only the run knows.
+pub const UNKNOWN: char = '\u{FFFC}';
+
+/// Its letters. A value or what another command says stands there as a sign that no word has.
+pub fn said(word: &Word) -> crate::parse::Word {
+    let mut all = crate::parse::Word { text: String::new(), quoted: false };
+    for piece in word {
+        match piece {
+            Piece::Text { text, quoted } => {
+                all.text += text;
+                all.quoted |= quoted;
+            }
+            _ => all.text.push(UNKNOWN),
+        }
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

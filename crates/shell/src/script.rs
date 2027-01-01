@@ -107,6 +107,8 @@ pub struct State {
     locals: Vec<Before>,
     /// A script knows what it does: nobody is asked before something is replaced or removed.
     sure: bool,
+    /// `Ctx::shy`
+    shy: bool,
     /// The file whose name and line go in front of an error: nobody has typed what went wrong at the start.
     tells: Option<String>,
     steps: u32,
@@ -157,6 +159,11 @@ impl State {
         let _ = s.set("PATH", PATH.into());
         s.exported.insert("PATH".into());
         s
+    }
+
+    /// What the person has given a name: functions and short names.
+    pub fn names(&self) -> Vec<String> {
+        self.functions.keys().chain(self.aliases.keys()).cloned().collect()
     }
 
     /// The folders where names of scripts and apps are looked for.
@@ -431,6 +438,37 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
     Ok(())
 }
 
+/// What a line says that only looks, for somebody who isn't here: it has nothing of the prompt, and ends after `most` bytes or at this time. Whoever calls it has
+/// made sure that it only looks.
+pub async fn seen(ctx: &Ctx, line: &str, settings: &'static [&'static str], most: usize, until: u64) -> Res<String> {
+    let list = Rc::new(syntax::parse(line, true)?);
+    let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, shy: true, settings, ..State::new() }));
+    let env = Env { port: ctx.port.clone(), columns: 80, state, sink: None, file: None, turned: None, input: None, errors: Errors::Out, others: Vec::new(), into: None, elsewhere: false, apart: true, talks: false, asked: false, depth: 0 };
+    let mut running = Running::new(env.with_input(Some(Fixed::of(core::iter::empty()))), |env| run(env, list));
+    let (mut all, mut is_whole) = (Vec::new(), false);
+    while all.len() < most {
+        let mut next = running.next();
+        let is_over = || { let port = ctx.port.borrow(); port.now >= until || port.escape == Some(true) };
+        let some = poll_fn(|cx| if is_over() { Poll::Ready(None) } else { next.as_mut().poll(cx).map(Some) }).await;
+        match some {
+            None => break,
+            Some(batch) => match batch? {
+                None => {
+                    is_whole = true;
+                    break;
+                }
+                Some(batch) => all.extend(batch.bytes()),
+            },
+        }
+    }
+    if streams::is_binary(&all) {
+        return Ok("(that isn't text)".into());
+    }
+    let mut said = text::decode(&all);
+    said.truncate(said.floor_char_boundary(most));
+    Ok(if is_whole { said } else { said + "\n(and more)" })
+}
+
 impl Env {
     pub fn now(&self) -> u64 {
         self.port.borrow().now
@@ -438,7 +476,7 @@ impl Env {
 
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default(), inner: None }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, shy: s.shy, moved: Rc::default(), inner: None }
     }
 
     /// Changes in there stay in there.

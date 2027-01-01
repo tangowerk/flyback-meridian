@@ -137,7 +137,7 @@ fn a_conversation() {
         until(&mut d, "an answer", |d| d.last().contains(&format!("You asked {n} times.")) && d.shell.is_reading());
     }
     d.shell.text("how full\n");
-    until(&mut d, "commands", |d| d.last().contains("Enter alone: the commands go") && d.shell.is_reading());
+    until(&mut d, "commands", |d| d.last().contains("Enter runs the first one.") && d.shell.is_reading());
     // Escape takes away what is typed, and then leaves.
     d.shell.text("half a");
     d.shell.press_key(Key::Escape, false, false, false);
@@ -190,7 +190,7 @@ fn lines_that_do_not_work_are_mended() {
     assert_eq!(said, "One of those again.\n(A command of his doesn't work here and was left out.)\nThen play.");
     assert_eq!(typed(&d), "");
     for asked in ["ask look it up", "ask look once more"] {
-        assert_eq!(run(&mut d, asked), "Found it in the drawer.\n  cp a b");
+        assert_eq!(run(&mut d, asked), "Found it in the drawer.\n  mkdir b");
     }
 }
 
@@ -357,4 +357,72 @@ fn a_key_is_pasted_or_piped_and_never_seen() {
         assert!(path == "/home/key.txt" || !String::from_utf8_lossy(&node.data).contains("made-up"), "{path}");
     }
     assert!(!format!("{:?}", d.world.door.stan).contains("made-up"));
+}
+
+/// What matters most: he looks himself, and Enter starts it.
+#[test]
+fn he_finds_the_game_himself() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    let said = run(&mut d, "ask start giana sisters for me");
+    assert!(said.starts_with("Stan looks: find /games -name \"*giana*\"\nIt is there.\n  run /games/c64/Giana"), "{said}");
+    assert!(typed(&d).starts_with("run /games/c64/Giana"));
+    // Without a look he guesses, and nobody gets to see that.
+    let said = run(&mut d, "ask blind giana sisters");
+    assert!(said.contains("  run \"/games/c64/Giana Sisters.d64\"") && !said.contains("run \"Super Giana\""), "{said}");
+    // In the talk it is one Enter.
+    d.shell.press_key(Key::Ctrl('u'), false, true, false);
+    d.shell.text("ask\n");
+    until(&mut d, "a line", |d| d.shell.is_reading());
+    d.shell.text("start giana sisters\n");
+    until(&mut d, "the command", |d| d.last().contains("Enter runs it.") && d.shell.is_reading());
+    d.shell.text("\n");
+    until(&mut d, "the game", |d| d.shell.transcript().blocks.iter().any(|b| b.typed.as_deref().is_some_and(|t| t.starts_with("run /games/c64/Giana"))) && !d.shell.is_busy());
+}
+
+#[test]
+fn looking_changes_nothing_and_finds_no_keys() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.world.put("/home/box.key", flyback_home::Kind::File, KEY.as_bytes());
+    d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+    let said = run(&mut d, "ask snoop around").replace('\n', " ");
+    assert!(said.contains("nobody gets to hear") && said.contains("more than look") && !said.contains(KEY), "{said}");
+    assert!(d.world.has("/home/keep.txt") && !all(&d).contains(KEY) && !talk(&d).contains(KEY));
+    // What would be lost Flyback says itself, and Enter alone doesn't do it.
+    let said = run(&mut d, "ask replace it").replace('\n', " ");
+    assert!(said.contains("! ~/keep.txt is there already: what is in it is gone then."), "{said}");
+    d.shell.press_key(Key::Ctrl('u'), false, true, false);
+    d.shell.text("ask\n");
+    until(&mut d, "a line", |d| d.shell.is_reading());
+    d.shell.text("replace it\n");
+    until(&mut d, "the command", |d| d.last().contains("Enter puts it into the line") && d.shell.is_reading());
+    d.shell.text("\n");
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    d.settle();
+    assert_eq!((typed(&d).as_str(), d.world.data("/home/keep.txt").as_str()), ("echo a > /home/keep.txt", "mine"));
+}
+
+#[test]
+fn which_models_there_are() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    for line in ["ask -l", "ask setup model -l", "ask -l | cat"] {
+        assert_eq!(run(&mut d, line), "old-set-7b\nother-set-30b", "{line}");
+    }
+    assert!(run(&mut d, "ask setup model -x").contains("no model is called like this"));
+}
+
+/// A name that only the card explains may run with one Enter if it is a game, and not if it is a script.
+#[test]
+fn what_enter_starts() {
+    for (word, hint) in [("game", "Enter runs it."), ("script", "Enter puts it into the line")] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        d.world.put("/home/tidy.sh", flyback_home::Kind::File, b"rm -r /games");
+        d.shell.text("ask\n");
+        until(&mut d, "a line", |d| d.shell.is_reading());
+        d.shell.text(&format!("start the {word}\n"));
+        until(&mut d, "the command", |d| d.last().contains(hint) && d.shell.is_reading());
+    }
 }

@@ -1,6 +1,6 @@
 //! Whether a line that somebody offers can work here: the shell's own syntax, its commands with their options, and folders that are there.
 
-use crate::{commands::unknown, errand::talk::About, parse::Word, path, syntax::{self, Command, List, Piece, Redirect}, table};
+use crate::{commands::unknown, errand::talk::About, parse::Word, path, syntax::{self, Command, List, Redirect, UNKNOWN, said}, table};
 use alloc::{format, string::String, vec::Vec};
 
 /// Lines of one answer, and letters of one.
@@ -20,6 +20,12 @@ fn read(line: &str) -> Result<List, String> {
     syntax::parse(line, true)
 }
 
+/// What stands for a name that he doesn't know, as `/usb/NAME`.
+pub fn blank(line: &str) -> Option<&'static str> {
+    let words = line.split(|c: char| !c.is_alphanumeric());
+    words.into_iter().find_map(|w| ["NAME", "FOLDER", "FILE", "GAME", "SHARE", "ADDRESS", "USER", "STICK"].into_iter().find(|b| *b == w))
+}
+
 /// What there is besides the commands.
 #[derive(Default)]
 pub struct Known {
@@ -27,11 +33,13 @@ pub struct Known {
     names: Vec<String>,
     tops: Vec<String>,
     sticks: Vec<String>,
+    shares: Vec<String>,
+    modes: Vec<String>,
 }
 
 impl Known {
     pub fn new(about: &About) -> Self {
-        Self { names: about.programs.iter().chain(&about.settings).cloned().collect(), tops: about.tops.clone(), sticks: about.sticks.clone() }
+        Self { names: about.programs.iter().chain(&about.settings).cloned().collect(), tops: about.tops.clone(), sticks: about.sticks.clone(), shares: about.shares.clone(), modes: about.modes.clone() }
     }
 
     /// Why not, for him.
@@ -71,13 +79,14 @@ impl Known {
             return Ok(());
         }
         // Only the run knows what it is.
-        if first.text.contains('\u{FFFC}') {
+        if first.text.contains(UNKNOWN) {
             return Ok(());
         }
         if first.text.starts_with(['/', '~', '.']) && first.text != "." {
             return self.place(&first);
         }
         match table::resolve(&mut words, true) {
+            Some(known) if matches!(known.name, "geometry" | "shape") && self.is_no_mode(&words) => Err(format!("{} begins with a mode or with what is to change: {}", known.name, known.usage)),
             Some(known) if known.name == "cp" && nested(&words).is_some() => Err(nested(&words).unwrap_or_default()),
             Some(known) => match known.take(words.split_off(1))?.0.iter().find(|f| known.is_rash(f.0)) {
                 // Before something is lost Flyback asks, whoever had the idea.
@@ -89,19 +98,27 @@ impl Known {
         }
     }
 
+    /// `geometry 0`: what would that be.
+    fn is_no_mode(&self, words: &[Word]) -> bool {
+        let Some(first) = words.get(1).map(|w| w.text.as_str()) else { return false };
+        let parts = table::find(&words[0].text).map_or("", |c| c.words);
+        !self.modes.is_empty() && !first.starts_with('-') && !parts.split(' ').chain(self.modes.iter().map(String::as_str)).any(|n| path::same(n, first))
+    }
+
     /// Folders of other systems (`/mnt`, `/Users`), and sticks that aren't there.
     fn place(&self, word: &Word) -> Result<(), String> {
         let Some(whole) = word.text.strip_prefix('/').filter(|w| !w.is_empty()) else { return Ok(()) };
         let mut parts = whole.split('/');
         let top = parts.next().unwrap_or_default();
         // A pattern or a value may be anything; `/word` of `sed` and `find` isn't a place either.
-        let is_plain = !whole.contains(['*', '?', '[', '\u{FFFC}', ' ']) || whole.contains('/');
-        if is_plain && !top.contains(['*', '?', '[', '\u{FFFC}']) && !TOPS.iter().any(|t| path::same(t, top)) && !self.tops.iter().any(|t| path::same(t, top)) {
+        let is_plain = !whole.contains(['*', '?', '[', UNKNOWN, ' ']) || whole.contains('/');
+        if is_plain && !top.contains(['*', '?', '[', UNKNOWN]) && !TOPS.iter().any(|t| path::same(t, top)) && !self.tops.iter().any(|t| path::same(t, top)) {
             return Err(format!("there is no /{top} here"));
         }
-        let stick = parts.next().unwrap_or_default();
-        if path::same(top, "usb") && !stick.is_empty() && !stick.contains(['*', '?', '[', '\u{FFFC}']) && !self.sticks.is_empty() && !self.sticks.iter().any(|s| path::same(s, stick)) {
-            return Err(format!("the sticks that are in are called {}", self.sticks.join(", ")));
+        let name = parts.next().unwrap_or_default();
+        let (all, what) = if path::same(top, "usb") { (&self.sticks, "sticks that are in") } else if path::same(top, "net") { (&self.shares, "drives of the network") } else { return Ok(()) };
+        if !name.is_empty() && !name.contains(['*', '?', '[', UNKNOWN]) && !all.is_empty() && !all.iter().any(|s| path::same(s, name)) {
+            return Err(format!("the {what} are called {}", all.join(", ")));
         }
         Ok(())
     }
@@ -111,23 +128,9 @@ impl Known {
 fn nested(words: &[Word]) -> Option<String> {
     let names: Vec<&str> = words.iter().skip(1).filter(|w| !w.text.starts_with('-')).map(|w| w.text.trim_end_matches('/')).collect();
     let [from, to] = names[..] else { return None };
-    let (top, last) = (to.strip_prefix('/')?, from.rsplit('/').next()?);
-    (from.contains('/') && from != to && !top.is_empty() && path::same(top, last)).then(|| format!("that makes {to}/{last}. To put it into the {to} that is there: cp -r {from} /"))
-}
-
-/// Its letters. A value or what another command says stands there as a sign that no word has.
-fn said(word: &syntax::Word) -> Word {
-    let mut all = Word { text: String::new(), quoted: false };
-    for piece in word {
-        match piece {
-            Piece::Text { text, quoted } => {
-                all.text += text;
-                all.quoted |= quoted;
-            }
-            _ => all.text.push('\u{FFFC}'),
-        }
-    }
-    all
+    let last = from.rsplit('/').next()?;
+    let (above, name) = to.strip_prefix('/')?.rsplit_once('/').unwrap_or(("", to.strip_prefix('/')?));
+    (from.contains('/') && from != to && !name.is_empty() && path::same(name, last)).then(|| format!("that makes {to}/{last}. To put it into the {to} that is there: cp -r {from} /{above}, and for some of its files cp {from}/*.END {to}"))
 }
 
 #[cfg(test)]
@@ -136,17 +139,17 @@ mod tests {
 
     #[test]
     fn what_works_here() {
-        let about = About { sticks: ["SANDISK".into()].into(), tops: ["work".into()].into(), programs: ["ringlet".into()].into(), settings: ["volume".into()].into(), ..About::default() };
+        let about = About { sticks: ["SANDISK".into()].into(), shares: ["attic".into()].into(), modes: ["288p50".into()].into(), tops: ["work".into()].into(), programs: ["ringlet".into()].into(), settings: ["volume".into()].into(), ..About::default() };
         let known = Known::new(&about);
         for line in [
             "df", "rm -r /home/x", "tar -xf a.tar", "ls -lt /home", "dir", "cp -r /pictures /usb/SANDISK", "cp -r /usb/SANDISK/games /", "cp -r /usb/SANDISK/games/* /games", "cp /usb/SANDISK/a.sid /music", "cp '/games/c64/A B.d64' /usb/sandisk/", "set volume 40", "volume = 40", "ringlet", "for f in *.d64; do echo \"$f\"; done", "ls /work | grep -i x > /tmp/a",
-            "x=$(ls /games); echo $x", "/games/c64/a.d64", "sed 's/a/b/' x", "wifi join", "find / -name '*.d64'", "ls /usb", "ls /usb/*", "if [ -e /home/a ]; then cat /home/a; fi", "$x a",
+            "x=$(ls /games); echo $x", "/games/c64/a.d64", "sed 's/a/b/' x", "wifi join", "find / -name '*.d64'", "ls /usb", "ls /usb/*", "if [ -e /home/a ]; then cat /home/a; fi", "$x a", "ls /net/attic/x", "geometry width 1", "geometry 288p50 x 2", "shape left 0", "geometry",
         ] {
             assert_eq!(known.check(line), Ok(()), "{line}");
         }
         for (line, why) in [
-            ("apt install x", "no such command"), ("ls --human", "options with one letter"), ("ls -Q", "there is no -Q"), ("cp a /usb/STICK", "are called SANDISK"), ("ls /mnt/usb", "no /mnt"), ("cat a > /Users/x", "no /Users"), ("sudo rm a", "only one user"),
-            ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("cp -r /usb/SANDISK/games /games", "cp -r /usb/SANDISK/games /"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
+            ("apt install x", "no such command"), ("ls --human", "options with one letter"), ("ls -Q", "there is no -Q"), ("cp a /usb/STICK", "are called SANDISK"), ("ls /mnt/usb", "no /mnt"), ("ls /net/nas", "are called attic"), ("geometry 0", "begins with a mode"), ("geometry 240p", "begins with a mode"), ("cat a > /Users/x", "no /Users"), ("sudo rm a", "only one user"),
+            ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("cp -r /usb/SANDISK/games /games", "cp -r /usb/SANDISK/games /"), ("cp -r /net/attic/a/SNES /games/snes", "/SNES /games, and"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
         ] {
             let said = known.check(line);
             assert!(said.as_ref().is_err_and(|s| s.contains(why)), "{line}: {said:?}");

@@ -15,6 +15,7 @@ pub mod talk;
 pub mod there;
 
 use crate::work::{Ctx, Res};
+pub(crate) use leave::{is_beams, starts};
 use alloc::{string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll::{Pending, Ready}};
 use flyback_home::{Ipv4Addr, SocketAddrV4};
@@ -23,7 +24,7 @@ use flyback_home::{Ipv4Addr, SocketAddrV4};
 pub use flyback_package::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 /// A story isn't a command of its own.
 pub(crate) const STORY: &str = "story";
 
@@ -42,6 +43,10 @@ pub enum Favour {
     Open(String),
     /// Commands for the line, one after the other. They only stand there: a person runs them.
     Offer(Vec<String>),
+    /// Runs a command that only looks, and tells what it said. The shell decides whether it is one.
+    See(String),
+    /// Whether what a command is for is there. Otherwise: what is called like it.
+    Check(String),
 }
 
 /// `ask` opens these, and the shell a line to the computer that the person has named. Neither is an address that anybody has.
@@ -50,6 +55,11 @@ pub(crate) const TO_MODELS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFI
 
 /// For commands: ends when the person is back.
 pub(crate) async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
+    asks(ctx, what).await.map(drop)
+}
+
+/// The same for what has words as its answer.
+pub(crate) async fn asks(ctx: &Ctx, what: Favour) -> Res<String> {
     ctx.port.borrow_mut().favour = Some(what);
     poll_fn(|_| ctx.port.borrow_mut().favoured.take().map_or(Pending, Ready)).await
 }

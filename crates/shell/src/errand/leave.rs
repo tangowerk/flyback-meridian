@@ -379,6 +379,7 @@ impl Leave {
             // The shell shows it and asks first.
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             // They come from a stranger: what only looks like a line never gets there.
+            ("ask", Favour::See(line) | Favour::Check(line)) => crate::ask::is_line(line),
             ("ask", Favour::Offer(lines)) => lines.len() <= crate::ask::MOST_OFFERED && lines.iter().all(|l| crate::ask::is_line(l)),
             _ => false,
         }
@@ -476,12 +477,12 @@ fn is_part(path: &str, to: &str) -> bool {
     path::behind(path, to) == Some(".part")
 }
 
-fn is_beams(path: &str) -> bool {
+pub(crate) fn is_beams(path: &str) -> bool {
     seen_from(path).any(|p| places::is_ours(&p))
 }
 
 /// Whether Flyback or the Pi starts or loads by itself what is there.
-fn starts(path: &str) -> bool {
+pub(crate) fn starts(path: &str) -> bool {
     seen_from(path).any(|path| {
         let root = path.trim_matches('/');
         let is_first = !root.contains('/') && (places::is_vital(root) || places::is_inner(root) && !path::same(&path, places::TMP) || places::is_firmware(root));

@@ -26,6 +26,7 @@ mod commander;
 mod commands;
 mod complete;
 mod cpio;
+mod deed;
 mod dial;
 mod diff;
 mod disks;
@@ -1241,7 +1242,9 @@ impl Shell {
         let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
         if stan::is_his(&next.line) {
             let last = stan::last(self.transcript());
-            self.port.borrow_mut().last = last;
+            let own = self.state.borrow().names();
+            let mut port = self.port.borrow_mut();
+            (port.last, port.own) = (last, own);
         }
         let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };
         let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);

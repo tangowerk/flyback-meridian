@@ -133,6 +133,26 @@ async fn mode(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     Ok(say(format!("{} is on trial: the screen asks whether it stays", all[at].0)))
 }
 
+/// How it was: what of it `geometry` or `shape` would change now, as a line that brings it back. `None`: it changes nothing that anybody has set.
+pub(crate) async fn before(ctx: &Ctx, is_shape: bool, words: &[&str]) -> Option<String> {
+    let (command, names): (_, &'static [&str]) = if is_shape { ("shape", &SHAPE) } else { ("geometry", &PLACE) };
+    let is_part = |w: &str| names.iter().any(|n| n.eq_ignore_ascii_case(w));
+    let (typed, pairs) = match words {
+        [mode, rest @ ..] if !is_part(mode) => (Some(String::from(*mode)), rest),
+        _ => (None, words),
+    };
+    let mode = match typed {
+        Some(typed) => Some(ctx.now(|w| w.modes()).await.0.iter().find(|m| path::same(m.0, &typed)).map(|m| m.0)?),
+        None => None,
+    };
+    let old = ctx.now(move |w| w.geometry(mode, is_shape)).await?;
+    // Sizes are tenths of a percent.
+    let said = |i: usize, v: i16| if is_shape || i < 2 { format!("{v}") } else { format!("{}{}.{}", if v < 0 { "-" } else { "" }, v.unsigned_abs() / 10, v.unsigned_abs() % 10) };
+    let set: Vec<String> = pairs.as_chunks::<2>().0.iter().filter_map(|p| names.iter().position(|n| n.eq_ignore_ascii_case(p[0]))).filter_map(|i| Some((i, *old.values.get(i)?))).filter(|(_, v)| *v != 0)
+        .map(|(i, v)| format!(" {} {}", names[i], said(i, v))).collect();
+    (!set.is_empty()).then(|| format!("Until now it is {command} {}{}: that line brings it back.", old.mode, set.concat()))
+}
+
 /// `geometry`, for every picture, and `shape`, for that of a PC: what holds in a mode, one value of it, or new ones.
 async fn geometry(ctx: &Ctx, is_shape: bool, mut words: Vec<&str>) -> Res<Input> {
     let (command, names): (_, &'static [&str]) = if is_shape { ("shape", &SHAPE) } else { ("geometry", &PLACE) };

@@ -146,8 +146,13 @@ pub struct Port {
     pub hides: Option<fn(&str) -> bool>,
     /// Escape is for the command, `true`: somebody has pressed it.
     pub escape: Option<bool>,
+    /// Short names and functions of the person, for whoever looks at a line before it runs.
+    pub own: Vec<String>,
     /// Commands that Stan has for the line.
     pub offers: Vec<String>,
+    /// The first of them may run with Enter as it stands there, and somebody has pressed that.
+    pub may_run: bool,
+    pub runs: bool,
     /// The line before this one that wasn't for him, what it said, and where that was.
     pub last: Option<(String, String, String)>,
     /// What came for a line from elsewhere.
@@ -230,7 +235,7 @@ pub struct Port {
     pub far: bool,
     /// A command in a program of its own wants the shell to do this for it (`errand`), and how it went.
     pub favour: Option<crate::errand::Favour>,
-    pub favoured: Option<Res<()>>,
+    pub favoured: Option<Res<String>>,
     /// What the program in front is called, if its line doesn't say it.
     pub title: Option<String>,
     /// Programs that stand still, and what commands want of them.
@@ -278,6 +283,8 @@ pub struct Ctx {
     pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
+    /// What it reads goes to somebody else: nothing out of a file that is called like a secret.
+    pub shy: bool,
     /// For commands that run others.
     pub inner: Option<crate::outlet::Inner>,
 }
@@ -419,6 +426,9 @@ impl Ctx {
                 return Ok(vec![0; len]);
             }
             _ => (),
+        }
+        if self.shy && crate::deed::is_secret(path) {
+            return Err(format!("{}: nobody gets to hear what is in there", path::shown(path)));
         }
         let (p, mut buffer) = (String::from(path), vec![0; len]);
         let read = self.world(move |w| {

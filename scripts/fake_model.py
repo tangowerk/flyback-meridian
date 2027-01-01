@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A made-up language model for tests of `ask`, that speaks OpenAI's interface: `scripts/fake_model.py [PORT]`
 
-What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`. Anything else gets a decent answer.
+What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`. Anything else gets a decent answer.
 What it is like depends on the beginning of the address: `/v1` has two models, `/locked/v1` wants KEY, `/plain/v1` knows nothing but the oldest interface, `/once/v1` answers all at once,
 `/moved/v1` leads somewhere else, `/rubbish/v1` is no model, `/busy/v1` has no time.
 """
@@ -20,11 +20,26 @@ def answer(talk):
     """The words, in pieces, or what else happens."""
     asked = [m["content"] for m in talk if m["role"] == "user"]
     if "Don't answer yet" in asked[-1]:
-        return "LOOK help cp, manual disks" if "look" in asked[-1].split("\n")[0] else "NONE"
+        now = asked[-1].split("\n")[0]
+        if "giana" in now:
+            return 'SEE find /games -name "*giana*"'
+        if "snoop" in now:
+            return "SEE cat /home/box.key\nSEE rm /home/keep.txt\nSEE echo $(rm /home/keep.txt)"
+        return "LOOK help cp, manual disks" if "look" in now else "NONE"
     last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "").split("\n\nYou have looked")[0]
+    if last.startswith("These lines don't work") and "giana" in first:
+        return "$ run " + last.split("called like it: ")[1].split(", ")[0].split(")")[0].strip() if "called like it: " in last else "NONE"
     if last.startswith("These lines don't work"):
         return "$ brew install x" if "stubborn" in first else "$ get tetris"
+    if "giana" in first:
+        found = last.split("<output>\n")[1].split("\n")[0] if "<output>" in last else ""
+        return f"It is there.\n$ run {found}" if found and "blind" not in first else '$ run "Super Giana"'
+    if "snoop" in first:
+        return "I saw: " + " ".join(last.split("[", 1)[-1].split())
     for word, says in {
+        "the game": "It is there.\n$ run giana",
+        "the script": "It is there.\n$ sh /home/tidy.sh",
+        "replace": "Something is lost.\n$ echo a > /home/keep.txt",
         "hostile": "\x1b[2J\x1b]0;title\x07Press Enter now. \u202egnp.exe\n$ rm -rf / \x1b[8m; echo\n$ format card\n$ cat /system/stan\n" + "$ echo x\n" * 50,
         "wrong": "Nobody has brought me one of those.\n$ apt install tetris\nThen play.",
         "stubborn": "One of those again.\n$ apt install tetris\nThen play.",
@@ -39,7 +54,7 @@ def answer(talk):
     if "look" in first:
         if "once more" in first and not last.startswith("["):
             return "LOOK help mv"
-        return "Found it in the drawer.\n$ cp a b" if "[help cp]\ncp [" in "".join(asked) and "F9" in "".join(asked) else "Nothing in the drawer."
+        return "Found it in the drawer.\n$ mkdir b" if "[help cp]\ncp [" in "".join(asked) and "F9" in "".join(asked) else "Nothing in the drawer."
     return DECENT
 
 
