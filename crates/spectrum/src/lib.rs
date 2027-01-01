@@ -9,6 +9,7 @@
 extern crate alloc;
 
 pub mod keys;
+pub mod made;
 pub mod snapshot;
 mod sound;
 mod state;
