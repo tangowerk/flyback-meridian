@@ -57,6 +57,10 @@ pub const HOME: &str = "/system/home.txt";
 pub const RADIO: &str = "/system/firmware/BCM4345C0.hcd";
 /// The networks without a cable that this device goes to, with their passwords.
 pub const WIFI: &str = "/system/wifi";
+/// Which computer answers for Stan, with the key for it.
+pub const STAN: &str = "/system/stan";
+/// What was said with him: the user's own.
+pub const TALK: &str = "/home/.stan";
 /// What the chip needs for that of its maker: its firmware, how the board is made, and which channels may be used where.
 pub const WIFI_FILES: [&str; 3] = ["/system/firmware/cyfmac43455-sdio-minimal.bin", "/system/firmware/brcmfmac43455-sdio.txt", "/system/firmware/cyfmac43455-sdio.clm_blob"];
 /// The settings, written in turn, so that one is whole when the power goes. The newer one counts, by the number in it.
@@ -80,7 +84,7 @@ pub const OLD_BIN: &str = "/programs";
 pub const AUTOEXEC: &str = "/home/autoexec.sh";
 
 /// Nobody gets to read these, also while the new one is written: only the server for SSH.
-const SECRETS: [&str; 5] = [HOST, LOGIN, SHARES, PAIRED, WIFI];
+const SECRETS: [&str; 6] = [HOST, LOGIN, SHARES, PAIRED, WIFI, STAN];
 
 /// Where the same was before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,7 +207,7 @@ mod tests {
         for (path, ours, secret) in [
             ("/", false, false), ("/config.txt", false, false), ("/home/system/host", false, false), ("/systems/host", false, false), ("/sshx", false, false),
             ("/system", true, false), ("/SYSTEM/", true, false), ("//system. /ssh", true, false), (KNOWN, true, false), (HOME, true, false), (SETTINGS[1], true, false), (PROGRAMS, true, false),
-            (HOST, true, true), ("/System/SSH/Login.", true, true), ("/system/mounts.new", true, true), ("/system/bluetooth.NEW", true, true), (WIFI, true, true), ("/System/WIFI.new", true, true), (WIFI_FILES[0], false, false), ("/system/ssh/host.new", true, true),
+            (HOST, true, true), ("/System/SSH/Login.", true, true), ("/system/mounts.new", true, true), ("/system/bluetooth.NEW", true, true), (WIFI, true, true), ("/System/WIFI.new", true, true), (STAN, true, true), ("/SYSTEM/Stan.NEW", true, true), (TALK, false, false), (WIFI_FILES[0], false, false), ("/system/ssh/host.new", true, true),
             ("/ssh/host", true, true), ("/ssh/mounts", true, true), ("/ssh/apps", true, false), ("/ssh./bluetooth", true, true), ("/system/BLUETO~1", true, true), ("/ssh/blueto~2.new", true, true),
             // Whoever got the file from the chip's maker puts it there.
             (FIRMWARE, true, false), (RADIO, false, false), ("/system/firmware/x", false, false), ("/system/firmwares", true, false),

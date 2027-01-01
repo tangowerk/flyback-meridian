@@ -3,7 +3,7 @@
 use crate::{keys, shares};
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
-use flyback_home::{Door, Fault, Paired, World, places::{FOLDERS, HOST, HOSTS, KNOWN, LOGIN, NETWORK, PAIRED, PERMISSIONS, SHARES, VISITS, WIFI}};
+use flyback_home::{Door, Fault, Paired, World, places::{FOLDERS, HOST, HOSTS, KNOWN, LOGIN, NETWORK, PAIRED, PERMISSIONS, SHARES, STAN, VISITS, WIFI}};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
 
 /// More would be another file.
@@ -14,7 +14,7 @@ const AGAIN_US: u64 = 5_000_000;
 enum Ask {
     /// `HOST` or `LOGIN`.
     Secret(&'static str),
-    /// `KNOWN`, `HOSTS`, `SHARES`, `PERMISSIONS`, `VISITS`, `PAIRED` or `WIFI`, and what was read of it so far.
+    /// `KNOWN`, `HOSTS`, `SHARES`, `PERMISSIONS`, `VISITS`, `PAIRED`, `WIFI` or `STAN`, and what was read of it so far.
     List(&'static str, Vec<u8>),
     Folder(&'static str),
     WriteSecret(&'static str, [u8; 32]),
@@ -56,7 +56,7 @@ impl Store {
         if self.from.is_none_or(|at| now >= at + AGAIN_US && !world.door().ready && self.asks.is_empty()) {
             self.from = Some(now);
             // The one that makes the door ready is the last.
-            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(SHARES, Vec::new()), Ask::List(PERMISSIONS, Vec::new()), Ask::List(VISITS, Vec::new()), Ask::List(PAIRED, Vec::new()), Ask::List(WIFI, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
+            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(SHARES, Vec::new()), Ask::List(PERMISSIONS, Vec::new()), Ask::List(VISITS, Vec::new()), Ask::List(PAIRED, Vec::new()), Ask::List(WIFI, Vec::new()), Ask::List(STAN, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
         }
         let door = world.door();
         door.looking = !door.ready && !self.asks.is_empty();
@@ -78,6 +78,8 @@ impl Store {
                 self.asks = [SYSTEM, SSH, Ask::WriteList(PAIRED, text), Ask::Replace(PAIRED)].into();
             } else if core::mem::take(&mut door.wifi.changed) {
                 self.asks = [SYSTEM, Ask::WriteList(WIFI, door.wifi.text()), Ask::Replace(WIFI)].into();
+            } else if core::mem::take(&mut door.stan.changed) {
+                self.asks = [SYSTEM, Ask::WriteList(STAN, door.stan.text()), Ask::Replace(STAN)].into();
             } else if self.host.is_none() && (door.pairing || !door.off && !door.known.is_empty() && !core::mem::replace(&mut self.tried, true)) {
                 // Also if somebody put `authorized_keys` on the card: a device without a screen can be reached that way.
                 match generate() {
@@ -143,6 +145,11 @@ impl Store {
                                 if !core::mem::replace(&mut door.wifi.known, true) {
                                     door.wifi.read(&text);
                                 }
+                            } else if *path == STAN {
+                                // Somebody may have been quicker than the card.
+                                if !core::mem::replace(&mut door.stan.known, true) && !door.stan.changed {
+                                    door.stan.read(&text);
+                                }
                             } else {
                                 (door.known, door.off) = keys::read(&text);
                                 door.ready = true;
@@ -170,7 +177,7 @@ impl Store {
             Ask::Replace(path) => match world.replace(&new(path), path) {
                 Poll::Pending => return,
                 Poll::Ready(done) if *path == NETWORK => done.map(|()| self.log.push("net: address and name are on the card".into())),
-                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", match *path { KNOWN => "may come in", HOSTS => "others are", SHARES => "has storage for us", PAIRED => "is paired", WIFI => "has Wi-Fi for us", VISITS => "at home may be called", _ => "of the apps may do what" }))),
+                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", match *path { KNOWN => "may come in", HOSTS => "others are", SHARES => "has storage for us", PAIRED => "is paired", WIFI => "has Wi-Fi for us", STAN => "answers for Stan", VISITS => "at home may be called", _ => "of the apps may do what" }))),
             },
         };
         let is_network = matches!(ask, Ask::Replace(NETWORK));
