@@ -30,6 +30,8 @@ pub enum Chip {
     Sa1,
     /// Super FX, which computes pictures.
     Fx,
+    /// CX4, which turns points.
+    Cx4,
     /// OBC1, which sorts objects.
     Obc1,
     /// S-DD1 and SPC7110, which unpack.
@@ -184,7 +186,7 @@ impl Header {
                 0x00 => Chip::Spc7110,
                 0x01 => Chip::St(if rom.len() > 0x8_0000 { 10 } else { 11 }),
                 0x02 => Chip::Missing("ST018"),
-                0x10 => Chip::Missing("CX4"),
+                0x10 => Chip::Cx4,
                 _ => Chip::Missing("special"),
             },
             (_, 14) => Chip::Missing("special"),

@@ -1,6 +1,7 @@
 //! Chips in cartridges: processors, and what unpacks, sorts or counts the time.
 
 pub mod clock;
+pub mod cx4;
 pub mod fx;
 pub mod obc1;
 pub mod sa1;
@@ -13,6 +14,7 @@ use alloc::{boxed::Box, sync::Arc};
 use crate::cart::{Cart, Chip, Page};
 use crate::state::{Keep, Keeper};
 use clock::{Clock, Srtc};
+use cx4::Cx4;
 use fx::Fx;
 use obc1::Obc1;
 use sa1::Sa1;
@@ -139,6 +141,7 @@ impl Chips {
         let partner: Option<Box<dyn Partner>> = match cart.header.chip {
             Chip::Sa1 => Some(Box::new(Sa1::new(cart, lines))),
             Chip::Fx => Some(Box::new(Fx::new())),
+            Chip::Cx4 => Some(Box::new(Cx4::new())),
             Chip::Obc1 => Some(Box::new(Obc1)),
             Chip::Clock => Some(Box::new(Srtc::new())),
             Chip::Sdd1 => Some(Box::new(Sdd1::new())),
