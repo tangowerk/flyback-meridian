@@ -24,7 +24,7 @@ The C64, the Amiga, the NES and the Vectrex run cycle by cycle. The Neo Geo is d
 
 ### Does it have a web browser?
 
-Yes, flash {next}, a small one of our own: [Web pages](web-pages). It is young, and not for banking or passwords. For single files there are `wget` and `curl`, and for older places [gopher and others](calling-a-bbs#more-from-before-the-web).
+Yes, flash, a small one of our own: [Web pages](web-pages). It is young, and not for banking or passwords. For single files there are `wget` and `curl`, and for older places [gopher and others](calling-a-bbs#more-from-before-the-web).
 
 ### Can I just pull the plug?
 

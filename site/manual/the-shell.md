@@ -52,9 +52,9 @@ If you type something wrong, the command says what, and how it is used.
 
 ### Ways to type that have changed
 
-With the next release some of Flyback's own commands are typed as on Unix {next}. This manual has the new way already. Until then, type the old one:
+Since 0.4.0 some of Flyback's own commands are typed as on Unix. Whoever types the old way is told the new one:
 
-| Up to 0.3.0 | From then on |
+| Up to 0.3.0 | Now |
 |---|---|
 | `format 1 exfat NAME` | `format -t exfat -n NAME 1` |
 | `mkdisk save.adf Games` | `mkdisk -n Games save.adf` |
@@ -71,11 +71,11 @@ With the next release some of Flyback's own commands are typed as on Unix {next}
 | `ls \| sort size` | `ls \| sort -k size` |
 | `head 5`, `tail 5` | `head -n 5`, `tail -n 5` |
 
-Whoever types the old way later is told the new one. Look through your own scripts, too.
+Look through your own scripts, too. What the menu wrote into `autoexec.sh` is changed by itself.
 
 ### The status line
 
-The line below the text shows the folder you are in, what plays, and the time {next}. Until then the clock is in the menu bar. `set status off` switches it off.
+The line below the text shows the folder you are in, what plays, and the time. `set status off` switches it off.
 
 ### Larger letters
 

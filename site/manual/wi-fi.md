@@ -1,6 +1,3 @@
-!!! note "Next release"
-    Wi-Fi isn't in version 0.3 yet.
-
 ```sh
 wifi join
 ```

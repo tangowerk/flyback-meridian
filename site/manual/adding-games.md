@@ -7,10 +7,10 @@ A game is a file in the folder of its machine. Flyback finds it there by itself.
 | C64 | D64, PRG, CRT | `/games/c64` | `/roms/c64` |
 | Amiga | ADF, SCP, IPF, HDF | `/games/amiga` | `/roms/amiga` |
 | NES | NES | `/games/nes` | none |
-| Super Nintendo {next} | SFC, SMC | `/games/snes` | none |
-| Mega Drive {next} | MD, GEN, SMD, BIN | `/games/md` | none |
-| Atari 2600 {next} | A26, BIN | `/games/a2600` | none |
-| ZX Spectrum {next} | TAP, TZX, Z80, SNA | `/games/spectrum` | `/roms/spectrum` |
+| Super Nintendo | SFC, SMC | `/games/snes` | none |
+| Mega Drive | MD, GEN, SMD, BIN | `/games/md` | none |
+| Atari 2600 | A26, BIN | `/games/a2600` | none |
+| ZX Spectrum | TAP, TZX, Z80, SNA | `/games/spectrum` | `/roms/spectrum` |
 | Neo Geo | a `.zip` for each game | `/games/neogeo` | `/roms/neogeo` |
 | Vectrex | VEC, BIN, GAM | `/games/vectrex` | `/roms/vectrex` |
 | Macintosh | IMG, HDA; ISO, TOAST, CDR for CDs | `/games/mac` | `/roms/mac` |

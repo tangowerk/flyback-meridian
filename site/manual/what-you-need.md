@@ -21,7 +21,7 @@ With a TV set the sound comes out of the jack. Connect it to the HAT, to the TV 
 
 One of these is enough to begin with:
 
-- **A USB keyboard.** You need one at least once if a PC is to come in, and for DOS games. German and US keyboards are known, and British, French, Italian and Spanish ones {next}.
+- **A USB keyboard.** You need one at least once if a PC is to come in, and for DOS games. German and US keyboards are known, and British, French, Italian and Spanish ones.
 - **A controller**, by cable or with a receiver. [Controllers](controllers) lists which ones were tried.
 - **A wireless remote** with a USB receiver. One was tested.
 
@@ -29,7 +29,7 @@ Any USB mouse works as well.
 
 ### A network
 
-A cable with DHCP, as every router has it. Wi-Fi works, too {next}. Without a network you can still put games on the card in a PC.
+A cable with DHCP, as every router has it. Wi-Fi works, too. Without a network you can still put games on the card in a PC.
 
 ### What isn't included
 

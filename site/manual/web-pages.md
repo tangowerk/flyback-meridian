@@ -1,4 +1,4 @@
-The browser flash {next} comes with Flyback. It is small, made by the same people, and has an engine of its own.
+The browser flash comes with Flyback. It is small, made by the same people, and has an engine of its own.
 
 ```sh
 flash example.org

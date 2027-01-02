@@ -25,7 +25,7 @@ A game can have its own settings: *Settings* in its menu, or `option` in the she
 
 ### Settings in a file
 
-What you set in the menu also gets into `/home/autoexec.sh` {next}, as the line that you could have typed. These lines have a part of their own:
+What you set in the menu also gets into `/home/autoexec.sh`, as the line that you could have typed. These lines have a part of their own:
 
 ```sh
 # --- settings from the menu ---

@@ -21,7 +21,7 @@ The other songs of the folder follow. Without the shell: *Music player* in the m
 | `C` | The sound chip of a SID file |
 | `Escape` | End |
 
-`Super` + `Escape` leads to the shell, and the music plays on {next}. Its name is in the status line then: a click pauses it.
+`Super` + `Escape` leads to the shell, and the music plays on. Its name is in the status line then: a click pauses it.
 
 ### How long a SID tune is
 
