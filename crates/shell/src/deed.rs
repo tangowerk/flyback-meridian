@@ -435,7 +435,7 @@ pub fn is_kept(path: &str) -> bool {
 pub fn starts_as(path: &str) -> Option<(&str, bool)> {
     let name = path::name(path);
     match name.rsplit_once('.') {
-        Some((stem, ending)) => (!stem.is_empty() && path::same(ending, "sh")).then_some((stem, true)),
+        Some((stem, ending)) => (!matches!(stem, "" | "." | "..") && path::same(ending, "sh")).then_some((stem, true)),
         None => Some((name, false)),
     }
 }
@@ -936,7 +936,7 @@ mod tests {
         for name in ["ls", "test", "backup", "volume", "hello"] {
             assert!(!is_taken(name), "{name}");
         }
-        for (path, is) in [("/home/dir.sh", Some(("dir", true))), ("/home/LL.SH", Some(("LL", true))), ("/home/ll", Some(("ll", false))), ("/home/dir.txt", None), ("/home/.sh", None)] {
+        for (path, is) in [("/home/dir.sh", Some(("dir", true))), ("/home/LL.SH", Some(("LL", true))), ("/home/ll", Some(("ll", false))), ("/home/dir.txt", None), ("/home/.sh", None), ("/home/..sh", None), ("/home/...sh", None)] {
             assert_eq!(starts_as(path), is, "{path}");
         }
         for path in ["/home/sources.txt", "/HOME/dial.txt", "/home/.history", "/home/.gemini/x", "/card/home/irc.txt"] {
