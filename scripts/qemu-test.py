@@ -11025,8 +11025,9 @@ def test_modes():
 
 def test_crash_restarts():
     """Without a loader on the UART the device restarts after 10 s, and the log tells why."""
-    log = run("restart after a crash", "fault", "far ", lambda _, wait, port: wait("flyback 0.3.0", count=2, timeout=14))
-    assert log.count("flyback 0.3.0") == 2, "no restart after a crash"
+    here = "flyback " + re.search(r'^version = "(.+)"', (ROOT / "crates/kernel/Cargo.toml").read_text(), re.M)[1]
+    log = run("restart after a crash", "fault", "far ", lambda _, wait, port: wait(here, count=2, timeout=14))
+    assert log.count(here) == 2, "no restart after a crash"
 
 
 def test_fault():
