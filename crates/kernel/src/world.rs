@@ -2,14 +2,16 @@
 //!
 //! `Flyback` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, rest, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, rest, sd, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use flyback_package::{self as app, choice::Step};
+use embedded_sdmmc::{Block, BlockIdx};
 use flyback_bluetooth::Desk;
+use flyback_files::Device as _;
 use flyback_emu::{System, answer::Answer as Answered, ask::Look};
 use flyback_games::{buttons::Layer, member, members};
-use flyback_home::{CLOCKS, OUTPUTS, process::{Begin, Reply}, Answer, Board, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, Pad, places, Picture, Playing, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use flyback_home::{CLOCKS, OUTPUTS, process::{Begin, Reply}, Answer, BlockDeed, Board, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, Pad, places, Picture, Platter, Playing, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
 use flyback_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, Tone};
 use flyback_saver::Saver;
 use flyback_net::Lines;
@@ -521,6 +523,23 @@ impl Turn<'_> {
     }
 }
 
+impl Turn<'_> {
+    /// A disk of which nothing is in use, and that isn't Flyback's own.
+    fn may_change(&self, number: u32) -> Result<flyback_storage::Media, Fault> {
+        let media = self.shelf.sticks.media().into_iter().find(|m| m.number == number).ok_or(Fault::NotFound)?;
+        let why = if media.protected {
+            "it is write protected"
+        } else if media.volumes.iter().any(|v| self.shelf.home().is_on(&v.name)) {
+            "it is Flyback's home. home set card goes back to the card first"
+        } else if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
+            "a game or an app from it is open: stop that first"
+        } else {
+            return Ok(media);
+        };
+        Err(Fault::Other(why.into()))
+    }
+}
+
 impl World for Turn<'_> {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
         if self.is_early(path) {
@@ -842,17 +861,75 @@ impl World for Turn<'_> {
         self.shelf.sticks.media().into_iter().map(|m| Media { number: m.number, name: m.name, bytes: m.bytes, protected: m.protected, volumes: m.volumes.into_iter().map(volume).collect() }).collect()
     }
 
+    fn platters(&mut self) -> Vec<Platter> {
+        let sticks = &self.shelf.sticks;
+        let home = self.shelf.home();
+        // The folders in / are there where the home is.
+        let volumes = |number: u32| {
+            let mut all = sticks.places(number);
+            let of_home = all.iter().find(|v| home.is_on(&v.0)).map(|v| (String::new(), v.1));
+            all.extend(of_home);
+            all
+        };
+        let card = (!seat::is_usb() && sd::Card::size() > 0).then(|| Platter { number: 0, name: "SD card".into(), blocks: sd::Card::size(), volumes: if home.is_disk() { Vec::new() } else { vec![(String::new(), 0)] }, locked: "Flyback was started from it".into() });
+        let disks = sticks.all_media().into_iter().map(|m| Platter {
+            number: m.number, blocks: m.bytes / 512, volumes: volumes(m.number), name: m.name,
+            locked: if m.kept { "Flyback was started from it".into() } else if sticks.is_changed(m.number) { flyback_storage::CHANGED.into() } else { self.may_change(m.number).err().map(|f| f.to_string()).unwrap_or_default() },
+        });
+        card.into_iter().chain(disks).collect()
+    }
+
+    fn platter(&mut self, number: u32, deed: &BlockDeed) -> Answer<Vec<u8>> {
+        let fault = |why: flyback_storage::Error| Fault::Other(why.to_string());
+        if number == 0 {
+            let BlockDeed::Read { at, count } = *deed else { return Poll::Ready(Err(Fault::ReadOnly)) };
+            // Nobody else has the card while a state is written.
+            if seat::is_usb() || at.checked_add(count as u64).is_none_or(|end| end > sd::Card::size().min(u32::MAX as u64)) {
+                return Poll::Ready(Err(Fault::NotFound));
+            } else if self.shelf.is_writing() {
+                return Poll::Pending;
+            }
+            let why = |e: sd::Error| Fault::Other(e.to_string());
+            let card = sd::Card::started().map_err(why)?;
+            let mut blocks = alloc::vec![Block::new(); card.reads().min(count as usize)];
+            return match card.fetch(&mut blocks, BlockIdx(at as u32)) {
+                Ok(false) => Poll::Pending,
+                done => Poll::Ready(done.map(|_| blocks.iter().flat_map(|b| b.contents).collect()).map_err(why)),
+            };
+        }
+        let sticks = &self.shelf.sticks;
+        let Some(disk) = sticks.disk(number) else { return Poll::Ready(Err(Fault::NotFound)) };
+        match deed {
+            BlockDeed::Read { at, count } => {
+                let some = disk.several(*at, (*count).min(128)).map_err(fault)?;
+                return some.map_or(Poll::Pending, |some| Poll::Ready(Ok(some)));
+            }
+            BlockDeed::Take => {
+                if !sticks.is_taken(number) {
+                    self.may_change(number)?;
+                    ready!(sticks.take_whole(number, time::micros())).map_err(Fault::Other)?;
+                }
+            }
+            BlockDeed::GiveBack => sticks.give_back(number),
+            _ if !sticks.is_taken(number) => return Poll::Ready(Err(Fault::ReadOnly)),
+            BlockDeed::Write { at, data } => {
+                if !disk.has_room().map_err(fault)? {
+                    return Poll::Pending;
+                }
+                disk.write_many(*at, (data.len() / 512) as u32, &data[..].into(), 0).map_err(fault)?;
+            }
+            BlockDeed::Store => {
+                disk.barrier();
+                if !disk.is_stored().map_err(fault)? || !disk.forget() {
+                    return Poll::Pending;
+                }
+            }
+        }
+        Poll::Ready(Ok(Vec::new()))
+    }
+
     fn may_format(&self, number: u32, how: &Format) -> Result<String, Fault> {
-        let media = self.shelf.sticks.media().into_iter().find(|m| m.number == number).ok_or(Fault::NotFound)?;
-        if media.protected {
-            return Err(Fault::Other("it is write protected".into()));
-        }
-        if media.volumes.iter().any(|v| self.shelf.home().is_on(&v.name)) {
-            return Err(Fault::Other("it is Flyback's home. home set card goes back to the card first".into()));
-        }
-        if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
-            return Err(Fault::Other("a game or an app from it is open: stop that first".into()));
-        }
+        let media = self.may_change(number)?;
         let plan = plan(how, 0);
         let label = format::label(plan.kind, &plan.label).map_err(|why| Fault::Other(why.into()))?;
         format::fits(&plan, media.bytes / 512).map_err(Fault::Other)?;

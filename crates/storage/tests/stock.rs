@@ -515,3 +515,158 @@ fn put_back_too_late_or_another_one() {
         }
     }
 }
+
+/// A stick that somebody has for himself, as `part` sees it.
+struct Taken<'a>(&'a std::cell::RefCell<Table>, u32);
+
+impl flyback_platter::Medium for Taken<'_> {
+    fn blocks(&self) -> u64 {
+        self.0.borrow().stock.disk(self.1).map_or(0, |d| d.about.blocks)
+    }
+
+    async fn read(&self, at: u64, count: u32) -> Result<Vec<u8>, String> {
+        loop {
+            let disk = self.0.borrow().stock.disk(self.1).ok_or("gone")?;
+            match disk.several(at, count.min(128)).map_err(|e| e.to_string())? {
+                Some(mut some) => {
+                    if count > 128 {
+                        some.extend(Box::pin(self.read(at + 128, count - 128)).await?);
+                    }
+                    return Ok(some);
+                }
+                None => turn().await,
+            }
+        }
+    }
+
+    async fn write(&self, at: u64, data: Vec<u8>) -> Result<(), String> {
+        loop {
+            let disk = self.0.borrow().stock.disk(self.1).ok_or("gone")?;
+            assert!(self.0.borrow().stock.is_taken(self.1));
+            if disk.has_room().map_err(|e| e.to_string())? {
+                return disk.write_many(at, data.len() as u32 / 512, &data[..].into(), 0).map_err(|e| e.to_string());
+            }
+            turn().await;
+        }
+    }
+
+    async fn store(&self) -> Result<(), String> {
+        loop {
+            let disk = self.0.borrow().stock.disk(self.1).ok_or("gone")?;
+            disk.barrier();
+            if disk.is_stored().map_err(|e| e.to_string())? && disk.forget() {
+                return Ok(());
+            }
+            turn().await;
+        }
+    }
+}
+
+async fn turn() {
+    let mut first = true;
+    std::future::poll_fn(|_| if std::mem::take(&mut first) { Poll::Pending } else { Poll::Ready(()) }).await;
+}
+
+/// Goes on with the work while the sockets are served. `None`: it was pulled out before the end.
+fn beside<T>(table: &std::cell::RefCell<Table>, work: impl Future<Output = T>, mut pulls: impl FnMut(&mut Table) -> bool) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    for _ in 0..3_000_000 {
+        if let Poll::Ready(done) = work.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+            return Some(done);
+        }
+        let mut table = table.borrow_mut();
+        table.turn();
+        if pulls(&mut table) {
+            return None;
+        }
+    }
+    panic!("no end")
+}
+
+#[test]
+fn somebody_takes_all_of_it() {
+    use flyback_platter::resize;
+    // 40 MB of a stick with 80 are a partition.
+    let mut data = vec![0; 8192 * 512];
+    data.extend(mkfs("taken-whole", 32, 1, 80_000, "GAMES", "1"));
+    let len = (data.len() / 512 - 8192) as u32;
+    data[450] = 0x0C;
+    data[454..458].copy_from_slice(&8192u32.to_le_bytes());
+    data[458..462].copy_from_slice(&len.to_le_bytes());
+    data[510..512].copy_from_slice(&[0x55, 0xAA]);
+    data.resize(80 << 20, 0);
+    let (a, other) = (Image::new(data), image("taken-b", "OTHER", "2"));
+    let mut table = Table::new(&[&a, &other]);
+    let file = Random(4).bytes(3_000_000);
+    table.ask("GAMES", |f| f.make_folder("/more")).unwrap();
+    table.ask("GAMES", |f| f.write("/more/a.bin", 0, &file)).unwrap();
+    let number = table.media()[0].number;
+    assert_eq!(table.stock.places(number), [("GAMES".to_string(), 8192)]);
+
+    // While somebody reads there nobody gets it.
+    let _ = table.stock.mounts.borrow_mut()[0].files.list("/");
+    assert!(matches!(table.stock.take_whole(number, table.now), Poll::Ready(Err(why)) if why.contains("using")));
+    table.ask("GAMES", |f| f.list("/")).unwrap();
+    assert!(!table.stock.is_taken(number));
+    let take = |table: &mut Table, number| table.until(|t| match t.stock.take_whole(number, t.now) {
+        Poll::Ready(done) => Some(done),
+        Poll::Pending => None,
+    });
+    assert!(!table.stock.is_changed(number));
+    assert_eq!(take(&mut table, number), Ok(()));
+    assert!(table.stock.is_changed(number));
+    assert!(table.stock.is_taken(number) && table.names() == ["OTHER"]);
+    assert!(take(&mut table, number + 1).is_err() && take(&mut table, 77).is_err());
+    assert!(table.format(number, Kind::Fat32, "X").is_err_and(|why| why.contains("somebody")) && table.stock.is_taken(number));
+
+    let table = std::cell::RefCell::new(table);
+    let most = (80 << 11) - 8192 * 2;
+    let m = Taken(&table, number);
+    assert_eq!(beside(&table, resize::resize(&m, 1, most, &mut |_, _| ()), |_| false), Some(Ok(())));
+    table.borrow().stock.give_back(number);
+    let mut t = table.into_inner();
+    t.until(|t| (t.names().len() == 2).then_some(()));
+    // The same name, the same files, more room.
+    assert!(t.names().contains(&"GAMES".to_string()) && !t.stock.is_taken(number));
+    let mut read = vec![0; file.len()];
+    for (i, piece) in read.chunks_mut(64 << 10).enumerate() {
+        t.ask("GAMES", |f| f.read("/more/a.bin", (i << 16) as u64, piece)).unwrap();
+    }
+    assert!(read == file);
+    assert_eq!(fsck("taken-look", partition(&a.0.borrow())), "");
+    assert_eq!(partition(&a.0.borrow()).len() as u64, most * 512);
+
+    // Pulled out in the middle: it is as it was, or can be brought to its end.
+    for writes in [50, 1500, 2600, 3200, 3900] {
+        let (b, mut written) = (a.copy(), 0);
+        let table = std::cell::RefCell::new(Table::new(&[&b]));
+        let number = table.borrow().media()[0].number;
+        assert_eq!(take(&mut table.borrow_mut(), number), Ok(()));
+        let m = Taken(&table, number);
+        let before = b.copy();
+        let done = beside(&table, resize::resize(&m, 1, 81_920, &mut |_, _| ()), |_| {
+            written += 1;
+            written == writes
+        });
+        let mut t = table.into_inner();
+        if done.is_none() {
+            t.pull(0);
+        }
+        drop(t);
+        // Whoever reads it next: here only the image.
+        let t = std::cell::RefCell::new(Table::new(&[]));
+        t.borrow_mut().rigs.push(Some(Rig::of(&b)));
+        t.borrow_mut().until(|t| (!t.media().is_empty() && t.stock.is_tidy()).then_some(()));
+        let number = t.borrow().media()[0].number;
+        assert_eq!(take(&mut t.borrow_mut(), number), Ok(()));
+        let m = Taken(&t, number);
+        if beside(&t, resize::is_cut(&m), |_| false) == Some(Ok(true)) {
+            assert_eq!(beside(&t, resize::finish(&m, &mut |_, _| ()), |_| false), Some(Ok(())));
+        }
+        t.borrow().stock.give_back(number);
+        drop(t);
+        let (now, old) = (b.0.borrow(), before.0.borrow());
+        assert!([partition(&old).len(), 81_920 * 512].contains(&partition(&now).len()), "{writes}");
+        assert_eq!(fsck("taken-cut", partition(&now)), "", "{writes}");
+    }
+}

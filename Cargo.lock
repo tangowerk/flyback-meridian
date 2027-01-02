@@ -497,6 +497,7 @@ dependencies = [
  "flyback-net",
  "flyback-package",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-process",
  "flyback-proto",
  "flyback-record",
@@ -590,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-floppy"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-games"
@@ -771,6 +772,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-platter"
+version = "0.4.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-emu",
+ "flyback-files",
+ "flyback-storage",
+ "flyback-systems",
+]
+
+[[package]]
 name = "flyback-post"
 version = "0.4.0"
 dependencies = [
@@ -882,10 +894,12 @@ dependencies = [
  "flyback-package",
  "flyback-pc",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-proto",
  "flyback-saver",
  "flyback-sftp",
  "flyback-signal",
+ "flyback-storage",
  "flyback-story",
  "flyback-systems",
  "flyback-term",
@@ -945,6 +959,7 @@ dependencies = [
  "embedded-sdmmc",
  "flyback-files",
  "flyback-home",
+ "flyback-platter",
 ]
 
 [[package]]

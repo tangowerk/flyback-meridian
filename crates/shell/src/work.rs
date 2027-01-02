@@ -216,6 +216,8 @@ pub struct Port {
     pub since: u64,
     /// What a command still has to say if it is stopped now.
     pub farewell: Vec<String>,
+    /// Disks that a command had for itself, to be given back.
+    pub disks: Vec<u32>,
     /// Lines into the network that are to be closed.
     pub hung: crate::net::Hung,
     /// What was copied or cut out last, in a text, with the mouse or by `clip`.

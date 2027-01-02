@@ -126,8 +126,10 @@ pub struct Media {
 }
 
 enum Stage {
-    /// Until what was still to be written is.
-    Leaving(Plan),
+    /// Until what was still to be written is. `None`: somebody takes it as it is, see `Stock::take_whole`.
+    Leaving(Option<Plan>),
+    /// It is whoever's took it.
+    Held,
     Writing(Pin<Box<dyn Future<Output = Result<(), String>>>>),
     /// Until the new volume has its name.
     Looking,
@@ -164,6 +166,8 @@ pub struct Taken {
 }
 
 const KEPT: &str = "Flyback was started from this disk";
+pub const CHANGED: &str = "somebody is changing it";
+const USED: &str = "somebody is just using it";
 
 /// What happened to a volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -514,8 +518,10 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             if m.number != number {
                 return Poll::Ready(Err("another one is being formatted".into()));
             }
-            if !matches!(m.stage, Stage::Done(..)) {
-                return Poll::Pending;
+            match m.stage {
+                Stage::Done(..) => {}
+                Stage::Held | Stage::Leaving(None) => return Poll::Ready(Err(CHANGED.into())),
+                _ => return Poll::Pending,
             }
             let Some(Making { stage: Stage::Done(done, _), .. }) = making.take() else { return Poll::Pending };
             return Poll::Ready(done);
@@ -531,15 +537,83 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             Ok(plan) => plan,
             Err(why) => return Poll::Ready(Err(why)),
         };
+        if !self.goes(&disk) {
+            return Poll::Ready(Err(USED.into()));
+        }
+        self.say(format!("{}: is formatted with {}{}, name {:?}", disk.about.name, if plan.system { "FAT32 for the system and " } else { "" }, plan.kind.name(), plan.label));
+        *making = Some(Making { number, disk, stage: Stage::Leaving(Some(plan)), done: Rc::default(), end: now + EJECT_US });
+        Poll::Pending
+    }
+
+    /// From now on nobody begins anything there; false: somebody is in the middle of something.
+    fn goes(&self, disk: &Rc<Disk>) -> bool {
         let mounts = &mut *self.mounts.borrow_mut();
-        let of_it = |m: &&mut Mount<D>| Rc::ptr_eq(&m.disk, &disk);
+        let of_it = |m: &&mut Mount<D>| Rc::ptr_eq(&m.disk, disk);
         if mounts.iter_mut().filter(of_it).any(|m| m.leaves || m.files.is_in_use() && !m.files.is_tidying() || m.files.is_behind()) {
-            return Poll::Ready(Err("somebody is just using it".into()));
+            return false;
         }
         mounts.iter_mut().filter(of_it).for_each(|m| m.leaves = true);
-        self.say(format!("{}: is formatted with {}{}, name {:?}", disk.about.name, if plan.system { "FAT32 for the system and " } else { "" }, plan.kind.name(), plan.label));
-        *making = Some(Making { number, disk, stage: Stage::Leaving(plan), done: Rc::default(), end: now + EJECT_US });
+        true
+    }
+
+    /// The disk with this number, for whoever reads its blocks.
+    pub fn disk(&self, number: u32) -> Option<Rc<Disk>> {
+        self.media.borrow().iter().find(|m| m.0 == number).map(|m| m.1.clone())
+    }
+
+    /// Where the volumes of a medium begin, by their names.
+    pub fn places(&self, number: u32) -> Vec<(String, u64)> {
+        let Some(disk) = self.disk(number) else { return Vec::new() };
+        self.mounts.borrow().iter().filter(|m| Rc::ptr_eq(&m.disk, &disk)).map(|m| (m.name.clone(), m.part.from())).collect()
+    }
+
+    /// All of a medium for somebody who changes its blocks: its volumes go, as with `eject`, but it stays. Ask again until there is an answer. Whoever asks makes
+    /// sure that nothing on it is open, and gives it back in the end.
+    pub fn take_whole(&self, number: u32, now: u64) -> Poll<Result<(), String>> {
+        let making = &mut *self.making.borrow_mut();
+        match making {
+            Some(Making { number: n, .. }) if *n != number => return Poll::Ready(Err("another one is being changed".into())),
+            Some(Making { stage: Stage::Held, .. }) => return Poll::Ready(Ok(())),
+            Some(Making { stage: Stage::Done(Err(why), _), .. }) => {
+                let why = core::mem::take(why);
+                *making = None;
+                return Poll::Ready(Err(why));
+            }
+            Some(_) => return Poll::Pending,
+            None => {}
+        }
+        let Some(disk) = self.disk(number) else { return Poll::Ready(Err(Error::Gone.to_string())) };
+        if self.is_kept(&disk) || disk.about.protected {
+            return Poll::Ready(Err(if disk.about.protected { Error::Protected.to_string() } else { KEPT.into() }));
+        }
+        if !self.goes(&disk) {
+            return Poll::Ready(Err(USED.into()));
+        }
+        self.say(format!("{}: its blocks are somebody's now", disk.about.name));
+        *making = Some(Making { number, disk, stage: Stage::Leaving(None), done: Rc::default(), end: now + EJECT_US });
         Poll::Pending
+    }
+
+    /// Whether somebody is changing this one, or is about to. Whoever wants it asks this first: `take_whole` can't tell who asks.
+    pub fn is_changed(&self, number: u32) -> bool {
+        self.making.borrow().as_ref().is_some_and(|m| m.number == number && !matches!(m.stage, Stage::Done(..)))
+    }
+
+    /// Whether this one may be written by whoever took it.
+    pub fn is_taken(&self, number: u32) -> bool {
+        self.making.borrow().as_ref().is_some_and(|m| m.number == number && matches!(m.stage, Stage::Held))
+    }
+
+    /// Looks anew what is on it.
+    pub fn give_back(&self, number: u32) {
+        let making = &mut *self.making.borrow_mut();
+        let Some(m) = making.take_if(|m| m.number == number && matches!(m.stage, Stage::Held | Stage::Leaving(None))) else { return };
+        if matches!(m.stage, Stage::Held) {
+            m.disk.barrier();
+            self.new.borrow_mut().push((0, Look::new(m.disk)));
+        } else {
+            self.mounts.borrow_mut().iter_mut().filter(|x| Rc::ptr_eq(&x.disk, &m.disk)).for_each(|x| x.leaves = false);
+        }
     }
 
     /// How far that is, in blocks: written, and all.
@@ -560,7 +634,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         }
         let over = |done: Result<String, String>| Stage::Done(done, now);
         if let Some(why) = m.disk.why_dead() {
-            m.stage = over(Err(format!("{why}: format it again")));
+            m.stage = over(Err(if matches!(m.stage, Stage::Held | Stage::Leaving(None)) { why.to_string() } else { format!("{why}: format it again") }));
             return;
         }
         let next = match &mut m.stage {
@@ -579,6 +653,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                         let names = &mut *self.names.borrow_mut();
                         self.mounts.borrow_mut().retain(|x| {
                             let stays = !Rc::ptr_eq(&x.disk, &m.disk);
+                            // What comes back may have another length: it gets its old name all the same.
                             if !stays {
                                 names.forget(x.number);
                             }
@@ -586,7 +661,10 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                         });
                         self.others.borrow_mut().retain(|o| !Rc::ptr_eq(&o.0, &m.disk));
                         self.changed();
-                        Stage::Writing(Box::pin(format::format(m.disk.clone(), plan.clone(), m.done.clone())))
+                        match plan.take() {
+                            Some(plan) => Stage::Writing(Box::pin(format::format(m.disk.clone(), plan, m.done.clone()))),
+                            None => Stage::Held,
+                        }
                     }
                     _ => return,
                 }
@@ -618,7 +696,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                     return;
                 }
             }
-            Stage::Done(..) => return,
+            Stage::Held | Stage::Done(..) => return,
         };
         m.stage = next;
     }

@@ -210,6 +210,32 @@ pub struct Media {
     pub volumes: Vec<Volume>,
 }
 
+/// A disk down to its blocks of 512 bytes, for `part`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Platter {
+    /// As `Media::number`; 0: the card.
+    pub number: u32,
+    pub name: String,
+    pub blocks: u64,
+    /// Its volumes in `/usb` and the block where each begins. Empty name: what the folders in `/` are on.
+    pub volumes: Vec<(String, u64)>,
+    /// Why nobody may change it now; empty: it may be.
+    pub locked: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockDeed {
+    /// So many at most; the answer may be shorter.
+    Read { at: u64, count: u32 },
+    /// Only between `Take` and `GiveBack`.
+    Write { at: u64, data: Vec<u8> },
+    /// All of it is stored, and what is read next comes from the disk itself.
+    Store,
+    /// Its volumes go out of `/usb` until it is given back.
+    Take,
+    GiveBack,
+}
+
 /// Where Flyback's games, states and the like are. The names are those of folders in `/usb`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Where {
@@ -359,6 +385,14 @@ pub trait World {
     /// How far that is: done, and all.
     fn formatted(&self) -> Option<(u64, u64)> {
         None
+    }
+    /// All disks and the card.
+    fn platters(&mut self) -> Vec<Platter> {
+        Vec::new()
+    }
+    /// Blocks of one of them. Whoever asks for more than to read has asked a person.
+    fn platter(&mut self, _number: u32, _deed: &BlockDeed) -> Answer<Vec<u8>> {
+        Poll::Ready(Err(Fault::NotFound))
     }
     /// Storage in the network.
     fn mounts(&self) -> Vec<Mounted> {

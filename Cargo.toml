@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/a2600", "crates/a500", "crates/app", "crates/ay", "crates/home", "crates/control", "crates/damage",
-    "crates/badline-core", "crates/flyback-app", "crates/bluetooth", "crates/catalog", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/floppy", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/keep", "crates/m68040", "crates/mcp", "crates/megadrive", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/process", "crates/proto", "crates/quadra", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vdp", "crates/vectrex", "crates/video",
+    "crates/badline-core", "crates/flyback-app", "crates/bluetooth", "crates/catalog", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/floppy", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/keep", "crates/m68040", "crates/mcp", "crates/megadrive", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/platter", "crates/post", "crates/process", "crates/proto", "crates/quadra", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vdp", "crates/vectrex", "crates/video",
     "crates/saver", "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shadow", "crates/shell", "crates/smb", "crates/sn76489", "crates/snes", "crates/spectrum", "crates/storage", "crates/story", "crates/synth", "crates/systems", "crates/term", "crates/tls", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web", "crates/wifi", "crates/ym2610", "crates/ym2612", "crates/zip", "crates/z80",
 ]
@@ -17,6 +17,9 @@ license = "GPL-3.0-only"
 repository = "https://github.com/tangowerk/flyback-meridian"
 
 # Its own tests are very slow without.
+[profile.dev.package.flyback-platter]
+opt-level = 3
+
 [profile.dev.package.badline-core]
 opt-level = 3
 

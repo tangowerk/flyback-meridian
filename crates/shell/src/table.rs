@@ -225,7 +225,9 @@ const SAME: &[(&str, &str)] = &[
     ("md", "mkdir"),
     ("rd", "rmdir"),
     ("unmount", "umount"),
-    ("lsusb lsblk", "usb"),
+    ("lsusb", "usb"),
+    ("lsblk blkid", "part"),
+    ("cfdisk", "part screen"),
     ("commander norton guppy files", "mc"),
     ("nano emacs pico", "edit"),
     ("vim", "vi"),
@@ -259,7 +261,10 @@ pub const NEARLY: &[(&str, &str)] = &[
     ("nmcli nmtui iwconfig iwlist iwctl wlan", "wifi"),
     ("netplan", "ip"),
     ("smbclient cifs samba smb nas net", "mount"),
-    ("mkfs fdisk parted sfdisk diskpart", "format"),
+    ("mkfs", "format"),
+    ("fdisk parted sfdisk diskpart gdisk gparted", "part"),
+    ("fsck chkdsk", "part check"),
+    ("backup clone", "part copy"),
     ("pause", "freeze"),
     ("bg", "go"),
     ("resize2fs", "grow"),
@@ -516,6 +521,11 @@ const FILES: &[Command] = &[
         .options("-d a|b  which drive; else the first one that is set\n-t format  what disk it is, if it doesn't find out: 360k, 720k, 1200k, 1440k, 880k ...\n-c tracks  only these, as 0-39\n-s 0|1  only this side\n-r turns  keeps so many of each track in an .scp, 1 to 5\n-n times  reads a track so often until all sectors are there, else 5\n-i  without the index hole, for a 5.25 inch disk that is turned over\n-f  read, convert: replaces a file without asking")
         .examples("floppy read game.adf\nfloppy write -d b dos.img")
         .more(&["First say what the drives are, as nothing in them tells: floppy set a 3.5hd. The others are 5.25hd, for 1.2 MB, and 5.25dd, for 360 KB. With a wrong one a disk would be ruined.", "floppy alone looks at the drive and the disk in it. rpm measures how fast it turns, seek 40 goes to a track, clean moves the head over a disk for cleaning.", "read makes a file of a disk, by its name: .adf, .d64, .g64, .img, or .scp, which takes any disk, copy protection and all. What couldn't be read is listed.", "write puts such a file on a disk and reads back every track. It always asks, and ALL that was on the disk is gone then, as with erase.", "convert makes one such file of another: floppy convert game.scp game.adf"]),
+    row("part", "part [list] | show|check|remove|finish disk | copy [-a] [-b size] from to | add|format [-t fat32|exfat] [-n name] [-s size] disk | name disk name | resize disk [size] | screen", "disks, their partitions and what is on them")
+        .words("list show check copy add format name resize remove finish screen")
+        .options("-t fat32|exfat  how a new one is made, else fat32\n-n name  what it is called\n-s size  how large it gets, else all that is free in one piece\n-a  copy every block, also those that nobody uses\n-b size  copy into several files, each so large at most: 2G, 650M")
+        .examples("part show 1:2  # the second partition of disk 1\npart copy 1 /net/nas/stick.img.gz")
+        .more(&["part alone shows all disks, with their partitions and the places where none is. card is what Flyback keeps in its slot, 1 the first disk, 1:2 the second partition of it; the folder in /usb does it, too. An image is named by its file. part screen has all of it on the whole screen.", "It knows the tables MBR and GPT, FAT, exFAT, and in images the disks of C64, Amiga and Macintosh.", "check reads every folder and looks whether two files have the same place, whether something is missing, and what nobody owns any more. It repairs nothing, and ends with 1 if it has found something.", "copy makes a file of a disk or a partition, writes such a file back, or copies to another disk. With .gz at the end of its name the file gets packed. Of FAT and exFAT only what is used is read, and everything is read again and compared.", "resize makes a partition with FAT32 or exFAT larger or smaller, with everything on it: part resize 1:2 20G, or +2G, -2G, and without a size as large as it can get.", "Whatever changes a disk asks twice, and the second time its name has to be typed. If the power goes in the middle of add, name, remove or resize, all is as it was or as it should be; if part then says that a change was cut off, part finish brings it to its end.", "What can't be changed: what Flyback was started from, its home, a disk with an open game, disks with a GPT, and partitions from 5 on."]),
     row("home", "home [set /usb/NAME|card] [note]", "keep games and states on a USB disk").words("set note")
         .examples("home set /usb/T7\nhome set card  # back to the card")
         .more(&["home set /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Flyback. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Flyback starts from.", "With its start Flyback looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home alone tells how it is, also whether Flyback could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),

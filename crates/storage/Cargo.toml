@@ -10,3 +10,6 @@ repository.workspace = true
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 flyback-files = { path = "../files" }
 flyback-home = { path = "../home" }
+
+[dev-dependencies]
+flyback-platter = { path = "../platter" }

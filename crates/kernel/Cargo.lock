@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-floppy"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-games"
@@ -678,6 +678,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-platter"
+version = "0.4.0"
+dependencies = [
+ "flyback-storage",
+]
+
+[[package]]
 name = "flyback-post"
 version = "0.4.0"
 
@@ -766,7 +773,9 @@ dependencies = [
  "flyback-modem",
  "flyback-package",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-sftp",
+ "flyback-storage",
  "flyback-story",
  "flyback-systems",
  "flyback-term",

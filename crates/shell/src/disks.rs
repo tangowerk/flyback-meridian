@@ -24,6 +24,12 @@ fn device(m: &Media) -> &str {
     if m.name.is_empty() { "(without a name)" } else { &m.name }
 }
 
+/// What a person types who means this disk. What people call it is the large one of two.
+pub(crate) fn called<'a>(volumes: &[&'a str], device: &'a str) -> &'a str {
+    let names = || volumes.iter().copied().filter(|n| !n.is_empty());
+    names().find(|n| !n.starts_with(SYSTEM) && !n.starts_with(OLD_SYSTEM)).or(names().next()).unwrap_or(if device.is_empty() { "ERASE" } else { device })
+}
+
 /// What is on it, for a person who has to know which one it is.
 fn contents(m: &Media) -> String {
     if m.volumes.is_empty() {
@@ -75,9 +81,9 @@ pub async fn format(ctx: &Ctx, disk: Option<String>, kind: Option<String>, name:
         Some("system") => Divide::System,
         _ => return Err(format!("format: fat32, exfat or system? {}", how_to("format"))),
     };
-    // What people call it is the large one of two.
-    let names = || media.volumes.iter().map(|v| v.name.as_str()).filter(|n| !n.is_empty());
-    let old = names().find(|n| !n.starts_with(SYSTEM) && !n.starts_with(OLD_SYSTEM)).or(names().next());
+    let names: Vec<&str> = media.volumes.iter().map(|v| v.name.as_str()).collect();
+    let typed = called(&names, &media.name);
+    let old = names.contains(&typed).then_some(typed);
     let label = |name: &str| {
         let (how, name) = (Format { divide, label: name.into() }, media.number);
         ctx.now(move |w| w.may_format(name, &how))
@@ -103,8 +109,6 @@ pub async fn format(ctx: &Ctx, disk: Option<String>, kind: Option<String>, name:
     if ctx.ask(question, ERASE).await != 1 {
         return Ok(crate::commands::none());
     }
-    // What is on it, or what it is.
-    let typed = old.unwrap_or(if media.name.is_empty() { "ERASE" } else { &media.name });
     ctx.out(Out::Lines(vec![text::line(Ink::Bright, format!("To erase it type its name: {typed}"))]));
     let answer = ctx.ask_line().await;
     if !answer.trim().eq_ignore_ascii_case(typed) {

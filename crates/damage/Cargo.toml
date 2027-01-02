@@ -38,6 +38,7 @@ flyback-secure = { path = "../secure" }
 flyback-sftp = { path = "../sftp" }
 flyback-shell = { path = "../shell" }
 flyback-smb = { path = "../smb" }
+flyback-platter = { path = "../platter" }
 flyback-storage = { path = "../storage" }
 flyback-term = { path = "../term" }
 flyback-story = { path = "../story" }

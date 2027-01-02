@@ -72,6 +72,7 @@ mod notes;
 mod pack;
 mod page;
 mod parse;
+mod part;
 mod outlet;
 mod patch;
 mod path;

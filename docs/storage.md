@@ -50,6 +50,36 @@ MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it tak
 `format -t system -n T7 1` makes **two partitions**: a small one with FAT32, 1 GB (a quarter of a disk below 4 GB), named `FLYBACK-SYS`, and all the rest with exFAT, named `T7`. The Raspberry Pi starts from the small one, the large one is for games and
 states: see [Starting without a card](#starting-without-a-card). Windows, macOS and Linux show both.
 
+## Partitions, and copies of whole disks
+
+`part` shows all disks down to their partitions, `part screen` the same on the whole screen, where Enter on a line tells what can be done with it:
+
+```
+~ part
+card  29G  SD card, MBR
+  card:1   29G  FAT32  21G free  /
+1  57G  Ultra, MBR
+  1:1      28G  FAT32  12G free  /usb/HOLIDAY
+  -        29G  free
+```
+
+`card` is what is in the slot, `1` the first disk, `1:2` the second partition of it. `part show 1:1` tells all about one, `part check 1:1` looks whether its files and folders fit together: it reads every folder, and repairs
+nothing. Images of disks are named by their file, as `part show game.hdf`: also those of a C64, an Amiga and a Macintosh.
+
+**Copies.** `part copy 1 /net/nas/stick.img.gz` makes a file of a whole disk, `part copy 1:1 ...` of one partition, and `part copy stick.img.gz 1` writes it back: **all that was on the disk is gone then**. `part copy 1 2` goes from
+disk to disk. The file is a plain image that every PC can write, too. With `.gz` at the end of its name it gets packed. Of FAT and exFAT only what is used is read (`-a` reads every block), and everything that was
+written is read again and compared. Escape stops it: an unfinished file goes away, and a disk that wasn't written to its end shows as empty. A file on a FAT disk can't have 4 GB or more: `-b 2G` makes several, `stick.img.gz.001` and so on, and the first
+of them is enough to write all of them back. Two things to know: whoever copies the card while something writes to it is told so, and has to do it again; and a file is written back as a whole, with all the empty places, which takes its time on a
+large disk.
+
+**Changes.** `part add 1` makes a partition where nothing is, `part remove 1:2` takes one away, `part format 1:2` empties one, `part name 1:2 GAMES` calls it something else, and **`part resize 1:1 20G` makes one larger or smaller with everything on it**, FAT32 and
+exFAT (`+2G`, `-2G`, or no size: as large as it can get). Each asks twice, and the second time the name of the disk has to be typed.
+
+If the power goes in the middle, `add`, `remove`, `name` and `resize` leave the disk as it was or as it should be. There is one moment in `resize` after which it has to be finished: `part` says then that a change was cut off, no PC
+takes the partition for anything, and `part finish 1` brings it to its end. A copy of what matters is wise all the same.
+
+What `part` doesn't change: what Flyback was started from, its home, a disk with an open game, disks with a GPT (they are read), and logical partitions (from 5 on). `format` makes a whole disk new, whatever is on it.
+
 ## Flyback's home on a USB disk
 
 `home set /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures` and `home` from the SD card to that disk, compares every file, and restarts Flyback. From then on these folders are those of

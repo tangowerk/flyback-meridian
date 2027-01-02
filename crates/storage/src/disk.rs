@@ -312,6 +312,22 @@ impl Disk {
         Ok(found.is_some())
     }
 
+    /// Blocks in one piece; `None`: some of them aren't there yet, see `is_there`.
+    pub fn several(&self, at: u64, count: u32) -> Result<Option<Vec<u8>>, Error> {
+        for i in 0..count as u64 {
+            if !self.is_there(at.saturating_add(i))? {
+                return Ok(None);
+            }
+        }
+        let mut all = alloc::vec![0; count as usize * BLOCK];
+        for (i, block) in all.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
+            if !self.read(at + i as u64, block)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(all))
+    }
+
     /// Takes a block that is to be written.
     pub fn write(&self, at: u64, block: &Block) -> Result<(), Error> {
         self.write_many(at, 1, &Rc::from(&block[..]), 0)

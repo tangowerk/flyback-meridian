@@ -43,6 +43,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
 | `crates/floppy` | real [floppy disks](floppy.md) at a Greaseweazle: its commands, flux, sectors and files of disks, and a made-up device to test all of it (`--example greaseweazle`) |
 | `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
+| `crates/platter` | disks down to their blocks, for `part`: tables, FAT and exFAT, images of old computers, the check, another size |
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/heap` | the kernel's memory: small blocks are found at once, however many there are |
 | `crates/modem` | the one modem of all machines: Hayes commands, the numbers of the list of `dial`, and what a call sounds like (`--example wav` writes it) |

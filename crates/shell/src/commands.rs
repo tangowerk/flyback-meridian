@@ -576,7 +576,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             return outside(ctx, args, Some(input)).await;
         }
         "ask" => return Box::pin(crate::stan::ask(ctx, args.flags, args.words, input)).await,
-        "art" | "get" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" | "screen" | "press" | "floppy" => return outside(ctx, args, input).await,
+        "art" | "get" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" | "screen" | "press" | "floppy" | "part" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;
             let mut named = Vec::new();

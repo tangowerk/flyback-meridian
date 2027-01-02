@@ -693,6 +693,7 @@ impl Shell {
                 let menus = world.menus();
                 l.sheet(Sheet::Games);
                 l.line(Sign::Folder, "Files", "mc".into());
+                l.line(Sign::Page(Sheet::Usb), "Disks", "part screen".into());
                 l.rule();
                 for app in &menus.apps {
                     let start = format!("/apps/{}", app.folder);
