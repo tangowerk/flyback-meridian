@@ -465,7 +465,7 @@ impl Shell {
     pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool, alt: bool) {
         let held = self.keyboard.pretend(shift, ctrl, alt);
         self.far = true;
-        if key == Key::F(2) && !self.is_calling() && !self.is_bar_open() {
+        if key == Key::F(2) && (!self.is_calling() || self.transcript().framed().is_some()) && !self.is_bar_open() {
             self.toggle_bar(true);
         } else {
             self.beside_page(|shell| shell.press(key));
@@ -1501,7 +1501,7 @@ impl Shell {
         }
         let cycle = self.cycle.take();
         self.touched();
-        if key == Key::F(2) && !self.is_calling() {
+        if key == Key::F(2) && (!self.is_calling() || self.transcript().framed().is_some()) {
             return self.toggle_bar(false);
         }
         if let Key::Ctrl(c @ ('c' | 'v')) = key

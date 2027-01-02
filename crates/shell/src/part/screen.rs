@@ -300,7 +300,7 @@ impl App {
 }
 
 pub async fn screen(ctx: &Ctx) -> Res<()> {
-    let board = Board::open(ctx, "part")?;
+    let board = Board::open_between(ctx, "part")?;
     let mut app = App { ctx: ctx.clone(), board, all: Vec::new(), picks: Vec::new(), view: View::default() };
     app.run().await;
     app.board.leave();

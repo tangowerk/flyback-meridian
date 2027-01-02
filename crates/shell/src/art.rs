@@ -133,7 +133,7 @@ impl Drawn {
         for (to, from) in cells.chunks_mut(columns).zip(self.cells.chunks(self.columns.max(1))) {
             to[left..left + from.len()].copy_from_slice(from);
         }
-        Cells { columns, rows, cells, colours: self.colours.clone(), border: 0, letters: Letters::Ansi, cursor: None, status: Vec::new(), open: false, photo: self.photo.as_ref().map(|p| Arc::new(Photo { left, ..p.clone() })) }
+        Cells { columns, rows, cells, colours: self.colours.clone(), border: 0, letters: Letters::Ansi, cursor: None, status: Vec::new(), framed: false, open: false, photo: self.photo.as_ref().map(|p| Arc::new(Photo { left, ..p.clone() })) }
     }
 
     fn lines(&self) -> Vec<String> {

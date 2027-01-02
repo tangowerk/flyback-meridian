@@ -70,6 +70,8 @@ pub struct Cells {
     pub status: Vec<Line>,
     /// The keys go there. With the focus it has the whole screen then.
     pub open: bool,
+    /// It doesn't want all of the screen: the menu bar stays above it, and the status line below.
+    pub framed: bool,
     /// The same in dots, if the letters stand for a picture.
     pub photo: Option<Arc<Photo>>,
 }

@@ -295,6 +295,11 @@ fn lay_out(t: &Transcript, w: &Wear) -> Sight {
         let first = l.cursor.map_or(0, |c| (c.0 + 1).saturating_sub(height));
         return Sight { rows: l.rows.into_iter().skip(first).take(height).collect(), cursor: l.cursor.map(|c| (c.0 - first, c.1)), photos: Vec::new() };
     }
+    if let Some((_, cells)) = t.framed() {
+        let mut l = Laid::default();
+        l.screen(cells, w, true);
+        return Sight { rows: l.rows, cursor: l.cursor, photos: l.photos };
+    }
     let last = typing(t, w);
     // From the end: only what may be in sight.
     let mut laid = vec![last];
@@ -481,7 +486,7 @@ fn hang_dressed(b: &Bar, columns: usize, height: usize, rows: &mut Vec<Row>) {
 }
 
 /// Whether there is room for the bar and the status line.
-fn has_room(size: (usize, usize)) -> bool {
+pub fn has_room(size: (usize, usize)) -> bool {
     size.0 >= FRAMED.0 && size.1 >= FRAMED.1
 }
 
@@ -912,6 +917,25 @@ mod tests {
     #[test]
     fn colours_of_256() {
         assert_eq!([0, 0xFFFFFF, 0xFF0000, 0x808080, 0xFFA820].map(of_256), [16, 231, 196, 244, 214]);
+    }
+
+    #[test]
+    fn a_program_between_the_bars() {
+        use flyback_home::Cell;
+        for (size, rows) in [((40, 12), 10), ((80, 25), 23), ((100, 36), 34)] {
+            let (columns, all) = (size.0, size.0 * rows);
+            let cell = |i: usize| Cell { letter: if i / columns == 0 { 'a' } else if i / columns == rows - 1 { 'z' } else { '.' }, ink: 1, paper: 0, underline: false, blink: false };
+            let cells = Cells { columns, rows, cells: (0..all).map(cell).collect(), colours: vec![0, 0xFFFFFF], cursor: Some((0, 2)), open: true, framed: true, ..Cells::default() };
+            let mut t = Transcript { blocks: vec![Block { typed: Some("part screen".into()), parts: vec![Part::Cells(cells.into())], ..Block::default() }], focus: Some(Place { block: 0, part: 0, choice: 0 }), ..Transcript::default() };
+            t.bar.titles = vec!["Flyback".into(), "File".into()];
+            (t.status.folder, t.status.clock) = ("/home".into(), "12:34".into());
+            let mut view = View::default();
+            view.powers = Some(Powers { true_colours: true, pictures: false, together: false });
+            let out = view.show(&t, size, 20);
+            let at = |words: &str| out.find(words).unwrap_or_else(|| panic!("no {words} in {out:?}"));
+            assert!(at("Flyback") < at("aaaa") && at("aaaa") < at("zzzz") && at("zzzz") < at("12:34"), "{size:?}");
+            assert!(!out.contains("part screen") && out.ends_with("\x1b[2;3H\x1b[?25h"), "{out:?}");
+        }
     }
 
     #[test]

@@ -199,7 +199,16 @@ impl Transcript {
     /// A text or another computer has the whole screen: the bar isn't there, unless it is called.
     pub fn is_whole(&self) -> bool {
         let part = self.focus.and_then(|f| self.blocks.get(f.block)?.parts.get(f.part));
-        matches!(part, Some(Part::Cells(c)) if c.open) || self.whole_page().is_some()
+        matches!(part, Some(Part::Cells(c)) if c.open && !c.framed) || self.whole_page().is_some()
+    }
+
+    /// The screen of a program that is between the bar and the status line, and has the keys.
+    pub fn framed(&self) -> Option<(Place, &Cells)> {
+        let place = self.focus?;
+        match self.blocks.get(place.block)?.parts.get(place.part)? {
+            Part::Cells(c) if c.open && c.framed => Some((place, c)),
+            _ => None,
+        }
     }
 
     /// The text that has the whole screen just now.

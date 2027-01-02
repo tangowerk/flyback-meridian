@@ -234,7 +234,7 @@ structs! {
     Say { tells, state, ask, step }
     Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, escape, reply }
     Cell { letter, ink, paper, underline, blink }
-    Cells { columns, rows, cells, colours, border, letters, cursor, status, open, photo }
+    Cells { columns, rows, cells, colours, border, letters, cursor, status, open, framed, photo }
     Span { ink, text }
     Link { address, prefix, router, names, mac }
     Held { shift, ctrl, alt, how }

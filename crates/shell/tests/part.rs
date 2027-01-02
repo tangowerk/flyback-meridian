@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use flyback_home::{Kind, Part, Platter};
+use flyback_home::{Kind, Part, Platter, Setting};
 use std::{path::PathBuf, process::Command, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
 
 /// So many blocks with a file system in them, and a file.
@@ -56,6 +56,7 @@ fn desk(columns: usize) -> Desk {
         platter(0, "SD card", card, &[("", 0)], "Flyback was started from it"),
         platter(3, "Stick 3.0", stick, &[("HOLIDAY", 2048), ("Größe", 81_920)], ""),
     ];
+    world.values.insert("status", Setting { value: 1, min: 0, max: 1, words: &["off", "on"] });
     Desk::new(world, "/home", columns)
 }
 
@@ -338,10 +339,19 @@ fn on_the_whole_screen() {
     for columns in [80, 40] {
         let mut d = desk(columns);
         d.run("part screen");
+        (0..300).for_each(|_| d.turn());
         let seen = screen(&d);
         let place = if columns == 80 { "/usb/HOLIDAY" } else { "HOLIDAY" };
         assert!(seen.iter().any(|l| l.starts_with("  3:1     34M") && l.ends_with(place)), "{seen:?}");
         picture(&d, &format!("list-{columns}"));
+        // The menu bar and the status line stay, and F2 goes to the bar as everywhere.
+        let t = d.shell.transcript();
+        assert!(!t.is_whole() && t.framed().is_some() && !t.bar.titles.is_empty() && !t.status.folder.is_empty());
+        d.press(0x3B);
+        assert!(d.shell.is_bar_open());
+        picture(&d, &format!("bar-{columns}"));
+        d.press(0x29);
+        assert!(!d.shell.is_bar_open() && d.shell.is_busy() && d.shell.transcript().framed().is_some());
         (0..4).for_each(|_| d.press(0x51));
         d.press(0x28);
         picture(&d, &format!("menu-{columns}"));

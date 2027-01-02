@@ -624,8 +624,11 @@ impl<'a> Pen<'a> {
         height + self.dots(6)
     }
 
-    /// The whole screen for it.
+    /// The whole screen for it, or what is between the bar and the status line.
     pub fn whole(&mut self, place: Place, cells: &Cells) {
+        if cells.framed {
+            return self.between(place, cells);
+        }
         let (width, height) = (self.g.width as i32, self.g.height as i32);
         if cells.columns > MOST_CELLS || cells.rows > MOST_CELLS {
             return;
@@ -658,6 +661,24 @@ impl<'a> Pen<'a> {
         for (i, line) in cells.status.iter().take(status).enumerate() {
             let text: Vec<Letter> = line.iter().flat_map(|span| letters(&span.text, span.ink)).take(self.g.columns).collect();
             self.write(self.left(), height - below + self.dots(1) + (i * self.g.pitch) as i32, &text);
+        }
+    }
+
+    fn between(&mut self, place: Place, cells: &Cells) {
+        let (width, above, free) = (self.g.width as i32, self.g.first as i32, self.g.view());
+        if cells.columns > MOST_CELLS || cells.rows > MOST_CELLS {
+            return;
+        }
+        let size = self.cell(cells, free);
+        let rows = (free / size.1).min(cells.rows);
+        let first = cells.cursor.map_or(0, |c| c.0.min(cells.rows.saturating_sub(1)) + 1).saturating_sub(rows);
+        self.fill(0, 0, width, self.g.height as i32, cells.border & 0xFF_FFFF);
+        let x = (width - (cells.columns * size.0) as i32) / 2;
+        let y = above + (free - rows * size.1) as i32 / 2 / self.dots(1) * self.dots(1);
+        self.rows(cells, first, rows, (x, y), size);
+        self.spot(0, above, width, free as i32, place, None);
+        if let Some(spot) = self.frame.spots.last_mut() {
+            spot.grid = Some(Grid { x, y, cell: size.0 as i32, pitch: size.1 as i32, first, rows });
         }
     }
 

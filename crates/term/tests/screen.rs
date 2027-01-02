@@ -35,7 +35,7 @@ impl Dice {
         let cells = cells.collect();
         let cursor = (self.roll(4) > 0).then(|| (self.roll(60), self.roll(140)));
         let letters = [Letters::Ansi, Letters::Petscii, Letters::Topaz][self.roll(3)];
-        Cells { columns, rows, cells, colours: (0..self.roll(20)).map(|i| i as u32 * 0x1F_3A71).collect(), border: 0x33_2211, letters, cursor, status: self.lines(), open: self.roll(3) > 0, photo: None }
+        Cells { columns, rows, cells, colours: (0..self.roll(20)).map(|i| i as u32 * 0x1F_3A71).collect(), border: 0x33_2211, framed: self.roll(2) == 0, letters, cursor, status: self.lines(), open: self.roll(3) > 0, photo: None }
     }
 
     fn part(&mut self) -> Part {

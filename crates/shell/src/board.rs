@@ -18,6 +18,8 @@ use flyback_tty::{Held, Key, MouseAct, MouseButton};
 
 const FRAME: u64 = SECOND / 60;
 const ROWS: usize = 25;
+/// The same between the bar and the status line.
+const ROWS_BETWEEN: usize = 21;
 /// What a line that is typed may have.
 const LONGEST: usize = 400;
 
@@ -60,6 +62,8 @@ pub struct Board {
     cells: Vec<Cell>,
     pub cursor: Option<(usize, usize)>,
     drawn: u64,
+    /// The bar and the status line stay.
+    framed: bool,
     /// A box takes what is behind it back with it.
     waits: Option<Hand>,
     perhaps: Perhaps<Key>,
@@ -70,15 +74,23 @@ impl Board {
         if !ctx.screen || ctx.sure || ctx.port.borrow().call.is_some() {
             return Err(format!("{command}: it needs the screen and somebody in front of it"));
         }
-        let mut board = Self { ctx: ctx.clone(), columns: 0, rows: 0, letters: None, cells: Vec::new(), cursor: None, drawn: 0, waits: None, perhaps: Perhaps::default() };
+        let mut board = Self { ctx: ctx.clone(), columns: 0, rows: 0, letters: None, cells: Vec::new(), cursor: None, drawn: 0, framed: false, waits: None, perhaps: Perhaps::default() };
         board.take();
+        board.fit();
+        Ok(board)
+    }
+
+    /// The same between the menu bar and the status line, which stay there.
+    pub fn open_between(ctx: &Ctx, command: &str) -> Res<Self> {
+        let mut board = Self::open(ctx, command)?;
+        board.framed = true;
         board.fit();
         Ok(board)
     }
 
     /// For one question over what another one has drawn. That may be a program that lies: if its size isn't one of ours, the question has an empty screen.
     pub fn over(ctx: &Ctx, cells: &Cells) -> Self {
-        let mut board = Self { ctx: ctx.clone(), columns: cells.columns, rows: cells.rows, letters: Some(cells.columns).filter(|c| [40, 80].contains(c)), cells: cells.cells.clone(), cursor: None, drawn: 0, waits: None, perhaps: Perhaps::default() };
+        let mut board = Self { ctx: ctx.clone(), columns: cells.columns, rows: cells.rows, letters: Some(cells.columns).filter(|c| [40, 80].contains(c)), cells: cells.cells.clone(), cursor: None, drawn: 0, framed: cells.framed, waits: None, perhaps: Perhaps::default() };
         board.take();
         board.fit();
         if board.cells.len() != board.columns * board.rows {
@@ -100,8 +112,9 @@ impl Board {
     fn fit(&mut self) -> bool {
         let port = self.ctx.port.borrow();
         let (columns, rows) = match port.terminal {
-            Some((columns, rows)) => (columns.clamp(20, 132), rows.saturating_sub(1).clamp(10, 60)),
-            None => (self.letters.unwrap_or(if (if port.screen > 0 { port.screen } else { self.ctx.columns }) < 60 { 40 } else { 80 }), ROWS),
+            // The bar and the status line take a line each, where they fit.
+            Some((columns, rows)) => (columns.clamp(20, 132), rows.saturating_sub(1 + self.framed as usize).clamp(10, 60)),
+            None => (self.letters.unwrap_or(if (if port.screen > 0 { port.screen } else { self.ctx.columns }) < 60 { 40 } else { 80 }), if self.framed { ROWS_BETWEEN } else { ROWS }),
         };
         drop(port);
         if (columns, rows) == (self.columns, self.rows) {
@@ -155,10 +168,12 @@ impl Board {
 
     /// The bar at the top.
     pub fn title(&mut self, left: &str, right: &str) {
-        self.fill(0, 0, self.columns, ' ', GROUND, NORMAL);
+        // Below the menu bar it isn't a second bar.
+        let (ink, paper) = if self.framed { (BRIGHT, GROUND) } else { (GROUND, NORMAL) };
+        self.fill(0, 0, self.columns, ' ', ink, paper);
         let end = self.columns.saturating_sub(right.chars().count() + 1);
-        self.text(0, end, right, GROUND, NORMAL);
-        self.short(0, 1, end.saturating_sub(2), left, GROUND, NORMAL);
+        self.text(0, end, right, if self.framed { DIM } else { ink }, paper);
+        self.short(0, 1, end.saturating_sub(2), left, ink, paper);
     }
 
     /// The keys at the bottom: name and what it does. As many as fit.
@@ -188,7 +203,7 @@ impl Board {
 
     fn publish(&mut self, open: bool) {
         self.drawn = self.now();
-        let cells = Cells { columns: self.columns, rows: self.rows, cells: self.cells.clone(), colours: COLOURS.into(), border: COLOURS[0], letters: Letters::Ansi, cursor: self.cursor, status: vec![], open, photo: None };
+        let cells = Cells { columns: self.columns, rows: self.rows, cells: self.cells.clone(), colours: COLOURS.into(), border: COLOURS[0], letters: Letters::Ansi, cursor: self.cursor, status: vec![], open, framed: self.framed, photo: None };
         self.ctx.out(Out::Cells(Arc::new(cells)));
     }
 
