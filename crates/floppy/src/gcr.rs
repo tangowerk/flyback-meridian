@@ -50,17 +50,21 @@ pub(crate) fn find(bits: &Bits) -> Vec<Sector> {
     const NEAR: usize = 1000;
     let xor = |all: &[u8]| all.iter().fold(0, |x, b| x ^ b);
     let (mut found, mut header) = (Vec::new(), None::<(usize, [u8; 4])>);
+    let alone = |(at, [number, track, id2, id1]): (usize, [u8; 4])| Sector { cylinder: track - 1, head: 0, number, size: SIZE as u16, data: Vec::new(), good: false, id: [id1, id2], span: at.saturating_sub(40)..at + 80 };
     for at in beginnings(bits) {
         match byte(bits, at) {
             Some(HEADER) => {
+                found.extend(header.take().map(alone));
                 let all: Option<Vec<u8>> = (1..6).map(|i| byte(bits, at + 10 * i)).collect();
                 header = all.filter(|h| xor(h) == 0 && (1..=42).contains(&h[2])).map(|h| (at, [h[1], h[2], h[3], h[4]]));
             }
             Some(DATA) => {
-                let Some((from, [number, track, id2, id1])) = header.take().filter(|h| at - h.0 < NEAR) else { continue };
-                if at + 10 * (SIZE + 2) > bits.len {
+                let Some(before) = header.take() else { continue };
+                if at - before.0 >= NEAR || at + 10 * (SIZE + 2) > bits.len {
+                    found.push(alone(before));
                     continue;
                 }
+                let (from, [number, track, id2, id1]) = before;
                 let mut good = true;
                 let mut data: Vec<u8> = (1..SIZE + 2).map(|i| byte(bits, at + 10 * i).unwrap_or_else(|| {
                     good = false;
@@ -68,11 +72,12 @@ pub(crate) fn find(bits: &Bits) -> Vec<Sector> {
                 })).collect();
                 good &= xor(&data) == 0;
                 data.pop();
-                found.push(Sector { cylinder: track - 1, head: 0, number, data, good, id: [id1, id2], span: from.saturating_sub(40)..at + 10 * (SIZE + 2) });
+                found.push(Sector { cylinder: track - 1, head: 0, number, size: SIZE as u16, data, good, id: [id1, id2], span: from.saturating_sub(40)..at + 10 * (SIZE + 2) });
             }
             _ => (),
         }
     }
+    found.extend(header.map(alone));
     found
 }
 

@@ -30,7 +30,7 @@ The ending of the name says what disk it is. Then `run` the file as any other.
 
 Some disks have a copy protection, or are of a machine that Flyback doesn't know. Their name has to end with `.scp`: that keeps everything that the head hears.
 
-It tells which sectors can't be read. Clean the head, or let it try more often: `floppy read -n 20 mygame.adf`.
+It tells which sectors can't be read, and what else of the disk isn't in the file. Clean the head, or let it try more often: `floppy read -n 20 mygame.adf`.
 
 ### Write a disk
 

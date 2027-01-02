@@ -50,28 +50,33 @@ pub(crate) fn find_ibm(bits: &Bits) -> Vec<Sector> {
     /// A controller waits no longer for the data than this, in bytes.
     const NEAR: usize = 64;
     let (mut found, mut header) = (Vec::new(), None::<(usize, [u8; 4])>);
+    let alone = |(at, [cylinder, head, number, size]): (usize, [u8; 4])| Sector { cylinder, head, number, size: 128 << size.min(6), data: Vec::new(), good: false, id: [0; 2], span: at.saturating_sub(48 + 96)..at + 7 * 16 };
     for at in behind(bits, IBM, 48) {
         match byte(bits, at) {
             HEADER => {
+                found.extend(header.take().map(alone));
                 let all = bytes(bits, at, 7);
                 header = (crc(CRC, &all) == 0).then(|| (at, [all[1], all[2], all[3], all[4]]));
             }
             mark if DATAS.contains(&mark) => {
-                let Some((from, [cylinder, head, number, size])) = header.take().filter(|h| at - h.0 < NEAR * 16) else { continue };
+                let Some(before) = header.take() else { continue };
+                let (from, [cylinder, head, number, size]) = before;
                 let len = 128usize << size.min(6);
                 // Cut off where the reading ends.
-                if at + (len + 3) * 16 > bits.len {
+                if at - from >= NEAR * 16 || at + (len + 3) * 16 > bits.len {
+                    found.push(alone(before));
                     continue;
                 }
                 let mut data = bytes(bits, at, len + 3);
                 let good = crc(CRC, &data) == 0;
                 data.truncate(len + 1);
                 data.remove(0);
-                found.push(Sector { cylinder, head, number, data, good, id: [0; 2], span: from.saturating_sub(48 + 96)..at + (len + 3) * 16 });
+                found.push(Sector { cylinder, head, number, size: len as u16, data, good, id: [0; 2], span: from.saturating_sub(48 + 96)..at + (len + 3) * 16 });
             }
             _ => (),
         }
     }
+    found.extend(header.map(alone));
     found
 }
 
@@ -106,7 +111,7 @@ pub(crate) fn find_amiga(bits: &Bits) -> Vec<Sector> {
         let half = AMIGA_SECTOR * 8;
         let all = (0..AMIGA_SECTOR / 4).flat_map(|i| long(bits, data + 32 * i, data + half + 32 * i).to_be_bytes()).collect();
         let good = sum(bits, data, AMIGA_SECTOR / 2) == long(bits, sums + 64, sums + 96);
-        found.push(Sector { cylinder: track / 2, head: track % 2, number, data: all, good, id: [0; 2], span: at.saturating_sub(64)..data + AMIGA_SECTOR * 16 });
+        found.push(Sector { cylinder: track / 2, head: track % 2, number, size: AMIGA_SECTOR as u16, data: all, good, id: [0; 2], span: at.saturating_sub(64)..data + AMIGA_SECTOR * 16 });
     }
     found
 }

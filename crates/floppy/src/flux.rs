@@ -95,6 +95,67 @@ impl Reading {
         bits
     }
 
+    /// Turns cut out of what was heard without an index hole: there the same changes come once more. `usual`: how long a turn may be, 4 in 100 more or less.
+    /// Where nothing comes again, as on a track that was never written, a turn is as long as usual.
+    pub fn round(&self, usual: &[u32]) -> Self {
+        const SAME: usize = 6000;
+        /// More changes aren't in so short a time on any disk.
+        const PLACES: usize = 20_000;
+        let gaps: Vec<u32> = self.turns.iter().flat_map(|t| &t.gaps).copied().collect();
+        let mut now = 0u64;
+        // When each gap ends.
+        let times: Vec<u64> = gaps.iter().map(|g| {
+            now += u64::from(*g);
+            now
+        }).collect();
+        // The gap behind `from` and those after it, and the best place where they come again.
+        let again = |from: usize| {
+            let like = gaps.get(from + 1..from + 1 + SAME)?;
+            let places = usual.iter().flat_map(|t| {
+                let part = |n: u64| times.partition_point(|at| *at < times[from] + u64::from(*t) * n / 100);
+                (part(96)..part(104)).take(PLACES)
+            });
+            let off = |at: usize| {
+                let there = gaps.get(at + 1..at + 1 + SAME)?;
+                let mut wrong = 0;
+                for (a, b) in like.iter().zip(there) {
+                    wrong += usize::from(a.abs_diff(*b) > a / 6 + 4);
+                    if wrong > SAME / 10 {
+                        return None;
+                    }
+                }
+                Some(wrong)
+            };
+            places.filter_map(|at| off(at).map(|n| (n, at))).min().map(|(_, at)| at)
+        };
+        let mut turns = Vec::new();
+        for first in [0, gaps.len() / 20, gaps.len() / 10, gaps.len() / 5] {
+            let mut from = first;
+            while let Some(to) = again(from) {
+                turns.push(Turn { ticks: (times[to] - times[from]).min(u32::MAX.into()) as u32, gaps: gaps[from + 1..=to].to_vec() });
+                from = to;
+            }
+            if !turns.is_empty() {
+                break;
+            }
+        }
+        if turns.is_empty() {
+            let ticks = usual.first().copied().unwrap_or(self.hz / 5);
+            turns.push(Turn { ticks, gaps: gaps[..times.partition_point(|at| *at < ticks.into())].to_vec() });
+        }
+        Self { hz: self.hz, turns, index: true }
+    }
+
+    /// The same backwards: what a head hears of a side that was written with the disk turned over.
+    pub fn backwards(&self) -> Self {
+        let turns = self.turns.iter().rev().map(|t| {
+            let sum: u64 = t.gaps.iter().map(|g| u64::from(*g)).sum();
+            let rest = u64::from(t.ticks).saturating_sub(sum).min(u32::MAX.into()) as u32;
+            Turn { ticks: t.ticks, gaps: core::iter::once(rest).chain(t.gaps.iter().skip(1).rev().copied()).collect() }
+        }).collect();
+        Self { hz: self.hz, turns, index: self.index }
+    }
+
     /// The same in the ticks of another clock.
     pub fn at(&self, hz: u32) -> Self {
         let turns = self.turns.iter().map(|t| t.scaled(u64::from(hz), u64::from(self.hz.max(1)))).collect();

@@ -2,7 +2,7 @@
 
 use super::{KB, MB};
 use crate::Target;
-use flyback_floppy::{Bits, Code, Reading, Sectors, Turn, format::{AMIGA, C1541, recognise, seam}, g64, gw, scp};
+use flyback_floppy::{Bits, Code, Reading, Sectors, Turn, format::{AMIGA, C1541, Seen, pc_disk, recognise, seam}, g64, gw, scp};
 
 pub const ALL: &[Target] = &[
     Target { name: "flux", seeds: streams, run: stream, longest: 24 * KB, memory: 24 * MB, cases: 1500 },
@@ -36,7 +36,13 @@ fn look(heard: &Reading) {
         _ = all.bytes(&AMIGA, 0);
         _ = all.missing(&C1541, 0);
     }
-    _ = known.map(|k| k.2.cylinder());
+    let round = heard.round(&[heard.hz / 200, heard.hz / 180]);
+    assert!(!round.turns.is_empty());
+    _ = recognise(&round.backwards());
+    if let Some((_, cells, all)) = known {
+        _ = (all.cylinder(), all.lost(Some(&AMIGA), 0, 1), all.lost(Some(&C1541), 41, 0), all.strange(&C1541, 41));
+        _ = pc_disk(&[Seen { cylinder: 0, head: 0, cells, all }], None);
+    }
     _ = g64::turn(heard, 3);
     _ = heard.at(scp::HZ);
     _ = heard.turns.first().map(|t| t.scaled(14_400_000, t.ticks.max(1).into()));
