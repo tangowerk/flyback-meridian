@@ -929,8 +929,7 @@ mod tests {
             let mut t = Transcript { blocks: vec![Block { typed: Some("part screen".into()), parts: vec![Part::Cells(cells.into())], ..Block::default() }], focus: Some(Place { block: 0, part: 0, choice: 0 }), ..Transcript::default() };
             t.bar.titles = vec!["Flyback".into(), "File".into()];
             (t.status.folder, t.status.clock) = ("/home".into(), "12:34".into());
-            let mut view = View::default();
-            view.powers = Some(Powers { true_colours: true, pictures: false, together: false });
+            let mut view = View { powers: Some(Powers { true_colours: true, pictures: false, together: false }), ..View::default() };
             let out = view.show(&t, size, 20);
             let at = |words: &str| out.find(words).unwrap_or_else(|| panic!("no {words} in {out:?}"));
             assert!(at("Flyback") < at("aaaa") && at("aaaa") < at("zzzz") && at("zzzz") < at("12:34"), "{size:?}");
