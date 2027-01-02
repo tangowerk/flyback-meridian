@@ -37,7 +37,7 @@ part copy /net/nas/stick.img.gz 1    # and back
 part resize 1:1 20G                  # larger or smaller, the files stay
 ```
 
-*Partitions* in the menu *Apps* has the same on the whole screen: Enter on a line says what can be done with it. Whatever changes a disk asks twice. [All about it](docs:storage.md#partitions-and-copies-of-whole-disks)
+*Disks* in the menu *Apps* has the same on the whole screen: Enter on a line says what can be done with it. Whatever changes a disk asks twice. [All about it](docs:storage.md#partitions-and-copies-of-whole-disks)
 
 ### All games on a disk
 

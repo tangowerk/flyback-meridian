@@ -8,6 +8,7 @@ import contextlib
 import concurrent.futures
 import fcntl
 import functools
+import gzip
 import getpass
 import hashlib
 import http.server
@@ -10000,6 +10001,100 @@ def test_files():
         assert (out / "home/from/made").is_dir()
 
 
+PARTS_CARD = ROOT / "target/test-parts-card.img"
+
+
+def partitions(me, sticks, folder, qmp_path, wait, port):
+    """Disks down to their blocks: shown, checked, copied into a file while a game runs, and changed by a person at the keyboard."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    me.call(ssh_ports[port])
+    time.sleep(1)
+    keys.press("127.0.0.1", "=2c", port=port)
+    assert wait("post: over", timeout=60), "the start was never told to its end"
+
+    def says(line, code=0):
+        r = me.run(line, timeout=120)
+        assert r.returncode == code, (line, r)
+        return (r.stdout + r.stderr).decode()
+
+    def does(line, name, until):
+        keys.press("127.0.0.1", *typed(line), "=28", port=port)
+        question(ask, wait, "Go on")
+        keys.press("127.0.0.1", "=4f", "@0.3", "=28", "@1", *typed(name), "=28", port=port)
+        end = time.monotonic() + 90
+        while not re.search(until, shown := says("part"), re.M):
+            assert time.monotonic() < end, f"{line}: {shown}"
+            time.sleep(0.5)
+
+    shown = says("part")
+    print(re.sub("^", "    ", shown.strip(), flags=re.M), flush=True)
+    for row in (r"^card .* SD card, MBR$", r"^ +card:1 .* FAT32 .* /$", r"^1 +16G .*, MBR$", r"^ +1:1 .* FAT32 .* /usb/FULL$", r"^ +2:1 .* FAT32 .* /usb/SMALL$"):
+        assert re.search(row, shown, re.M), (row, shown)
+    for which in ("card:1", "1:1", "2:1"):
+        assert "all is in order" in says(f"part check {which}")
+    assert "only a person" in says("part remove 2:1", 1)
+    assert "started from it" in says("part remove card:1", 1)
+    # A game goes on while a disk is read, and the card, and a file is written.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    assert wait("game in "), "no game"
+    time.sleep(2)
+    turned(wait, answered, "longest turn before")
+    assert "compared" in says("part copy 2 /home/small.img.gz")
+    assert "compared" in says("part copy card:1 /usb/FULL/card.img.gz")
+    turned(wait, answered, "longest turn while disks are copied")
+    left = wait.log().count("mode 480p60 after")
+    ask("end|", 'Ok("done")')
+    assert wait("mode 480p60 after", left + 1, timeout=60), "it doesn't end"
+    time.sleep(1)
+    does("part resize 1:1 2G", "FULL", r"^ +1:1 +2\.0G  FAT32 .* /usb/FULL$")
+    does("part add -t exfat -n MORE -s 4G 1", "FULL", r"^ +1:2 +4\.0G  exFAT .* /usb/MORE$")
+    does("part resize 1:2 6G", "FULL", r"^ +1:2 +6\.0G  exFAT .* /usb/MORE$")
+    does("part copy /home/small.img.gz 2", "SMALL", r"^ +2:1 .* FAT32 .* /usb/SMALL$")
+    for which in ("1:1", "1:2", "2:1"):
+        assert "all is in order" in says(f"part check {which}")
+    says("echo more > /usb/MORE/more.txt; sync")
+    assert me.copy("me:/home/small.img.gz", "me:/usb/FULL/card.img.gz", folder).returncode == 0
+    quiet(answered)
+    sticks.fetch(qmp_path, 0)
+    sticks.fetch(qmp_path, 1, folder / "after.img")
+
+
+def test_parts():
+    fill_states(PARTS_CARD)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-files", "--example", "volume"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        me, sticks = ssh_test.Pc(folder, "me", 0), Sticks(folder)
+        (folder / "ssh").mkdir()
+        (folder / "apps").mkdir()
+        (folder / "home").mkdir()
+        shutil.copy(ROOT / "target/apps/commands.app", folder / "apps")
+        shutil.copy(f"{me.key}.pub", folder / "ssh/authorized_keys")
+        subprocess.run(["mcopy", "-s", "-i", f"{PARTS_CARD}@@1048576", folder / "ssh", folder / "apps", folder / "home", "::"], check=True)
+        (folder / "a file.bin").write_bytes(PANES_BIG)
+        sticks.make_large(0, "FULL", 16, 16 << 30)
+        sticks.make(1, "SMALL")
+        sticks.put(1, folder / "a file.bin")
+        before = sticks.files[1].read_bytes()
+        log = run("parts", "sticks", "ready", functools.partial(partitions, me, sticks, folder), ("-drive", f"if=sd,format=raw,file={PARTS_CARD}", *sticks.extra(), *sticks.there(0, 1)))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        # What others say of it.
+        sticks.check_two(0)
+        assert sticks.get_large(0, "more.txt") == b"more\n"
+        copy = gzip.decompress((folder / "small.img.gz").read_bytes())
+        for data in (copy, (folder / "after.img").read_bytes()):
+            assert len(data) == len(before)
+            (folder / "look.img").write_bytes(data)
+            check_card(folder / "look.img")
+            r = subprocess.run(["mtype", "-i", f"{folder / 'look.img'}@@1048576", "::a file.bin"], check=True, stdout=subprocess.PIPE)
+            assert r.stdout == PANES_BIG
+        (folder / "look.img").write_bytes(bytes(1 << 20) + gzip.decompress((folder / "card.img.gz").read_bytes()))
+        r = subprocess.run(["mtype", "-i", f"{folder / 'look.img'}@@1048576", "::games/c64/Disk.d64"], check=True, stdout=subprocess.PIPE)
+        assert r.stdout == PARTS_CARD.with_suffix(".d64").read_bytes()
+        check_card(PARTS_CARD)
+
+
 def aside(me, qmp_path, wait, port):
     """Programs of the shell are switched like games: a text that isn't saved, a story and a game, with the keys at the device."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -11053,7 +11148,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_md, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_md, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_parts, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -11076,7 +11171,7 @@ NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
 NEEDS |= {"card_key": {"card"}}
-NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
+NEEDS |= {name: {"sticks"} for name in ("post", "parts", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 # The apps first: a kernel knows those as Flyback's own that are there when it is built.
@@ -11084,7 +11179,7 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 else:
-    commands = ["commands"] if {"autoexec", "classics", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
+    commands = ["commands"] if {"autoexec", "classics", "parts", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
 for name in {"vectrex", "a2600", "spectrum", "md"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", name], check=True, stdout=subprocess.DEVNULL)

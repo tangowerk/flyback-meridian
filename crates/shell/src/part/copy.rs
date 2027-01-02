@@ -312,6 +312,10 @@ async fn into(tell: &mut Tell<'_>, place: Place, to: &str, how: How) -> Res<Stri
     if ctx.look(to).await?.is_some_and(|f| f.is_folder()) {
         return Err(wrong("that is a folder: a file needs a name, like holiday.img.gz"));
     }
+    let folder = path::parent(to);
+    if folder != "/" && ctx.look(folder).await?.is_none_or(|f| !f.is_folder()) {
+        return Err(format!("{}: there is no such folder", path::shown(folder)));
+    }
     let areas = place.areas(how.all).await?;
     let (all, used, packed) = (areas.len * BLOCK as u64, areas.used() * BLOCK as u64, is_packed(to));
     // Packed it is smaller, but nobody knows by how much.

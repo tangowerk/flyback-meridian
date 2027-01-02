@@ -226,7 +226,7 @@ fn partitions_change() {
     let before = d.world.platters.clone();
     for (line, says) in [
         ("part add card", "started from it"), ("part remove card:1", "started from it"), ("part remove 3", "which partition? 3:1"), ("part add 3 -s 90M", "the largest free place has 24M"), ("part add 3", "64 MB are needed"), ("part add 3:1", "a whole disk"), ("part resize 3:1 2G", "only room for 39M"),
-        ("part resize 3:1 x", "how large"), ("part resize 3:2 2M", "more than there is"), ("part resize 3:2 +0M", "steps"), ("part name 3:1 a/b", "up to 11 letters"), ("part finish 3", "no change was cut off"), ("part format -t ntfs 3:1", "fat32 or exfat"), ("part remove", "which partition"), ("part add -n x/ 3", "up to 11"),
+        ("part resize 3:1 x", "how large"), ("part resize 3:2 2M", "more than there is"), ("part resize 3:2 +0M", "steps"), ("part name 3:1 a/b", "up to 11 letters"), ("part copy 3 /nowhere/a.img", "/nowhere: there is no such folder"), ("part finish 3", "no change was cut off"), ("part format -t ntfs 3:1", "fat32 or exfat"), ("part remove", "which partition"), ("part add -n x/ 3", "up to 11"),
     ] {
         assert!(d.run(line).contains(says), "{line}: {}", d.last());
     }
