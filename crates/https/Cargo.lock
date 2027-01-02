@@ -26,7 +26,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "flyback-https"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-package",
  "flyback-secure",
@@ -38,15 +38,15 @@ dependencies = [
 
 [[package]]
 name = "flyback-package"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-secure"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-tls"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-secure",
  "ring",

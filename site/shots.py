@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Takes the manual's pictures of the screen in QEMU, with a card of made-up games: site/shots.py DIR [shell] [pages] [programs]. Wants ImageMagick, mtools and
 
-    scripts/apps.sh; scripts/stories.sh; FLYBACK_OUTPUT=crt scripts/build.sh --features test-keys,qemu-card; cp target/kernel8.img target/test-crt.img
+    scripts/apps.sh; scripts/stories.sh; scripts/programs-c.sh; FLYBACK_OUTPUT=crt scripts/build.sh --features test-keys,qemu-card; cp target/kernel8.img target/test-crt.img
 
 They come out as Flyback has them, in the shape of a TV set. Look at each one before it gets into docs/pictures."""
 import fcntl
@@ -55,7 +55,10 @@ def make_card(path):
         put = lambda *what: subprocess.run(["mcopy", "-s", "-o", "-D", "s", "-i", at, *map(str, what), "::"], check=True)
         put(ROOT / "boot/config.txt", ROOT / "target/test-crt.img", *(ROOT / "boot/card").iterdir(), ROOT / "target/programs/home")
         put(*tmp.iterdir())
-    subprocess.run(["mcopy", "-i", at, *(ROOT / "target/stories/games").glob("*.z3"), "::/games/story/"], check=True)
+    # Without one of them mcopy would take the folder from the card and put it here.
+    stories = list((ROOT / "target/stories/games").glob("*.z3"))
+    assert stories, "scripts/stories.sh first"
+    subprocess.run(["mcopy", "-i", at, *stories, "::/games/story/"], check=True)
     subprocess.run(["mmd", "-i", at, "::/apps"], check=True)
     subprocess.run(["mcopy", "-i", at, *(a for a in (ROOT / "target/apps").glob("*.app") if a.stem not in ("probe", "meridian")), "::/apps/"], check=True)
 
@@ -125,6 +128,9 @@ def shell(d):
     d.look("shell")
     d.press(ESCAPE, F2, "@0.8")
     d.look("bar")
+    # The one of the README, docs/pictures/shell.png.
+    d.press(ESCAPE, ESCAPE, "@0.5", F2, *[RIGHT] * 4, "@0.8")
+    d.look("apps")
     d.press(ESCAPE, ESCAPE, "@0.5")
     d.clear()
     d.line("cd", 0.5)

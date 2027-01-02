@@ -79,7 +79,7 @@ version = "3.0.0"
 
 [[package]]
 name = "flyback-files"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-home",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-home"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-app",
  "flyback-process",
@@ -96,11 +96,11 @@ dependencies = [
 
 [[package]]
 name = "flyback-process"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-files",
@@ -109,15 +109,15 @@ dependencies = [
 
 [[package]]
 name = "flyback-synth"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-usb"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-usb-check"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-files",
  "flyback-storage",

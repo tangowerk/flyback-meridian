@@ -128,7 +128,7 @@ version = "3.0.0"
 
 [[package]]
 name = "flyback-catalog"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-classic",
  "flyback-web",
@@ -136,11 +136,11 @@ dependencies = [
 
 [[package]]
 name = "flyback-classic"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-commands"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-heap",
  "flyback-process",
@@ -149,11 +149,11 @@ dependencies = [
 
 [[package]]
 name = "flyback-control"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-files"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-home",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-games"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-systems",
@@ -170,14 +170,14 @@ dependencies = [
 
 [[package]]
 name = "flyback-heap"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "linked_list_allocator",
 ]
 
 [[package]]
 name = "flyback-home"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-app",
  "flyback-process",
@@ -186,44 +186,44 @@ dependencies = [
 
 [[package]]
 name = "flyback-memory"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-modem"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-synth",
 ]
 
 [[package]]
 name = "flyback-package"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-pictures"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-zip",
 ]
 
 [[package]]
 name = "flyback-process"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-memory",
 ]
 
 [[package]]
 name = "flyback-sftp"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-shell"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-app",
  "flyback-catalog",
@@ -249,25 +249,25 @@ dependencies = [
 
 [[package]]
 name = "flyback-story"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-home",
 ]
 
 [[package]]
 name = "flyback-synth"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-systems"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-package",
 ]
 
 [[package]]
 name = "flyback-term"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-home",
  "flyback-proto",
@@ -275,19 +275,19 @@ dependencies = [
 
 [[package]]
 name = "flyback-tty"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-usb"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-web"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-zip"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "hash32"

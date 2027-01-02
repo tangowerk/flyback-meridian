@@ -1,3 +1,20 @@
+=VERSION 0.4.0
+="MARVIN"
+*The Super Nintendo, with its extra chips
+*The Sega Mega Drive, in step with the tube
+*The Atari 2600, line by line with the beam
+*The ZX Spectrum, tapes with stripes and noise
+*A web browser: flash example.org
+*Stan, an old TV repairman: ask him anything
+*Wi-Fi: wifi scan, wifi join
+*A status line: folder, song and time
+*Music goes on behind the shell
+*Over SSH it looks as it does on the tube
+*British, French, Italian and Spanish keyboards
+*Commands as on Unix: the old way names the new
+*The menu writes its settings into autoexec.sh
+*DOS games with 640x480 and 256 colours
+*This list is wider and easier to read
 =VERSION 0.3.0
 ="MARVIN"
 *A new name: what was Beam is Flyback Meridian

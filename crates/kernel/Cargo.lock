@@ -378,14 +378,14 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "flyback-a2600"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "flyback-a500"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-modem",
 ]
@@ -396,14 +396,14 @@ version = "3.0.0"
 
 [[package]]
 name = "flyback-ay"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "flyback-bluetooth"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes",
  "flyback-usb",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-catalog"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-classic",
  "flyback-web",
@@ -420,15 +420,15 @@ dependencies = [
 
 [[package]]
 name = "flyback-classic"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-control"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-emu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "badline-core",
  "flyback-a2600",
@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-files"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-home",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-games"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-systems",
@@ -480,22 +480,22 @@ dependencies = [
 
 [[package]]
 name = "flyback-gpu"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-grow"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-heap"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "linked_list_allocator",
 ]
 
 [[package]]
 name = "flyback-home"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-app",
  "flyback-process",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-intro"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-tune",
  "flyback-zip",
@@ -513,15 +513,15 @@ dependencies = [
 
 [[package]]
 name = "flyback-jit"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-keep"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-kernel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-app",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-m68040"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-jit",
  "flyback-keep",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-megadrive"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-a500",
  "flyback-sn76489",
@@ -583,11 +583,11 @@ dependencies = [
 
 [[package]]
 name = "flyback-memory"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-menu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-games",
  "flyback-gpu",
@@ -602,14 +602,14 @@ dependencies = [
 
 [[package]]
 name = "flyback-modem"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-synth",
 ]
 
 [[package]]
 name = "flyback-neogeo"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-a500",
  "flyback-ym2610",
@@ -618,14 +618,14 @@ dependencies = [
 
 [[package]]
 name = "flyback-nes"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "flyback-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-home",
  "flyback-remote",
@@ -636,18 +636,18 @@ dependencies = [
 
 [[package]]
 name = "flyback-opl3"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-pc486",
 ]
 
 [[package]]
 name = "flyback-package"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-pc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-modem",
  "flyback-opl3",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-pc486"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-jit",
  "flyback-keep",
@@ -667,29 +667,29 @@ dependencies = [
 
 [[package]]
 name = "flyback-pictures"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-zip",
 ]
 
 [[package]]
 name = "flyback-post"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-process"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-memory",
 ]
 
 [[package]]
 name = "flyback-quadra"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-keep",
  "flyback-m68040",
@@ -697,14 +697,14 @@ dependencies = [
 
 [[package]]
 name = "flyback-record"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chacha20poly1305",
 ]
 
 [[package]]
 name = "flyback-remote"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-control",
  "flyback-home",
@@ -717,22 +717,22 @@ dependencies = [
 
 [[package]]
 name = "flyback-ringlet"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-saver"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-saves"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "lz4_flex",
 ]
 
 [[package]]
 name = "flyback-scene"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
  "miniz_oxide",
@@ -740,15 +740,15 @@ dependencies = [
 
 [[package]]
 name = "flyback-secure"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-sftp"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-shell"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-app",
  "flyback-catalog",
@@ -774,14 +774,14 @@ dependencies = [
 
 [[package]]
 name = "flyback-signal"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-proto",
 ]
 
 [[package]]
 name = "flyback-smb"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes",
  "ctr",
@@ -794,18 +794,18 @@ dependencies = [
 
 [[package]]
 name = "flyback-sn76489"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ym2610",
 ]
 
 [[package]]
 name = "flyback-snes"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-spectrum"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ay",
  "flyback-z80",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-sdmmc",
  "flyback-files",
@@ -824,25 +824,25 @@ dependencies = [
 
 [[package]]
 name = "flyback-story"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-home",
 ]
 
 [[package]]
 name = "flyback-synth"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-systems"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-package",
 ]
 
 [[package]]
 name = "flyback-term"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-home",
  "flyback-proto",
@@ -850,33 +850,33 @@ dependencies = [
 
 [[package]]
 name = "flyback-tty"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-tune"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-update"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ed25519-dalek",
 ]
 
 [[package]]
 name = "flyback-usb"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-vdp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ym2610",
 ]
 
 [[package]]
 name = "flyback-vectrex"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ay",
  "libm",
@@ -884,30 +884,30 @@ dependencies = [
 
 [[package]]
 name = "flyback-web"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-wifi"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-ym2610"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-ym2612"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ym2610",
 ]
 
 [[package]]
 name = "flyback-z80"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-zip"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "getrandom"

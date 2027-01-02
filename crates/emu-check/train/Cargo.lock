@@ -74,14 +74,14 @@ dependencies = [
 
 [[package]]
 name = "flyback-a2600"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "flyback-a500"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-modem",
 ]
@@ -92,14 +92,14 @@ version = "3.0.0"
 
 [[package]]
 name = "flyback-ay"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "flyback-emu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "badline-core",
  "flyback-a2600",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-emu-check"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "badline-core",
  "chacha20",
@@ -149,11 +149,11 @@ dependencies = [
 
 [[package]]
 name = "flyback-gpu"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-home"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-app",
  "flyback-process",
@@ -162,15 +162,15 @@ dependencies = [
 
 [[package]]
 name = "flyback-jit"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-keep"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-m68040"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-jit",
  "flyback-keep",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-megadrive"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-a500",
  "flyback-sn76489",
@@ -190,18 +190,18 @@ dependencies = [
 
 [[package]]
 name = "flyback-memory"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-modem"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-synth",
 ]
 
 [[package]]
 name = "flyback-neogeo"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-a500",
  "flyback-ym2610",
@@ -210,25 +210,25 @@ dependencies = [
 
 [[package]]
 name = "flyback-nes"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "flyback-opl3"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-pc486",
 ]
 
 [[package]]
 name = "flyback-package"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-pc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-modem",
  "flyback-opl3",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-pc486"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-jit",
  "flyback-keep",
@@ -248,25 +248,25 @@ dependencies = [
 
 [[package]]
 name = "flyback-pictures"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-zip",
 ]
 
 [[package]]
 name = "flyback-process"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-memory",
 ]
 
 [[package]]
 name = "flyback-quadra"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-keep",
  "flyback-m68040",
@@ -274,11 +274,11 @@ dependencies = [
 
 [[package]]
 name = "flyback-ringlet"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-scene"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
  "miniz_oxide",
@@ -286,18 +286,18 @@ dependencies = [
 
 [[package]]
 name = "flyback-sn76489"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ym2610",
 ]
 
 [[package]]
 name = "flyback-snes"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-spectrum"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ay",
  "flyback-z80",
@@ -307,18 +307,18 @@ dependencies = [
 
 [[package]]
 name = "flyback-synth"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-systems"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-package",
 ]
 
 [[package]]
 name = "flyback-term"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-home",
  "flyback-proto",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "flyback-train"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-emu",
  "flyback-emu-check",
@@ -336,22 +336,22 @@ dependencies = [
 
 [[package]]
 name = "flyback-tty"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-tune"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-vdp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ym2610",
 ]
 
 [[package]]
 name = "flyback-vectrex"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ay",
  "libm",
@@ -359,26 +359,26 @@ dependencies = [
 
 [[package]]
 name = "flyback-web"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-ym2610"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-ym2612"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flyback-ym2610",
 ]
 
 [[package]]
 name = "flyback-z80"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-zip"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "hybrid-array"
