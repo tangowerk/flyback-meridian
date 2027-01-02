@@ -590,4 +590,33 @@ mod tests {
             assert_eq!((is_kept(path), leads(path)), (kept, way), "{path}");
         }
     }
+
+    #[test]
+    fn floppy_has_what_was_named() {
+        let job = |words: &[&str]| {
+            let words = words.iter().map(|w| (String::from(*w), false)).collect();
+            Job { command: "floppy".into(), flags: Vec::from([('t', "secret".into())]), words, folder: "/home".into(), columns: 80, screen: true, elsewhere: false, sure: false, before: false, input: None, reads: Vec::new(), zone: Default::default(), about: None }
+        };
+        let of = |words: &[&str]| Leave::new("floppy", &job(words));
+        let made = Made::default();
+        let may = |leave: &Leave, path: &str, deed| leave.file(path, deed, &made).is_ok();
+
+        let read = of(&["read", "a.adf"]);
+        assert!(may(&read, "/home/a.adf", Deed::Look) && may(&read, "/home/a.adf", Deed::Write) && may(&read, places::FLOPPY, Deed::Write));
+        // Nothing beside it, no folder, nothing that it hasn't made, and no word of an option.
+        assert!(!may(&read, "/home/b.adf", Deed::Read) && !may(&read, "/home/b.adf", Deed::Write) && !may(&read, "/home/a.adf", Deed::Remove) && !may(&read, "/home/x", Deed::Folder) && !may(&read, "/home/secret", Deed::Look));
+        assert!(may(&of(&["read", "a"]), "/home/a.scp", Deed::Write));
+        // What is written to a disk is only read, also if it is called like a verb.
+        let write = of(&["write", "read"]);
+        assert!(may(&write, "/home/read", Deed::Read) && !may(&write, "/home/read", Deed::Write) && !may(&write, "/home/write", Deed::Look));
+        let convert = of(&["convert", "a.scp", "b.adf"]);
+        assert!(may(&convert, "/home/a.scp", Deed::Read) && !may(&convert, "/home/a.scp", Deed::Write) && may(&convert, "/home/b.adf", Deed::Write));
+        // Neither what Flyback starts nor what it keeps secret.
+        assert!(!may(&of(&["read", "autoexec.sh"]), "/home/autoexec.sh", Deed::Write) && !may(&of(&["write", "/system/ssh/key"]), "/system/ssh/key", Deed::Read));
+
+        // And the drives are all that it reaches, and nobody else reaches them.
+        let to = core::net::SocketAddrV4::new(core::net::Ipv4Addr::new(198, 51, 100, 7), 80);
+        assert!(read.way(&Way::Floppy) && !read.way(&Way::Tcp(to)) && !read.way(&Way::Listen(80)) && !read.may_ask());
+        assert!(!Leave::new("nc", &job(&[])).way(&Way::Floppy));
+    }
 }
