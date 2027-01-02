@@ -733,12 +733,14 @@ fn what_goes_nowhere() {
 /// Of a file system that nobody here knows only the file beside the copy tells how long all of it is.
 #[test]
 fn the_end_of_several_is_missing() {
-    let linux = made(80_000, &["mkfs.ext4", "-q", "-F", "-L", "LINUX"], "");
+    // By its sign a Linux partition, as far as anybody looks: not every computer has mkfs.ext4.
+    let mut linux = full(80_000);
+    linux[1024 + 56..][..2].copy_from_slice(&[0x53, 0xEF]);
     let mut d = two(disk(200_000, &[(0x83, 2048, &linux)]));
     let said = d.run("part copy -b 10M 3:1 /net/nas/a.img");
     assert!(said.contains("a.img.001 to .004"), "{said}");
     assert_eq!(d.world.data("/net/nas/a.img.size"), "part of Flyback, bytes: 40960000\n");
-    d.world.platters[2].1 = disk(200_000, &[(0x83, 2048, &full(80_000))]);
+    d.world.platters[2].1 = disk(200_000, &[(0x83, 2048, &vec![0x11; 80_000 * 512])]);
     let before = d.world.platters.clone();
     let line = "part copy /net/nas/a.img 5:1";
     let last = bytes(&d, "/net/nas/a.img.004");
