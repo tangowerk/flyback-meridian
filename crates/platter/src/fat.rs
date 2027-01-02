@@ -65,6 +65,10 @@ impl Fat {
         if is_32 != (entries == 0) || is_32 && (clusters < 65_525 || short(b, 42) != 0) || !is_32 && clusters >= 65_525 || room < clusters as u64 + 2 {
             return Some(Err(NONSENSE));
         }
+        if is_32 && b[40] & 0x80 != 0 {
+            // Whatever reads or writes it has to know which one that is, and nobody makes such disks any more.
+            return Some(Err("only one of its two tables is kept"));
+        }
         let root = if is_32 { long(b, 44) } else { 0 };
         if is_32 && !(2..clusters + 2).contains(&root) {
             return Some(Err("it has no root folder"));

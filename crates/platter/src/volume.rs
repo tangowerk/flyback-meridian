@@ -150,8 +150,8 @@ pub async fn volume(m: &impl Medium, from: u64, len: u64, counts: bool) -> Res<V
 }
 
 /// What can't be read here, but has a name.
-async fn other(m: &impl Medium, from: u64, len: u64, first: &crate::Block) -> &'static str {
-    let known = [(3, &b"NTFS    "[..], "NTFS"), (32, b"NXSB", "APFS"), (0, b"LUKS", "LUKS"), (3, b"-FVE-FS-", "BitLocker"), (0, b"XFSB", "XFS")];
+pub(crate) async fn other(m: &impl Medium, from: u64, len: u64, first: &crate::Block) -> &'static str {
+    let known = [(3, &b"NTFS    "[..], "NTFS"), (32, b"NXSB", "APFS"), (0, b"LUKS", "LUKS"), (3, b"-FVE-FS-", "BitLocker"), (3, b"ReFS", "ReFS"), (3, b"HPFS", "HPFS"), (0, b"XFSB", "XFS")];
     if let Some((.., kind)) = known.iter().find(|(at, text, _)| first[*at..].starts_with(text)) {
         return kind;
     }

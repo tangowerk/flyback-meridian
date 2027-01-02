@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use flyback_platter::{Medium, Shape, Sort, Table, check::check, image, volume::volume};
+use flyback_platter::{Areas, Medium, Shape, Sort, Table, check::check, image, volume::volume};
 
 fn look(d: &Disk) -> flyback_platter::Volume {
     run(volume(d, 0, d.blocks(), true)).unwrap()
@@ -175,4 +175,146 @@ fn damaged_ones_do_no_harm() {
             let _ = run(image::look(&d, blocks * 512));
         }
     }
+}
+
+/// Every block has something in it, but for those that say what the disk is.
+fn full(blocks: usize) -> Vec<u8> {
+    (0..blocks as u32).flat_map(|i| [i.to_le_bytes(), [0x77; 4]].concat().repeat(64)).collect()
+}
+
+fn entry(d: &mut [u8], at: usize, kind: u8, from: u32, len: u32) {
+    d[at] = 0;
+    d[at + 4] = kind;
+    d[at + 8..at + 12].copy_from_slice(&from.to_le_bytes());
+    d[at + 12..at + 16].copy_from_slice(&len.to_le_bytes());
+}
+
+fn empty_table(d: &mut [u8], at: usize) {
+    d[at * 512..][446..510].fill(0);
+    d[at * 512..][510..512].copy_from_slice(&[0x55, 0xAA]);
+}
+
+/// A copy takes each block of a disk that isn't understood, and nothing is offered as free there.
+#[test]
+fn what_is_not_understood_counts() {
+    const BLOCKS: usize = 200_000;
+    let boot = |change: &dyn Fn(&mut [u8])| {
+        let mut d = full(BLOCKS);
+        empty_table(&mut d, 0);
+        change(&mut d);
+        d
+    };
+    // The first 128 KB of these as their tools make them, behind that somebody's files.
+    let real = |line: &[&str]| {
+        let mut d = made(BLOCKS as u64, line);
+        let files = full(BLOCKS);
+        d[256 * 512..].copy_from_slice(&files[256 * 512..]);
+        d
+    };
+    let fat = |line: &[&str]| made(1_000_000, line);
+    let hybrid = |kind: u8| boot(&|d| {
+        entry(d, 446, kind, 64, 150_000);
+        entry(d, 462, 0xEF, 150_064, 2048);
+    });
+    let large = boot(&|d| {
+        // Partition and file system as blocks of 4096 bytes count them.
+        entry(d, 446, 0x0C, 2048, 20_000);
+        d[2048 * 8 * 512..][..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
+        d[2048 * 8 * 512 + 11..][..2].copy_from_slice(&4096u16.to_le_bytes());
+    });
+    let mut gpt = vec![0; 64 << 20];
+    for block in include_bytes!("tables/gpt.bin").chunks(520) {
+        let at = u64::from_le_bytes(block[..8].try_into().unwrap()) as usize;
+        gpt[at * 512..][..512].copy_from_slice(&block[8..]);
+    }
+    let of_gpt = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut d = gpt.clone();
+        change(&mut d);
+        d
+    };
+    let end = gpt.len() - 512;
+    for (name, sort, doubt, d) in [
+        ("NTFS", Sort::None, "block by block", boot(&|d| d[..16].copy_from_slice(b"\xEB\x52\x90NTFS    \x00\x02\x08\x00\x00"))),
+        ("ReFS", Sort::None, "block by block", boot(&|d| d[..8].copy_from_slice(b"\0\0\0ReFS\0"))),
+        ("unknown with a BIOS's numbers", Sort::None, "block by block", boot(&|d| d[..13].copy_from_slice(b"\xEB\x3C\x90WHATEVER\x00\x02"))),
+        ("ext4", Sort::None, "block by block", real(&["mkfs.ext4", "-q", "-F", "@"])),
+        ("FAT32 with few clusters", Sort::None, "block by block", fat(&["mkfs.fat", "-F", "32", "-s", "64", "@"])),
+        ("FAT32 of large blocks", Sort::None, "block by block", fat(&["mkfs.fat", "-F", "32", "-S", "4096", "-s", "1", "@"])),
+        ("one table of FAT32", Sort::None, "block by block", { let mut d = made(200_000, &["mkfs.fat", "-F", "32", "-s", "1", "@"]); d[40] = 0x81; d }),
+        ("isohybrid", Sort::Mbr, "", hybrid(0)),
+        ("isohybrid that says ISO", Sort::None, "block by block", { let mut d = hybrid(0); entry(&mut d, 446, 0, 0, 199_000); d[64 * 512 + 1..][..5].copy_from_slice(b"CD001"); d }),
+        ("in blocks of 4096", Sort::Mbr, "4096", large),
+        ("nobody knows", Sort::Mbr, "", boot(&|_| ())),
+        ("no table", Sort::Empty, "", full(BLOCKS)),
+        ("a kind and no length", Sort::Mbr, "makes no sense", boot(&|d| entry(d, 462, 6, 2048, 0))),
+        ("a chain that ends in nothing", Sort::Mbr, "chain", boot(&|d| { entry(d, 446, 5, 2048, 100_000); empty_table(d, 2048); entry(d, 2048 * 512 + 462, 5, 4096, 1000); })),
+        ("GPT without its heads", Sort::Gpt, "damaged", of_gpt(&|d| { d[512] = 0; d[end] = 0; })),
+        ("GPT, the first head damaged", Sort::Gpt, "first table", of_gpt(&|d| d[512 + 80] ^= 1)),
+        ("GPT and another table", Sort::Gpt, "two tables", of_gpt(&|d| entry(d, 462, 0x0C, 80_000, 10_000))),
+        ("GPT behind an empty table", Sort::Gpt, "says nothing", of_gpt(&|d| d[446..510].fill(0))),
+        ("GPT of a smaller disk", Sort::Gpt, "isn't at its end", of_gpt(&|d| d.resize(80 << 20, 7))),
+        ("RDB with a broken list", Sort::Rigid, "list", {
+            let d = Disk::new(vec![0; 40_000 * 512]);
+            run(Table::blank(&d, true, 0).unwrap().store(&d)).unwrap();
+            let mut d = d.image();
+            // The list leads to a block that is none of it.
+            let sum = |b: &[u8]| b.chunks(4).fold(0u32, |s, w| s.wrapping_add(u32::from_be_bytes(w.try_into().unwrap())));
+            d[28..32].copy_from_slice(&5u32.to_be_bytes());
+            d[8..12].fill(0);
+            let all = sum(&d[..256]).wrapping_neg();
+            d[8..12].copy_from_slice(&all.to_be_bytes());
+            d
+        }),
+    ] {
+        let blocks = d.len() as u64 / 512;
+        let d = Disk::new(d);
+        let t = run(Table::of(&d)).unwrap();
+        assert_eq!(t.sort, sort, "{name}: {:?}", t.doubt);
+        assert!(if doubt.is_empty() { t.doubt.is_none() } else { t.doubt.is_some_and(|why| why.contains(doubt)) }, "{name}: {:?}", t.doubt);
+        let areas = run(Areas::of(&d, &t, None)).unwrap();
+        if name == "isohybrid" {
+            // Its table is right: only what nobody has is left out, and that is told.
+            assert_eq!((t.parts.iter().map(|p| (p.number, p.from, p.len)).collect::<Vec<_>>(), t.free()), (vec![(1, 64, 150_000), (2, 150_064, 2048)], Some(3)));
+            assert!(t.gaps().iter().all(|g| g.0 >= 152_112) && areas.used() + areas.apart == blocks && areas.apart > 0);
+            continue;
+        }
+        assert_eq!((areas.used(), areas.next(0, u64::MAX), areas.apart), (blocks, (true, blocks), 0), "{name}");
+        if !doubt.is_empty() {
+            assert!(t.may_change().is_err() && run(flyback_platter::change::add(&d, t.gaps().first().copied().unwrap_or((8192, 8192)), &plan(), &mut |_, _| ())).is_err(), "{name}");
+        }
+    }
+    // The second of two tables may be the right one.
+    let (image, _) = fill(made(200_000, &["mkfs.fat", "-F", "32", "-s", "1", "@"]), 20);
+    let count = |image: &[u8]| { let d = Disk::new(image.to_vec()); run(Areas::of(&d, &run(Table::of(&d)).unwrap(), None)).unwrap().used() };
+    let (mut damaged, f) = (image.clone(), run(volume(&Disk::new(image.clone()), 0, 200_000, true)).unwrap().shape.unwrap());
+    let Shape::Fat(f) = f else { panic!() };
+    damaged[f.reserved as usize * 512 + 512..][..1024].fill(0);
+    assert_eq!(count(&image), count(&damaged));
+}
+
+fn plan() -> flyback_platter::change::New {
+    flyback_platter::change::New { form: flyback_platter::change::Form::Exfat, label: "NEW".into(), serial: 1, now: 0 }
+}
+
+/// What is missing at the end of an image shows at its beginning.
+#[test]
+fn how_large_an_image_has_to_be() {
+    let least = |d: &[u8]| flyback_platter::table::least(&d[..65536]);
+    for line in [&["mkfs.fat", "-F", "32", "-s", "1", "@"][..], &["mkfs.fat", "-F", "16", "@"], &["mkfs.exfat", "@"]] {
+        assert_eq!(least(&made(100_000, line)), 100_000);
+    }
+    let mut d = vec![0; 1 << 20];
+    empty_table(&mut d, 0);
+    assert_eq!(least(&d), 0);
+    entry(&mut d, 446, 0x0C, 2048, 70_000);
+    entry(&mut d, 462, 5, 80_000, 9000);
+    assert_eq!(least(&d), 89_000);
+    for block in include_bytes!("tables/gpt.bin").chunks(520).filter(|b| b[..8] < [3; 8][..]) {
+        let at = u64::from_le_bytes(block[..8].try_into().unwrap()) as usize;
+        if at < 3 { d[at * 512..][..512].copy_from_slice(&block[8..]); }
+    }
+    assert_eq!(least(&d), (64 << 20) / 512);
+    let amiga = Disk::new(vec![0; 40_000 * 512]);
+    run(Table::blank(&amiga, true, 0).unwrap().store(&amiga)).unwrap();
+    assert_eq!(least(&amiga.image()), 40_000);
 }

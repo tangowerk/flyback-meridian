@@ -54,6 +54,8 @@ pub(crate) struct Rigid {
     /// Where partitions may be.
     pub room: (u64, u64),
     pub cylinder: u64,
+    /// Its list ends where it shouldn't: there may be more of them.
+    pub is_broken: bool,
 }
 
 fn set(b: &mut [u8], i: usize, value: u32) {
@@ -95,10 +97,11 @@ pub(crate) async fn table(m: &impl Medium) -> Res<Option<Rigid>> {
     let blocks = m.blocks();
     let start = read(m, 0, FIRST.min(blocks)).await?;
     let Some((at, head)) = start.as_chunks::<BLOCK>().0.iter().enumerate().find(|(_, b)| b[..4] == *b"RDSK" && is_right(&b[..])) else { return Ok(None) };
-    let (mut next, mut parts) = (big(head, 28), Vec::new());
-    while !is_end(next, blocks) && parts.len() < PARTITIONS {
+    let (mut next, mut parts, mut is_broken) = (big(head, 28), Vec::new(), false);
+    while !is_end(next, blocks) {
         let b = block(m, next as u64).await?;
-        if b[..4] != *b"PART" || !is_right(&b) {
+        if b[..4] != *b"PART" || !is_right(&b) || parts.len() == PARTITIONS {
+            is_broken = true;
             break;
         }
         parts.push(Entry::of(next, b));
@@ -107,7 +110,7 @@ pub(crate) async fn table(m: &impl Medium) -> Res<Option<Rigid>> {
     let cylinder = big(head, 72) as u64 * big(head, 68) as u64;
     let (low, high) = (big(head, 136) as u64, big(head, 140) as u64);
     let end = (high + 1).saturating_mul(cylinder).min(blocks);
-    Ok(Some(Rigid { at: at as u32, head: *head, parts, room: (low.saturating_mul(cylinder).min(end), end), cylinder }))
+    Ok(Some(Rigid { at: at as u32, head: *head, parts, room: (low.saturating_mul(cylinder).min(end), end), cylinder, is_broken }))
 }
 
 /// A table without partitions.
@@ -126,14 +129,13 @@ pub(crate) fn blank(blocks: u64) -> Res<Rigid> {
     [(33, LOW * HEADS * TRACK - 1), (34, LOW), (35, all - 1), (36, HEADS * TRACK)].into_iter().for_each(|(i, n)| set(&mut b, i, n));
     put(&mut b, 160, b"FLYBACK IMAGE           1.0 ");
     seal(&mut b, 2);
-    Ok(Rigid { at: 0, head: b, parts: Vec::new(), room: (LOW as u64 * cylinder, all as u64 * cylinder), cylinder })
+    Ok(Rigid { at: 0, head: b, parts: Vec::new(), room: (LOW as u64 * cylinder, all as u64 * cylinder), cylinder, is_broken: false })
 }
 
 impl Rigid {
     /// Takes the place of whatever was there.
     pub async fn store(&self, m: &impl Medium) -> Res<()> {
-        m.write(0, vec![0; FIRST as usize * BLOCK]).await?;
-        m.store().await?;
+        crate::wipe(m).await?;
         m.write(self.at as u64, self.head.to_vec()).await?;
         m.store().await
     }

@@ -126,7 +126,7 @@ impl New {
 pub async fn whole(m: &impl Medium, new: &New, step: Step<'_>) -> Res<()> {
     let len = amiga::whole(m.blocks());
     amiga::fits(len)?;
-    zeros(m, 0, 16, &mut |_, _| (), 16).await?;
+    crate::wipe(m).await?;
     amiga::fresh(m, 0, len, new.dos_kind(), &new.label, new.now, step).await
 }
 

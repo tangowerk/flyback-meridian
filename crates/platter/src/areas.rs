@@ -23,20 +23,23 @@ struct Area {
 pub struct Areas {
     pub from: u64,
     pub len: u64,
+    /// Blocks where no partition is, and that count as empty for that.
+    pub apart: u64,
     list: Vec<Area>,
 }
 
 impl Areas {
     /// Every block of it.
     pub fn whole(from: u64, len: u64) -> Self {
-        Self { from, len, list: Vec::from([Area { from, len, what: What::All }]) }
+        Self { from, len, apart: 0, list: Vec::from([Area { from, len, what: What::All }]) }
     }
 
     /// `part`: only that one. Whatever isn't understood counts as used.
     pub async fn of(m: &impl Medium, table: &Table, part: Option<&Part>) -> Res<Self> {
         let (from, len) = part.map_or((0, m.blocks()), |p| (p.from, p.len));
-        let mut all = Self { from, len, list: Vec::new() };
-        if table.doubt.is_some() || table.sort == Sort::Empty {
+        let mut all = Self { from, len, apart: 0, list: Vec::new() };
+        // Without a partition nobody knows what it is there for, and an Amiga may keep something of its own between them.
+        if table.doubt.is_some() || table.parts.is_empty() || part.is_none() && table.sort == Sort::Rigid {
             return Ok(Self::whole(from, len));
         }
         let parts: Vec<&Part> = part.map_or_else(|| table.parts.iter().collect(), |p| Vec::from([p]));
@@ -59,7 +62,11 @@ impl Areas {
         let v = volume(m, p.from, p.len, false).await?;
         // With a fault in it its map may be wrong, too.
         let Some(shape) = v.shape.filter(|_| v.why.is_empty()) else { return Ok(()) };
-        let used = shape.used(m, p.from).await?;
+        let mut used = shape.used(m, p.from).await?;
+        // If its tables differ the other one may be right.
+        if let Shape::Fat(f) = &shape && f.copies > 1 {
+            f.entries(m, p.from, 1, |n, e| if n >= 2 && e != 0 { used.set(n - 2, true); }).await?;
+        }
         let len = shape.clusters() as u64 * shape.per_cluster() as u64;
         self.list.push(Area { from: p.from + shape.data() as u64, len, what: What::Clusters(shape, used) });
         Ok(())
@@ -81,6 +88,7 @@ impl Areas {
             at = a.from + a.len;
             all.push(a);
         }
+        self.apart = all.iter().filter(|a| matches!(a.what, What::Nothing)).map(|a| a.len).sum();
         if at < self.from + self.len {
             all.push(Area { from: at, len: self.from + self.len - at, what: What::All });
         }

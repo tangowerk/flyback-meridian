@@ -84,6 +84,12 @@ pub async fn write(m: &impl Medium, at: u64, data: &[u8]) -> Res<()> {
     Ok(())
 }
 
+/// Nothing at its beginning says any more what was on it: some file systems have their first block as far inside as 64 KB.
+pub(crate) async fn wipe(m: &impl Medium) -> Res<()> {
+    m.write(0, alloc::vec![0; m.blocks().min(MOST as u64) as usize * BLOCK]).await?;
+    m.store().await
+}
+
 pub fn short(b: &[u8], at: usize) -> u32 {
     b.get(at..at + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as u32)
 }

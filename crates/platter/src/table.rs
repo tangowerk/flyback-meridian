@@ -3,7 +3,7 @@
 //! Only an MBR is changed here, and of it only the four places in block 0. That is one block, and a disk has it as it was or as it is to be, whenever the power
 //! goes. So whatever a change has to write elsewhere is written and stored first.
 
-use crate::{Block, Medium, Res, amiga::{self, Rigid}, block, change::Form, crc, dos, exfat, fat, long, put, quad, read, words};
+use crate::{BLOCK, Block, Medium, Res, amiga::{self, Rigid}, block, change::Form, crc, dos, exfat, fat, long, put, quad, read, short, volume::other, words};
 use alloc::{format, string::String, vec::Vec};
 
 /// Partitions of one disk, and links from one logical partition to the next.
@@ -73,21 +73,31 @@ impl Table {
             (table.sort, table.parts) = (Sort::None, [whole].into());
             return Ok(table);
         }
-        let kinds = (0..4).map(|i| first[450 + i * 16]);
         let is_table = first[510..] == [0x55, 0xAA] && (0..4).all(|i| matches!(first[446 + i * 16], 0 | 0x80));
         if !is_table {
             if amiga::is_volume(&first) {
                 (table.sort, table.parts) = (Sort::None, [whole].into());
             } else if let Some(rigid) = amiga::table(m).await? {
+                let is_broken = rigid.is_broken;
                 (table.sort, table.parts, table.rigid) = (Sort::Rigid, amiga::parts(&rigid), Some(rigid));
                 table.look();
+                if is_broken {
+                    table.doubt = Some("its list of partitions is damaged");
+                }
+            } else if is_foreign(m, &first).await {
+                (table.sort, table.parts, table.doubt) = (Sort::None, [whole].into(), Some(FOREIGN));
             }
             return Ok(table);
         }
-        if kinds.clone().any(|k| k == 0xEE) {
+        if (0..4).any(|i| first[450 + i * 16] == 0xEE) {
             table.sort = Sort::Gpt;
             if !table.gpt(m).await? {
                 table.doubt = Some("its table of partitions is damaged");
+            }
+            // Some have a few of them in the old table, too.
+            let is_known = |(kind, from, len): (u8, u64, u64)| kind == 0xEE || len == 0 || table.parts.iter().any(|p| (p.from, p.len) == (from, len));
+            if table.doubt.is_none() && !(0..4).all(|i| is_known(Self::entry(&first, i))) {
+                table.doubt = Some("its two tables differ");
             }
         } else {
             table.sort = Sort::Mbr;
@@ -99,6 +109,16 @@ impl Table {
             return Ok(table);
         }
         table.look();
+        if table.sort == Sort::Mbr && table.doubt.is_none() && table.counts_large(m).await? {
+            table.doubt = Some("its table counts in blocks of 4096 bytes");
+        }
+        // Who has no partitions may have something else: a file system whose first block ends like a table.
+        if (table.parts.is_empty() || table.doubt.is_some()) && is_foreign(m, &first).await {
+            (table.sort, table.parts, table.doubt, table.extended) = (Sort::None, [whole].into(), Some(FOREIGN), None);
+        } else if table.sort == Sort::Mbr && table.parts.is_empty() && table.doubt.is_none() && table.gpt(m).await? && !table.parts.is_empty() {
+            (table.sort, table.doubt) = (Sort::Gpt, Some("its first block says nothing of its GPT"));
+            table.parts.sort_by_key(|p| p.from);
+        }
         // The image of a stick stays as sticks are.
         table.is_image &= table.sort == Sort::Mbr && (table.parts.is_empty() || table.parts.iter().any(|p| !p.from.is_multiple_of(ALIGN)));
         Ok(table)
@@ -127,8 +147,7 @@ impl Table {
         if let Some(rigid) = &self.rigid {
             return rigid.store(m).await;
         }
-        m.write(0, alloc::vec![0; 16 * crate::BLOCK]).await?;
-        m.store().await?;
+        crate::wipe(m).await?;
         m.write(0, self.first.to_vec()).await?;
         m.store().await
     }
@@ -172,7 +191,11 @@ impl Table {
         let mut next = 5;
         for i in 0..4 {
             let (kind, from, len) = Self::entry(&self.first, i);
-            if kind == 0 || len == 0 {
+            // Some have a length and no kind: what is there belongs to somebody all the same.
+            if len == 0 {
+                if kind != 0 {
+                    self.doubt = Some("an entry of its table makes no sense");
+                }
                 continue;
             }
             if !matches!(kind, 0x05 | 0x0F | 0x85) {
@@ -181,24 +204,40 @@ impl Table {
             }
             self.extended = Some((from, len));
             let mut at = from;
-            for _ in 0..PARTITIONS {
+            for n in 0..=PARTITIONS {
                 let b = if at == 0 || at >= self.blocks { None } else { block(m, at).await.ok() };
-                let Some(b) = b.filter(|b| b[510..] == [0x55, 0xAA]) else {
+                let Some(b) = b.filter(|b| b[510..] == [0x55, 0xAA] && n < PARTITIONS) else {
                     self.doubt = Some("its chain of partitions is damaged");
                     break;
                 };
                 let ((kind, inside, len), (more, to, _)) = (Self::entry(&b, 0), Self::entry(&b, 1));
-                if kind != 0 && len > 0 {
+                if len > 0 {
                     self.parts.push(Part { number: next, from: at + inside, len, kind, ..Part::default() });
                 }
                 next += 1;
                 if !matches!(more, 0x05 | 0x0F | 0x85) || to == 0 {
+                    if more != 0 || (2..4).any(|i| Self::entry(&b, i) != (0, 0, 0)) {
+                        self.doubt = Some("its chain of partitions is damaged");
+                    }
                     break;
                 }
                 at = from + to;
             }
         }
         Ok(())
+    }
+
+    /// Disks in some old cases have blocks of 4096 bytes, and another case shows the same disk with 512: then all is eight times as far inside.
+    async fn counts_large(&self, m: &impl Medium) -> Res<bool> {
+        for p in &self.parts {
+            let Some(there) = p.from.checked_mul(8).filter(|at| *at < self.blocks && !self.parts.iter().any(|p| p.from == *at)) else { continue };
+            let (here, there) = (block(m, p.from).await, block(m, there).await);
+            let is_one = |b: &Res<Block>| b.as_ref().is_ok_and(|b| begins_something(b, self.blocks));
+            if !is_one(&here) && is_one(&there) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether one of its copies is whole.
@@ -224,12 +263,16 @@ impl Table {
                 let (from, last) = (quad(e, 32), quad(e, 40));
                 let letters = e[56..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c));
                 let name = words(char::decode_utf16(letters).map(|c| c.unwrap_or('\u{FFFD}')));
-                let Some(len) = last.checked_sub(from).and_then(|n| n.checked_add(1)) else { continue };
-                if self.parts.len() < PARTITIONS {
-                    self.parts.push(Part { number, from, len, kind: 0, name, starts: quad(e, 48) & 4 != 0 });
-                }
+                let len = last.checked_sub(from).and_then(|n| n.checked_add(1));
+                let (Some(len), true) = (len, self.parts.len() < PARTITIONS) else {
+                    self.doubt = Some("its table has entries that make no sense");
+                    continue;
+                };
+                self.parts.push(Part { number, from, len, kind: 0, name, starts: quad(e, 48) & 4 != 0 });
             }
-            self.doubt = doubt;
+            // Where its copies lie has to be known, or they would be taken for empty places.
+            let is_usual = if at == 1 { first < ALIGN && quad(&head, 32) == self.blocks - 1 } else { first >= self.blocks.saturating_sub(ALIGN / 8) };
+            self.doubt = self.doubt.or(doubt).or((!is_usual).then_some("its second table isn't at its end"));
             return Ok(true);
         }
         Ok(false)
@@ -329,8 +372,42 @@ impl Table {
 
     /// The first number in the table that is free.
     pub fn free(&self) -> Option<u32> {
-        (0..4).find(|i| self.first[450 + i * 16] == 0 || long(&self.first, 458 + i * 16) == 0).map(|i| i as u32 + 1)
+        (0..4).find(|i| matches!(Self::entry(&self.first, *i), (0, _, 0))).map(|i| i as u32 + 1)
     }
+}
+
+const FOREIGN: &str = "its file system can only be copied here, block by block";
+
+/// The first block of a file system, whether it can be used here or not.
+fn begins_something(b: &Block, blocks: u64) -> bool {
+    let jumps = b[0] == 0xE9 || (b[0], b[2]) == (0xEB, 0x90);
+    fat::Fat::read(b, blocks).is_some() || exfat::Exfat::read(b, blocks).is_some() || b[3..11] == *b"NTFS    " || jumps && matches!(short(b, 11), 512 | 1024 | 2048 | 4096)
+}
+
+/// Whether all of the disk is one file system of a kind that isn't understood.
+async fn is_foreign(m: &impl Medium, first: &Block) -> bool {
+    begins_something(first, m.blocks()) || !other(m, 0, m.blocks(), first).await.is_empty()
+}
+
+/// So many blocks an image has to have that begins like this, by what it says of itself. 0: it says nothing.
+pub fn least(head: &[u8]) -> u64 {
+    let Some((first, rest)) = head.split_first_chunk::<BLOCK>() else { return 0 };
+    if let Some(Ok(f)) = fat::Fat::read(first, u64::MAX) {
+        return f.blocks;
+    }
+    if let Some(Ok(x)) = exfat::Exfat::read(first, u64::MAX) {
+        return x.blocks;
+    }
+    if first[3..11] == *b"NTFS    " {
+        return quad(first, 40).saturating_add(1).saturating_mul(short(first, 11) as u64 / 512);
+    }
+    if first[510..] == [0x55, 0xAA] && (0..4).all(|i| matches!(first[446 + i * 16], 0 | 0x80)) {
+        let parts = (0..4).map(|i| Table::entry(first, i)).filter(|e| e.0 != 0xEE).map(|e| if e.2 == 0 { 0 } else { e.1 + e.2 }).max().unwrap_or(0);
+        // A GPT knows where its second copy is.
+        return if rest.starts_with(b"EFI PART") { parts.max(quad(rest, 32).saturating_add(1)) } else { parts };
+    }
+    let rigid = head.as_chunks::<BLOCK>().0.iter().take(16).find(|b| b[..4] == *b"RDSK");
+    rigid.map_or(0, |b| (64..76).step_by(4).map(|at| crate::big(b, at) as u64).fold(1, u64::saturating_mul))
 }
 
 /// What an image that begins like this is, for an entry of a table: the kind of its file system, 0 for one that isn't known. `None`: it is a whole disk, with a table of
@@ -339,10 +416,12 @@ pub fn looks(first: &Block, blocks: u64) -> Option<u8> {
     match (exfat::Exfat::read(first, blocks), fat::Fat::read(first, blocks)) {
         (Some(Ok(_)), _) => return Some(7),
         (_, Some(Ok(f))) => return Some(match f.bits { 12 => 1, 16 => 0x0E, _ => 0x0C }),
+        _ if first[3..11] == *b"NTFS    " => return Some(7),
+        _ if first[..4] == *b"RDSK" || first[..2] == *b"ER" => return None,
         _ => (),
     }
     let entries = || (0..4).map(|i| &first[446 + i * 16..][..16]);
-    let is_table = first[510..] == [0x55, 0xAA] && entries().all(|e| matches!(e[0], 0 | 0x80)) && entries().any(|e| e[4] != 0 && long(e, 12) != 0);
+    let is_table = first[510..] == [0x55, 0xAA] && entries().all(|e| matches!(e[0], 0 | 0x80)) && entries().any(|e| long(e, 12) != 0);
     if is_table { None } else { Some(0) }
 }
 
