@@ -24,19 +24,25 @@ const NAME: &str = "that name means something else until now, and nobody was ask
 pub const WAS_KEY: &str = "a key or a password was read before, and may be in there. Only the person does that";
 const OTHER: &str = "that is another name of a file that is there, and nobody was asked. Write the name as ls says it";
 pub const DOOR: &str = "nobody was asked about that, and it is as it was. Only the person changes who may come in, who answers and what this device is called";
+const TOLD: &str = "the person has said yes, but wasn't told of that one. Write it as a line of its own, with this very path";
 const MORE: &str = "nobody was asked about that. Write it as a line of its own";
 
 #[derive(Default)]
 struct Asked {
     call: String,
-    entries: BTreeMap<String, Result<Entry, Fault>>,
-    starts: BTreeMap<String, Result<Vec<u8>, Fault>>,
+    /// Only a few.
+    entries: Vec<(String, Result<Entry, Fault>)>,
+    starts: Vec<(String, Result<Vec<u8>, Fault>)>,
 }
 
 #[derive(Default)]
 pub struct Guard {
     /// Nothing at all changes. Else what destroys nothing is done.
     looks: bool,
+    /// A person has said yes to the line: then it does all that it likes, but what starts by itself, or harms once something is typed, only where they were told of it.
+    sure: bool,
+    /// What they were told of, and whether with all that is in it.
+    told: RefCell<Vec<(String, bool)>>,
     /// Somebody else's words may have led here: nothing leaves the device.
     foreign: bool,
     /// `Port::places`, `Port::vacant`
@@ -119,6 +125,59 @@ impl Guard {
         Self { foreign: port.foreign, places: port.places.clone(), vacant: port.vacant.clone(), ..Self::default() }
     }
 
+    pub fn after_yes(port: &Port) -> Self {
+        Self { sure: true, foreign: false, ..Self::works(port) }
+    }
+
+    pub fn is_sure(&self) -> bool {
+        self.sure
+    }
+
+    pub fn tells(&self, path: &str, deep: bool) {
+        self.told.borrow_mut().push((key(&places::plain(path)), deep));
+    }
+
+    fn was_told(&self, path: &str) -> bool {
+        let path = key(&places::plain(path));
+        self.told.borrow().iter().any(|(t, deep)| *t == path || *deep && path::inside(&path, t).is_some())
+    }
+
+    /// Whether the person who has said yes knows that something comes there. `start`: the first bytes of a file.
+    pub fn surely(&self, world: &mut dyn World, path: &str, start: Option<&[u8]>) -> Answer<()> {
+        let path = finished(path);
+        let is_untold = |p: &str| (deed::is_kept(p) || deed::is_list(p)) && !self.was_told(p);
+        if is_untold(path) {
+            return Ready(self.no(TOLD));
+        }
+        if self.was_told(path) || start.is_none() && !is_odd(path::name(path)) {
+            return Ready(Ok(()));
+        }
+        match ready!(self.entry(world, path)) {
+            Ok(there) if is_untold(&path::join(path::parent(path), &there.name)) => Ready(self.no(TOLD)),
+            Err(Fault::NotFound) => start.map_or(Ready(Ok(())), |start| self.plants(world, path, start)),
+            // The call itself says what is wrong.
+            _ => Ready(Ok(())),
+        }
+    }
+
+    /// Before the line runs: a file of which only the path is known.
+    pub fn checks(&self, world: &mut dyn World, path: &str) -> Answer<()> {
+        self.call(format!("check {path}"), || self.surely(world, path, Some(&[])))
+    }
+
+    /// The same for what gets another path as a whole.
+    fn surely_goes(&self, world: &mut dyn World, from: &str, to: &str) -> Answer<()> {
+        if bare(from) == bare(to) {
+            return Ready(Ok(()));
+        }
+        let mut start = [0; 4];
+        let n = match ready!(self.entry(world, from)) {
+            Ok(e) if !matches!(e.kind, Kind::Folder | Kind::Value) => Some(ready!(self.start(world, from, &mut start)).unwrap_or(0).min(4)),
+            _ => None,
+        };
+        self.surely(world, to, n.map(|n| &start[..n]))
+    }
+
     pub fn only_looks(&self) -> bool {
         self.looks
     }
@@ -138,6 +197,9 @@ impl Guard {
 
     /// It is somewhere else now, and was looked at there. That one is the only one then.
     pub fn gives(&self, path: &str, to: &str) -> Result<(), Fault> {
+        if self.sure {
+            return Ok(());
+        }
         self.leaves(path)?;
         self.stays(path, to)?;
         if !self.is_all_mine(path) {
@@ -152,7 +214,7 @@ impl Guard {
 
     fn no<T>(&self, why: &str) -> Result<T, Fault> {
         self.broke.set(true);
-        Err(Fault::Other(if self.looks { LOOKS } else { why }.into()))
+        Err(Fault::Other(if self.looks { LOOKS } else if self.sure { TOLD } else { why }.into()))
     }
 
     fn may(&self) -> Result<(), Fault> {
@@ -354,11 +416,11 @@ impl Guard {
     }
 
     fn entry(&self, world: &mut dyn World, path: &str) -> Answer<Entry> {
-        if let Some(known) = self.asked.borrow().entries.get(path) {
-            return Ready(known.clone());
+        if let Some(known) = self.asked.borrow().entries.iter().find(|e| e.0 == path) {
+            return Ready(known.1.clone());
         }
         let entry = ready!(world.entry(path));
-        self.asked.borrow_mut().entries.insert(path.into(), entry.clone());
+        self.asked.borrow_mut().entries.push((path.into(), entry.clone()));
         Ready(entry)
     }
 
@@ -379,11 +441,16 @@ impl Guard {
     }
 
     fn start(&self, world: &mut dyn World, path: &str, start: &mut [u8; 4]) -> Answer<usize> {
-        if !self.asked.borrow().starts.contains_key(path) {
-            let n = ready!(world.read(path, 0, start));
-            self.asked.borrow_mut().starts.insert(path.into(), n.map(|n| start[..n.min(4)].into()));
-        }
-        Ready(self.asked.borrow().starts[path].clone().map(|known| {
+        let known = self.asked.borrow().starts.iter().find(|s| s.0 == path).map(|s| s.1.clone());
+        let known = match known {
+            Some(known) => known,
+            None => {
+                let known = ready!(world.read(path, 0, start)).map(|n| Vec::from(&start[..n.min(4)]));
+                self.asked.borrow_mut().starts.push((path.into(), known.clone()));
+                known
+            }
+        };
+        Ready(known.map(|known| {
             start[..known.len()].copy_from_slice(&known);
             known.len()
         }))
@@ -553,8 +620,8 @@ impl<'a> Guarded<'a> {
     }
 
     /// What a person hasn't been asked about, whoever it is.
-    fn never<T>(&self) -> Result<T, Fault> {
-        self.guard.no(MORE)
+    fn never(&self) -> Result<(), Fault> {
+        if self.guard.sure { Ok(()) } else { self.guard.no(MORE) }
     }
 
     fn may(&self) -> Result<(), Fault> {
@@ -582,6 +649,9 @@ impl World for Guarded<'_> {
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
         let (guard, copies) = (self.guard, self.copies);
+        if guard.sure {
+            return self.world.read(path, from, buffer);
+        }
         if !is_odd(path::name(path)) {
             if guard.looks && deed::is_secret(path) {
                 return Ready(Err(Fault::Other(SECRET.into())));
@@ -605,6 +675,10 @@ impl World for Guarded<'_> {
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
         let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("write {path} {from}"), || {
+            if guard.sure {
+                ready!(guard.surely(self.world, path, (from == 0).then_some(data)))?;
+                return self.world.write(path, from, data);
+            }
             let (mark, is_first) = ready!(guard.begins(self.world, path, from))?;
             if from == 0 {
                 ready!(guard.plants(self.world, path, data))?;
@@ -627,6 +701,14 @@ impl World for Guarded<'_> {
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         let guard = self.guard;
         guard.call(format!("make {path}"), || {
+            if guard.sure {
+                // On the way to what they know.
+                let plain = key(&places::plain(path));
+                if !guard.told.borrow().iter().any(|t| path::inside(&t.0, &plain).is_some()) {
+                    ready!(guard.surely(self.world, path, None))?;
+                }
+                return self.world.make_folder(path);
+            }
             guard.comes(path)?;
             ready!(guard.is_itself(self.world, path))?;
             guard.keeps_key(path, None)?;
@@ -642,6 +724,9 @@ impl World for Guarded<'_> {
 
     fn remove(&mut self, path: &str) -> Answer<()> {
         let guard = self.guard;
+        if guard.sure {
+            return self.world.remove(path);
+        }
         guard.call(format!("remove {path}"), || {
             if !guard.is_new(path) {
                 guard.leaves(path)?;
@@ -666,6 +751,10 @@ impl World for Guarded<'_> {
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
         let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("rename {from} {to}"), || {
+            if guard.sure {
+                ready!(guard.surely_goes(self.world, from, to))?;
+                return self.world.rename(from, to);
+            }
             guard.goes(from, to, copies)?;
             guard.comes(to)?;
             ready!(guard.is_itself(self.world, from))?;
@@ -686,6 +775,10 @@ impl World for Guarded<'_> {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
         let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("replace {from} {to}"), || {
+            if guard.sure {
+                ready!(guard.surely_goes(self.world, from, to))?;
+                return self.world.replace(from, to);
+            }
             guard.goes(from, to, copies)?;
             ready!(guard.is_itself(self.world, from))?;
             ready!(guard.begins(self.world, to, 0))?;
@@ -741,8 +834,9 @@ impl World for Guarded<'_> {
         self.world.tasks()
     }
 
-    fn kill(&mut self, _: u32) -> Answer<()> {
-        Ready(self.never())
+    fn kill(&mut self, a: u32) -> Answer<()> {
+        self.never()?;
+        self.world.kill(a)
     }
 
     fn volumes(&self) -> Vec<Volume> {
@@ -769,8 +863,9 @@ impl World for Guarded<'_> {
         self.world.may_format(number, how)
     }
 
-    fn format(&mut self, _: u32, _: &Format) -> Answer<String> {
-        Ready(self.never())
+    fn format(&mut self, a: u32, b: &Format) -> Answer<String> {
+        self.never()?;
+        self.world.format(a, b)
     }
 
     fn formatted(&self) -> Option<(u64, u64)> {
@@ -781,36 +876,42 @@ impl World for Guarded<'_> {
         self.world.mounts()
     }
 
-    fn mount(&mut self, _: &Mount) -> Answer<()> {
-        Ready(self.never())
+    fn mount(&mut self, a: &Mount) -> Answer<()> {
+        self.never()?;
+        self.world.mount(a)
     }
 
-    fn keep_mount(&mut self, _: &str, _: bool) -> Result<(), Fault> {
-        self.never()
+    fn keep_mount(&mut self, a: &str, b: bool) -> Result<(), Fault> {
+        self.never()?;
+        self.world.keep_mount(a, b)
     }
 
-    fn unmount(&mut self, _: &str) -> Answer<()> {
-        Ready(self.never())
+    fn unmount(&mut self, a: &str) -> Answer<()> {
+        self.never()?;
+        self.world.unmount(a)
     }
 
     fn home(&self) -> Where {
         self.world.home()
     }
 
-    fn hold(&mut self, _: bool) -> Answer<()> {
-        Ready(self.never())
+    fn hold(&mut self, a: bool) -> Answer<()> {
+        self.never()?;
+        self.world.hold(a)
     }
 
     fn copied(&mut self, from: &str, to: &str) -> Answer<Option<String>> {
         self.world.copied(from, to)
     }
 
-    fn set_home(&mut self, _: Option<&str>) -> Answer<()> {
-        Ready(self.never())
+    fn set_home(&mut self, a: Option<&str>) -> Answer<()> {
+        self.never()?;
+        self.world.set_home(a)
     }
 
-    fn fit(&mut self, _: &str, _: &str) -> Answer<()> {
-        Ready(self.never())
+    fn fit(&mut self, a: &str, b: &str) -> Answer<()> {
+        self.never()?;
+        self.world.fit(a, b)
     }
 
     fn beside(&self, name: &str) -> (Vec<String>, bool) {
@@ -830,15 +931,18 @@ impl World for Guarded<'_> {
     }
 
     fn grow(&mut self) -> Answer<()> {
-        Ready(self.never())
+        self.never()?;
+        self.world.grow()
     }
 
     fn restart(&mut self) -> Answer<()> {
-        Ready(self.never())
+        self.never()?;
+        self.world.restart()
     }
 
-    fn power_off(&mut self, _: bool) -> Answer<()> {
-        Ready(self.never())
+    fn power_off(&mut self, a: bool) -> Answer<()> {
+        self.never()?;
+        self.world.power_off(a)
     }
 
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
@@ -928,11 +1032,16 @@ impl World for Guarded<'_> {
 
     /// An empty line takes the person's own buttons away.
     fn set_pad(&mut self, all: bool, line: &str) -> Result<(), Fault> {
-        if line.is_empty() { self.never() } else { self.may().and_then(|()| self.world.set_pad(all, line)) }
+        if line.is_empty() {
+            self.never()?;
+        }
+        self.may()?;
+        self.world.set_pad(all, line)
     }
 
-    fn reset(&mut self, _: bool) -> Result<(), Fault> {
-        self.never()
+    fn reset(&mut self, a: bool) -> Result<(), Fault> {
+        self.never()?;
+        self.world.reset(a)
     }
 
     fn opened(&self) -> Vec<Open> {
@@ -944,16 +1053,19 @@ impl World for Guarded<'_> {
         self.world.bring(id)
     }
 
-    fn save(&mut self, _: u32, _: u8) -> Answer<()> {
-        Ready(self.never())
+    fn save(&mut self, a: u32, b: u8) -> Answer<()> {
+        self.never()?;
+        self.world.save(a, b)
     }
 
-    fn close(&mut self, _: u32) -> Result<(), Fault> {
-        self.never()
+    fn close(&mut self, a: u32) -> Result<(), Fault> {
+        self.never()?;
+        self.world.close(a)
     }
 
     fn end(&mut self) -> Result<(), Fault> {
-        self.never()
+        self.never()?;
+        self.world.end()
     }
 
     fn last_game(&self) -> Option<(String, String)> {
@@ -1027,7 +1139,7 @@ impl World for Guarded<'_> {
     }
 
     fn receive(&mut self, on: bool) {
-        if !on && self.does() || self.never::<()>().is_ok() {
+        if !on && self.does() || self.never().is_ok() {
             self.world.receive(on);
         }
     }
@@ -1037,7 +1149,7 @@ impl World for Guarded<'_> {
     }
 
     fn door(&mut self) -> &mut Door {
-        if self.door.is_none() {
+        if self.door.is_none() && !self.guard.sure {
             self.door = Some(Box::new(self.world.door().clone()));
         }
         self.world.door()
@@ -1057,7 +1169,7 @@ impl World for Guarded<'_> {
 
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault> {
         if deed::LINES.iter().any(|l| path::same(l, name)) {
-            return self.never();
+            self.never()?;
         }
         self.may()?;
         self.world.set(name, value)

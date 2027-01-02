@@ -558,7 +558,7 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     }
     let mut port = ctx.port.borrow_mut();
     port.follow = [line.clone()].into();
-    port.unasked = !said_yes;
+    (port.unasked, port.sure) = (!said_yes, said_yes.then_some(weighed.sure));
     proposes(&mut port, core::slice::from_ref(&line));
     if goes_on {
         port.follow.push(format!("{COMMAND} {NEXT}"));

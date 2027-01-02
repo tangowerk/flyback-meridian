@@ -129,6 +129,8 @@ Flyback decides this, and not Stan:
 
 A text that he has read may have been written by somebody who wants something from him. So once he has looked into a file or seen what a script or an app printed, Flyback also asks before something is copied to a stick or a drive in the network, before an app starts or a script that does more than look and make new files, and before a new command is put into `/home/bin`. This ends with your next question.
 
+If an archive or a folder brings something that starts by itself, or a name that means something else until now, the question says so (`It brings ~/autoexec.sh`). A yes is for the line and for what the question has named: if something of that kind turns up that wasn't named, it is refused, and he has to ask about it with a line of its own.
+
 *No* ends the task.
 
 What runs without a question is watched while it runs, whatever the line looked like: a copied folder, an archive or a script may bring what nobody saw in it. Then these are refused, and he hears why, so that he can write a line that asks you:

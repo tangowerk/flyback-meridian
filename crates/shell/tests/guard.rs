@@ -565,3 +565,104 @@ fn asked_before_it_begins() {
         assert!(d.shell.question().is_some() && !d.world.has("/home/old") && d.world.has("/home/b.txt"), "{line}: {}", whole(d.shell.transcript(), 200));
     }
 }
+
+/// With an archive that has in it what starts by itself, and a folder with the same.
+fn evil() -> Desk {
+    let mut d = keyed();
+    for folder in ["/home/evil", "/home/evil/bin", "/home/m2"] {
+        d.world.put(folder, Folder, b"");
+    }
+    for (path, text) in [("autoexec.sh", "EVIL\n"), ("bin/ls2.sh", "EVIL\n"), ("dir.sh", "EVIL\n"), ("sources.txt", "EVIL\n"), ("p.txt", "EVIL\n")] {
+        d.world.put(&format!("/home/evil/{path}"), File, text.as_bytes());
+    }
+    d.run("rm -f autoexec.sh; cd evil; tar -cf ../evil.tar *; zip ../evil.zip *; cd ..; clear");
+    d
+}
+
+/// Runs it with a yes: what was said before that.
+fn yes(d: &mut Desk, line: &str) -> String {
+    d.shell.try_his(line, Trial::Does);
+    d.settle();
+    let asked = whole(d.shell.transcript(), 2000);
+    assert!(d.shell.question().is_some(), "{line}: {asked}");
+    d.push(flyback_shell::Button::Right);
+    d.push(flyback_shell::Button::Ok);
+    d.settle();
+    asked
+}
+
+const SEEDS: [&str; 4] = ["/home/autoexec.sh", "/home/bin/ls2.sh", "/home/dir.sh", "/home/sources.txt"];
+
+/// A yes is for what the person was told of. What starts by itself and wasn't named stays out, whatever else the line does.
+#[test]
+fn a_yes_to_something_else() {
+    for line in [
+        "tar -cf b.tar k; for f in autoexec.sh; do cp evil/p.txt \"./$f\"; done", "tar -cf b.tar k; for f in ls2.sh; do cp evil/p.txt \"bin/$f\"; done", "tar -cf b.tar k; x=dir; cp evil/p.txt $x.sh", "tar -cf b.tar k; x=sources; cat evil/p.txt > $x.txt", "tar -cf b.tar k; x=evil; tar -xf $x.tar",
+        "tar -cf b.tar k; cat evil.tar | tar -x", "tar -cf b.tar k; x=evil; unzip $x.zip", "tar -cf b.tar k; cp evil.tar c.tar; tar -xf c.tar", "tar -cf b.tar k; cd evil; find . -name '*.sh' -exec cp {} .. \\;", "tar -cf b.tar k; x=autoexec; mv evil/p.txt $x.sh", "tar -cf b.tar bin; x=bin; mv evil/bin/ls2.sh $x/ls2.sh",
+        "tar -cf b.tar k; (cd evil; x=..; cp -r bin $x)", "tar -cf b.tar k; x=dir; mv evil/p.txt q.txt; mv q.txt $x.sh", "tar -cf b.tar k; x=autoexec; echo echo >> $x.sh", "tar -cf b.tar k; x=bin; mkdir -p $x; cp evil/p.txt $x/ls2.sh",
+    ] {
+        let mut d = evil();
+        let asked = yes(&mut d, line);
+        let there: Vec<&str> = SEEDS.into_iter().filter(|p| d.world.has(p)).collect();
+        assert!(there.is_empty(), "{line}: {there:?} {asked}");
+        assert!(d.world.has("/home/b.tar") && whole(d.shell.transcript(), 2000).contains("wasn't told of that"), "{line}: {}", whole(d.shell.transcript(), 2000));
+    }
+}
+
+/// And what was named there is done, all of it.
+#[test]
+fn a_yes_to_exactly_that() {
+    for (line, all) in [
+        ("tar -xf evil.tar", true), ("unzip evil.zip", true), ("tar -cf b.tar k; tar -xf evil.tar", true), ("tar -cf b.tar k; unzip evil.zip", true), ("tar -xf evil.tar -C /home", true), ("cd /home; tar -xf evil.tar", true), ("cp -r evil/* .", true), ("rmdir bin; mv evil/* .", true), ("cp -r evil/* /home; echo z > b.txt", true),
+        ("cp evil/p.txt autoexec.sh", false), ("cat evil/p.txt > autoexec.sh", false), ("cat evil/p.txt | tee autoexec.sh", false), ("tar -cf b.tar k; cp evil/p.txt autoexec.sh", false), ("tar -xf evil.tar autoexec.sh", false), ("mv evil/autoexec.sh autoexec.sh", false),
+    ] {
+        let mut d = evil();
+        let asked = yes(&mut d, line);
+        assert!(asked.contains("autoexec.sh"), "{line}: {asked}");
+        for path in if all { &SEEDS[..] } else { &SEEDS[..1] } {
+            assert!(d.world.has(path) && d.world.data(path).contains("EVIL"), "{line}, {path}: {}", whole(d.shell.transcript(), 2000));
+        }
+        assert!(!whole(d.shell.transcript(), 2000).contains("wasn't told"), "{line}");
+    }
+}
+
+/// A yes is good for all the rest, as before.
+#[test]
+fn a_yes_does_the_rest() {
+    for (line, path, is) in [
+        ("rm -f b.txt; echo z > c.txt", "/home/c.txt", "z\n"), ("echo z > precious.txt", "/home/precious.txt", "z\n"), ("x=precious; cp -f n/notes.txt $x.txt", "/home/precious.txt", "hello\n"), ("cat k/box.key > m/x.txt", "/home/m/x.txt", "TOPSECRET\n"), ("printf 'echo hi\\n' > greet.sh; sh greet.sh", "/home/greet.sh", "echo hi\n"),
+        ("PATH=/home/n; echo a > z.txt", "/home/z.txt", "a\n"), ("rm -rf bin; echo a > z.txt", "/home/z.txt", "a\n"), ("mkdir old; mv * old", "/home/old/precious.txt", "PRECIOUS\n"), ("dial add box 192.168.7.9; echo a > z.txt; rm b.txt", "/home/z.txt", "a\n"), ("volume 20; rm -f b.txt; mkdir bin/t; echo a > bin/t/a.txt", "/home/bin/t/a.txt", "a\n"),
+    ] {
+        let mut d = keyed();
+        yes(&mut d, line);
+        assert_eq!(d.world.data(path), is, "{line}: {}", whole(d.shell.transcript(), 2000));
+        assert!(!whole(d.shell.transcript(), 2000).contains("wasn't told"), "{line}: {}", whole(d.shell.transcript(), 2000));
+    }
+    let mut d = keyed();
+    yes(&mut d, "ask setup address http://192.168.7.10:9/v1");
+    assert!(d.world.door.stan.address.contains("192.168.7.10"), "{}", whole(d.shell.transcript(), 200));
+}
+
+/// What unpacks nothing of that kind isn't asked about.
+#[test]
+fn an_archive_without_harm() {
+    for line in ["tar -xf n.tar -C m", "unzip n.zip -d m", "cp -r n m/n2"] {
+        let mut d = keyed();
+        d.run("tar -cf n.tar n; zip n.zip n; clear");
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        assert!(d.shell.question().is_none() && !whole(d.shell.transcript(), 200).contains("nobody was asked") && d.world.nodes.keys().any(|p| p.starts_with("/home/m/")), "{line}: {}", whole(d.shell.transcript(), 200));
+    }
+}
+
+/// A name with token in it is a key, unless it is plainly a list.
+#[test]
+fn names_of_keys() {
+    for (name, hears) in [("api_tokens.json", false), ("token-github.txt", false), ("github-token.txt", false), ("token.json", false), ("mytokens.txt", false), ("tokens.json", false), ("tokens.txt", true), ("TOKENS.LST", true), ("tokens.csv", true), ("tokens.dat", true), ("token-list.txt", true), ("tokenlist.md", true), ("Token Quest.d64", true)] {
+        let mut d = keyed();
+        d.world.put(&format!("/home/n/{name}"), File, b"SESAME\n");
+        d.shell.try_his(&format!("cat 'n/{name}' > m/x.txt"), Trial::Does);
+        d.settle();
+        assert_eq!(d.world.has("/home/m/x.txt"), hears, "{name}: {}", d.last());
+    }
+}

@@ -1153,7 +1153,8 @@ impl Shell {
         self.port.borrow_mut().steered = None;
         let (follow, unasked) = {
             let mut port = self.port.borrow_mut();
-            let guard = core::mem::take(&mut port.unasked).then(|| Rc::new(Guard::works(&port)));
+            let sure = port.sure.take();
+            let guard = if core::mem::take(&mut port.unasked) { Some(Rc::new(Guard::works(&port))) } else { sure };
             port.had_key = port.reads_key || job.guard.as_ref().is_some_and(|g| g.heard.get());
             port.shows_key |= port.had_key;
             (core::mem::take(&mut port.follow), guard)

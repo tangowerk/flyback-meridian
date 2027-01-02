@@ -392,7 +392,7 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         // At the prompt it only counts for its line.
         s.turned = None;
     }
-    let _back = ctx.guard.clone().map(|guard| Back { was: state.borrow().clone(), state: state.clone(), guard });
+    let _back = ctx.guard.clone().filter(|g| !g.is_sure()).map(|guard| Back { was: state.borrow().clone(), state: state.clone(), guard });
     let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks, asked: false, depth: 0, guard: ctx.guard };
     run(env, Rc::new(list)).await;
     Ok(())
@@ -1778,6 +1778,9 @@ impl Stream for Told {
 
 async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
     looks(env, &mut words)?;
+    // After a yes such a command keeps its own lists as it likes.
+    let free = (out.is_none() && env.guard.as_ref().is_some_and(|g| g.is_sure()) && crate::deed::has_own(&words[0].text)).then(|| Env { guard: None, ..env.clone() });
+    let env = free.as_ref().unwrap_or(env);
     env.guard.iter().for_each(|g| g.next());
     let purse = env.state.borrow().purse.clone();
     let args = |words: &[parse::Word]| words[1..].iter().map(|w| w.text.clone()).collect::<Vec<_>>();
