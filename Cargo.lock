@@ -778,6 +778,7 @@ dependencies = [
  "embedded-sdmmc",
  "flyback-emu",
  "flyback-files",
+ "flyback-pc",
  "flyback-storage",
  "flyback-systems",
 ]

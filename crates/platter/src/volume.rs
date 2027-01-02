@@ -1,6 +1,6 @@
 //! What is in a partition.
 
-use crate::{Bits, Medium, Res, block, exfat::{self, Exfat}, fat::{self, Fat}, read};
+use crate::{Bits, Medium, Res, amiga, block, exfat::{self, Exfat}, fat::{self, Fat}, image, read};
 use alloc::string::String;
 
 /// Blocks of a root folder that are looked at for the name.
@@ -103,6 +103,10 @@ pub async fn volume(m: &impl Medium, from: u64, len: u64, counts: bool) -> Res<V
         v.why = "its first block can't be read".into();
         return Ok(v);
     };
+    // Most of its images have no table, and only count whole tracks then.
+    if amiga::is_volume(&first) && let Some(found) = image::partition(m, from, if from == 0 { amiga::whole(len) } else { len }).await? {
+        return Ok(Volume { bytes: v.bytes, ..found });
+    }
     match (Exfat::read(&first, len), Fat::read(&first, len)) {
         (Some(Ok(x)), _) => {
             (v.kind, v.serial, v.cluster, v.clusters) = ("exFAT", x.serial, x.per_cluster * 512, x.clusters);

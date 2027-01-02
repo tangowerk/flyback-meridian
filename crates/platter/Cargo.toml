@@ -13,4 +13,5 @@ flyback-storage = { path = "../storage" }
 embedded-sdmmc = { version = "0.10", default-features = false }
 flyback-emu = { path = "../emu" }
 flyback-files = { path = "../files" }
+flyback-pc = { path = "../pc" }
 flyback-systems = { path = "../systems" }

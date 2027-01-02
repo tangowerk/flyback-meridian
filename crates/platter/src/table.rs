@@ -3,7 +3,7 @@
 //! Only an MBR is changed here, and of it only the four places in block 0. That is one block, and a disk has it as it was or as it is to be, whenever the power
 //! goes. So whatever a change has to write elsewhere is written and stored first.
 
-use crate::{Block, Medium, Res, block, crc, exfat, fat, long, put, quad, read, words};
+use crate::{Block, Medium, Res, amiga::{self, Rigid}, block, change::Form, crc, dos, exfat, fat, long, put, quad, read, words};
 use alloc::{format, string::String, vec::Vec};
 
 /// Partitions of one disk, and links from one logical partition to the next.
@@ -22,6 +22,8 @@ pub enum Sort {
     None,
     Mbr,
     Gpt,
+    /// That of an Amiga. Its partitions count in the order of their list.
+    Rigid,
     /// Nothing that is known: a new disk, or one of another computer.
     Empty,
 }
@@ -55,6 +57,9 @@ pub struct Table {
     /// Where the chain of logical ones is, if there is one.
     pub extended: Option<(u64, u64)>,
     pub(crate) first: Block,
+    pub(crate) rigid: Option<Rigid>,
+    /// See `Medium::is_image`.
+    pub(crate) is_image: bool,
 }
 
 impl Table {
@@ -62,7 +67,7 @@ impl Table {
         let blocks = m.blocks();
         let first = block(m, 0).await?;
         let whole = Part { from: 0, len: blocks, ..Part::default() };
-        let mut table = Self { sort: Sort::Empty, parts: Vec::new(), doubt: None, blocks, extended: None, first };
+        let mut table = Self { sort: Sort::Empty, parts: Vec::new(), doubt: None, blocks, extended: None, first, rigid: None, is_image: m.is_image() };
         // Its program may look like a table, so the file system is asked first.
         if matches!(fat::Fat::read(&first, blocks), Some(Ok(_))) || matches!(exfat::Exfat::read(&first, blocks), Some(Ok(_))) {
             (table.sort, table.parts) = (Sort::None, [whole].into());
@@ -71,6 +76,12 @@ impl Table {
         let kinds = (0..4).map(|i| first[450 + i * 16]);
         let is_table = first[510..] == [0x55, 0xAA] && (0..4).all(|i| matches!(first[446 + i * 16], 0 | 0x80));
         if !is_table {
+            if amiga::is_volume(&first) {
+                (table.sort, table.parts) = (Sort::None, [whole].into());
+            } else if let Some(rigid) = amiga::table(m).await? {
+                (table.sort, table.parts, table.rigid) = (Sort::Rigid, amiga::parts(&rigid), Some(rigid));
+                table.look();
+            }
             return Ok(table);
         }
         if kinds.clone().any(|k| k == 0xEE) {
@@ -87,13 +98,67 @@ impl Table {
             table.doubt = Some("a change was cut off: part finish goes on with it");
             return Ok(table);
         }
-        table.parts.sort_by_key(|p| p.from);
-        if table.parts.windows(2).any(|p| p[1].from < p[0].end()) || table.parts.iter().any(|p| p.from == 0) {
-            table.doubt = Some("its partitions overlap");
-        } else if table.parts.iter().any(|p| p.from.checked_add(p.len).is_none_or(|end| end > blocks)) {
-            table.doubt = Some("a partition is larger than the disk");
-        }
+        table.look();
         Ok(table)
+    }
+
+    /// Puts them in order, and sees whether that can be.
+    fn look(&mut self) {
+        self.parts.sort_by_key(|p| p.from);
+        if self.parts.windows(2).any(|p| p[1].from < p[0].end()) || self.parts.iter().any(|p| p.from == 0 || p.len == 0) {
+            self.doubt = Some("its partitions overlap");
+        } else if self.parts.iter().any(|p| p.from.checked_add(p.len).is_none_or(|end| end > self.blocks)) {
+            self.doubt = Some("a partition is larger than the disk");
+        }
+    }
+
+    /// A new one for an image, without partitions: an Amiga's or a PC's. It isn't there before `store`.
+    pub fn blank(m: &impl Medium, amiga: bool, serial: u32) -> Res<Self> {
+        let blocks = m.blocks();
+        let rigid = if amiga { Some(amiga::blank(blocks)?) } else { None };
+        let first = if amiga { [0; crate::BLOCK] } else { dos::blank(serial) };
+        Ok(Self { sort: if amiga { Sort::Rigid } else { Sort::Mbr }, parts: Vec::new(), doubt: None, blocks, extended: None, first, rigid, is_image: m.is_image() })
+    }
+
+    /// A blank one takes the place of whatever was there.
+    pub async fn store(&self, m: &impl Medium) -> Res<()> {
+        if let Some(rigid) = &self.rigid {
+            return rigid.store(m).await;
+        }
+        m.write(0, alloc::vec![0; 16 * crate::BLOCK]).await?;
+        m.store().await?;
+        m.write(0, self.first.to_vec()).await?;
+        m.store().await
+    }
+
+    /// Partitions begin and end at such places, and not before the second.
+    fn steps(&self) -> (u64, u64) {
+        match &self.rigid {
+            Some(rigid) => (rigid.cylinder.max(1), rigid.room.0),
+            _ if self.is_image => (dos::CYLINDER, dos::TRACK),
+            _ => (ALIGN, ALIGN),
+        }
+    }
+
+    /// Up to where they may go.
+    fn end(&self) -> u64 {
+        match &self.rigid {
+            Some(rigid) => rigid.room.1,
+            _ if self.is_image => self.blocks.min(u32::MAX as u64) / dos::CYLINDER * dos::CYLINDER,
+            _ => self.blocks.saturating_sub(END).min(if self.sort == Sort::Mbr { u32::MAX as u64 } else { u64::MAX }),
+        }
+    }
+
+    /// The length of a partition from here on that is as large as this, or a little smaller, and ends where one may end.
+    pub fn round(&self, from: u64, len: u64) -> u64 {
+        let step = self.steps().0;
+        // On a disk it is the length that counts: others may have begun it anywhere.
+        if step == ALIGN { len / ALIGN * ALIGN } else { (from.saturating_add(len) / step * step).saturating_sub(from) }
+    }
+
+    /// The smallest step for a length.
+    pub fn step(&self) -> u64 {
+        self.steps().0
     }
 
     fn entry(b: &Block, i: usize) -> (u8, u64, u64) {
@@ -174,27 +239,28 @@ impl Table {
 
     /// Where nothing is, aligned, and worth it: from and length.
     pub fn gaps(&self) -> Vec<(u64, u64)> {
-        if !matches!(self.sort, Sort::Mbr | Sort::Gpt) {
+        if !matches!(self.sort, Sort::Mbr | Sort::Gpt | Sort::Rigid) {
             return Vec::new();
         }
         let mut taken: Vec<(u64, u64)> = self.parts.iter().map(|p| (p.from, p.end())).chain(self.extended.map(|(from, len)| (from, from + len))).collect();
-        let end = self.blocks.saturating_sub(END).min(if self.sort == Sort::Mbr { u32::MAX as u64 } else { u64::MAX });
+        let ((step, first), end) = (self.steps(), self.end());
         taken.push((end, end));
         taken.sort();
-        let (mut at, mut all) = (ALIGN, Vec::new());
+        let (mut at, mut all) = (first, Vec::new());
         for (from, to) in taken {
-            let len = (from.min(end) / ALIGN * ALIGN).saturating_sub(at);
-            if len >= ALIGN {
+            let len = (from.min(end) / step * step).saturating_sub(at);
+            if len >= step / 2 {
                 all.push((at, len));
             }
-            at = at.max(to.next_multiple_of(ALIGN));
+            at = at.max(to.checked_next_multiple_of(step).unwrap_or(u64::MAX));
         }
         all
     }
 
     /// How far this one could go on behind its end.
     pub fn reach(&self, part: &Part) -> u64 {
-        let end = self.blocks.saturating_sub(END).min(u32::MAX as u64) / ALIGN * ALIGN;
+        let step = self.steps().0;
+        let end = self.end().min(u32::MAX as u64) / step * step;
         let next = self.parts.iter().map(|p| p.from).chain(self.extended.map(|e| e.0)).filter(|from| *from >= part.end()).min();
         next.unwrap_or(end).max(part.end()) - part.from
     }
@@ -203,10 +269,19 @@ impl Table {
     pub fn may_change(&self) -> Res<()> {
         match (self.sort, self.doubt) {
             (_, Some(why)) => Err(format!("{why}: it stays as it is")),
-            (Sort::Mbr, _) => Ok(()),
+            (Sort::Mbr | Sort::Rigid, _) => Ok(()),
             (Sort::Gpt, _) => Err("its table is a GPT, which can only be read here. format makes the whole disk new, with an MBR".into()),
             (Sort::None, _) => Err("it has no table: one file system has all of the disk".into()),
             (Sort::Empty, _) => Err("there is no table on it: format makes the whole disk new".into()),
+        }
+    }
+
+    /// Why it can't have such a file system, if so.
+    pub fn may_have(&self, form: Form) -> Res<()> {
+        match (self.sort == Sort::Rigid, form.is_amiga()) {
+            (true, false) => Err("its table is an Amiga's, with OFS or FFS".into()),
+            (false, true) => Err("its table is a PC's, with FAT16, FAT32 or exFAT".into()),
+            _ => Ok(()),
         }
     }
 
@@ -227,6 +302,9 @@ impl Table {
     /// Block 0 with another entry at this number, `None`: with none.
     pub fn with(&self, number: u32, new: Option<&Part>) -> Res<Block> {
         self.may_change()?;
+        if self.sort != Sort::Mbr {
+            return Err("only an MBR can be changed like this".into());
+        }
         let i = number.checked_sub(1).filter(|i| *i < 4).ok_or("one of the logical partitions: these can only be read here")? as usize;
         let at = 446 + i * 16;
         let mut b = self.first;
@@ -235,8 +313,12 @@ impl Table {
         if let Some(p) = new {
             let (from, len) = (u32::try_from(p.from).ok(), u32::try_from(p.len).ok());
             let (Some(from), Some(len)) = (from, len) else { return Err("an MBR only knows the first 2 TB".into()) };
-            // Places in cylinders and heads, which nobody has used for decades, say that they can't tell.
-            put(&mut b, at, &[if p.starts { was | 0x80 } else { 0 }, 0xFE, 0xFF, 0xFF, p.kind, 0xFE, 0xFF, 0xFF]);
+            // Places in cylinders and heads, which only an old DOS has a use for, say that they can't tell, but in an image.
+            let place = |block: u64| if self.is_image { dos::place(block) } else { dos::FAR };
+            put(&mut b, at, &[if p.starts { was | 0x80 } else { 0 }]);
+            put(&mut b, at + 1, &place(p.from));
+            put(&mut b, at + 4, &[p.kind]);
+            put(&mut b, at + 5, &place(p.end() - 1));
             put(&mut b, at + 8, &from.to_le_bytes());
             put(&mut b, at + 12, &len.to_le_bytes());
         }

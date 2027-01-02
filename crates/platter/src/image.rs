@@ -1,12 +1,11 @@
 //! Images of the computers that Flyback emulates: disks of a C64, of an Amiga and of an old Mac. Only looked at. Those of a PC or an Atari ST have FAT, and a hard
 //! disk's table is found by `Table`.
 
-use crate::{Medium, Res, big, block, read, volume::Volume, words};
+use crate::{Medium, Res, amiga::{self, Rigid, is_right}, big, block, read, volume::Volume, words};
 use alloc::{format, string::String, vec::Vec};
 
-/// Partitions of an Amiga's hard disk, and blocks that are looked at for its first one.
-const PARTITIONS: usize = 32;
-const FIRST: u64 = 16;
+/// Blocks that are looked at first.
+const FIRST: u64 = 3;
 
 /// A volume in an image, and what the computer calls its place: `DH0`; empty: all of it.
 pub struct Found {
@@ -23,17 +22,17 @@ pub async fn look(m: &impl Medium, size: u64) -> Res<Vec<Found>> {
     }
     for at in 0..FIRST.min(m.blocks()) {
         let b = block(m, at).await?;
-        if b[..4] == *b"RDSK" && is_right(&b) {
-            return rigid(m, &b).await;
-        }
-        if at == 0 && b[..3] == *b"DOS" && b[3] < 8 {
-            return Ok(amiga(m, 0, m.blocks(), 1, 2).await?.map_or(Vec::new(), whole));
+        if at == 0 && amiga::is_volume(&b) {
+            return Ok(self::amiga(m, 0, amiga::whole(m.blocks()), 1, 2).await?.map_or(Vec::new(), whole));
         }
         if at == 2 && b[..2] == *b"BD" {
             return Ok(whole(mac(&b, size)));
         }
     }
-    Ok(Vec::new())
+    match amiga::table(m).await? {
+        Some(table) => rigid(m, table).await,
+        None => Ok(Vec::new()),
+    }
 }
 
 /// The letters of a C64 as those of everybody else.
@@ -80,11 +79,6 @@ async fn commodore(m: &impl Medium, size: u64) -> Res<Option<Volume>> {
         }
     };
     Ok(Some(Volume { kind, label: words(b[name..name + 16].iter().map(|b| petscii(*b))), bytes: size, cluster: 256, clusters: blocks, free: Some(free as u64 * 256), ..Volume::default() }))
-}
-
-/// All numbers of a block of AmigaDOS together are 0.
-fn is_right(b: &[u8]) -> bool {
-    b.as_chunks::<4>().0.iter().fold(0u32, |sum, w| sum.wrapping_add(u32::from_be_bytes(*w))) == 0
 }
 
 const fn dos(kind: u8) -> &'static str {
@@ -152,32 +146,33 @@ async fn amiga(m: &impl Medium, from: u64, len: u64, each: u64, reserved: u64) -
 }
 
 /// A hard disk with a table of its own.
-async fn rigid(m: &impl Medium, first: &[u8]) -> Res<Vec<Found>> {
-    let (mut at, mut all) = (big(first, 28), Vec::new());
-    while at != u32::MAX && all.len() < PARTITIONS && (at as u64) < m.blocks() {
-        let b = block(m, at as u64).await?;
-        if b[..4] != *b"PART" || !is_right(&b) {
-            break;
-        }
-        let n = (b[36] as usize).min(31);
-        let place = words(b[37..][..n].iter().map(|b| *b as char));
-        // How a DosEnvec has them, each 4 bytes.
-        let word = |i: usize| big(&b, 128 + i * 4) as u64;
-        let (each, heads, per_track, reserved, low, high, kind) = (word(1) / 128 * word(4).max(1), word(3), word(5), word(6), word(9), word(10), word(16) as u32);
-        let cylinder = heads.saturating_mul(per_track);
-        let (from, len) = (low.saturating_mul(cylinder), (high + 1).saturating_sub(low).saturating_mul(cylinder));
+async fn rigid(m: &impl Medium, table: Rigid) -> Res<Vec<Found>> {
+    let mut all = Vec::new();
+    for p in table.parts {
+        let (from, len) = (p.from, p.len);
         let volume = if len == 0 || from.checked_add(len).is_none_or(|end| end > m.blocks()) {
             Volume { bytes: len.saturating_mul(512), why: "it is larger than the disk".into(), ..Volume::default() }
         } else {
-            match amiga(m, from, len, each.max(1), reserved.min(len)).await? {
+            match amiga(m, from, len, p.each, p.reserved.min(len)).await? {
                 Some(v) => v,
-                None => Volume { bytes: len * 512, kind: if kind.to_be_bytes()[..3] == *b"PFS" || kind.to_be_bytes()[..3] == *b"PDS" { "Amiga PFS" } else if kind.to_be_bytes()[..3] == *b"SFS" { "Amiga SFS" } else { "" }, ..Volume::default() },
+                None => Volume { bytes: len * 512, kind: match &p.kind.to_be_bytes()[..3] { b"PFS" | b"PDS" => "Amiga PFS", b"SFS" => "Amiga SFS", _ => "" }, ..Volume::default() },
             }
         };
-        all.push(Found { place: if place.is_empty() { format!("{}", all.len() + 1) } else { place }, from, volume });
-        at = big(&b, 16);
+        all.push(Found { place: if p.name.is_empty() { format!("{}", all.len() + 1) } else { p.name }, from, volume });
     }
     Ok(all)
+}
+
+/// A volume of an Amiga in a partition, whatever the table says of its blocks.
+pub(crate) async fn partition(m: &impl Medium, from: u64, len: u64) -> Res<Option<Volume>> {
+    let mut first = None;
+    for each in [1, 2, 4, 8, 16] {
+        match amiga(m, from, len, each, 2).await? {
+            Some(v) if v.label.is_empty() && v.free.is_none() => _ = first.get_or_insert(v),
+            found => return Ok(found),
+        }
+    }
+    Ok(first)
 }
 
 fn mac(b: &[u8], size: u64) -> Volume {

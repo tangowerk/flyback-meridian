@@ -9,10 +9,12 @@
 
 extern crate alloc;
 
+pub mod amiga;
 pub mod areas;
 pub mod bits;
 pub mod change;
 pub mod check;
+pub mod dos;
 pub mod exfat;
 pub mod fat;
 pub mod image;
@@ -39,6 +41,10 @@ pub type Block = [u8; BLOCK];
 /// Blocks of 512 bytes. A fault is words for a person.
 pub trait Medium {
     fn blocks(&self) -> u64;
+    /// The image of a hard disk, for an emulated computer: a PC's partitions begin and end at cylinders then, as an old DOS wants it, see `dos`.
+    fn is_image(&self) -> bool {
+        false
+    }
     /// `count` of them, 1 to `MOST`.
     fn read(&self, at: u64, count: u32) -> impl Future<Output = Res<Vec<u8>>>;
     /// Whole blocks, at most `MOST`.

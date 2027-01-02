@@ -37,13 +37,15 @@ pub struct Disk {
     /// After so many blocks the power goes.
     pub left: Cell<usize>,
     pub written: Cell<usize>,
+    /// Partitions in it are for an old PC.
+    pub is_image: Cell<bool>,
     /// All of it, `None`: what came before was stored.
     pub log: RefCell<Vec<Option<Written>>>,
 }
 
 impl Disk {
     pub fn new(base: Vec<u8>) -> Self {
-        Self { base: Rc::new(base), there: RefCell::default(), cache: RefCell::default(), left: Cell::new(usize::MAX), written: Cell::new(0), log: RefCell::default() }
+        Self { base: Rc::new(base), there: RefCell::default(), cache: RefCell::default(), left: Cell::new(usize::MAX), written: Cell::new(0), is_image: Cell::new(false), log: RefCell::default() }
     }
 
     /// The power comes back. `keep`: which of the blocks that weren't stored are there.
@@ -82,6 +84,10 @@ impl Disk {
 impl Medium for Disk {
     fn blocks(&self) -> u64 {
         (self.base.len() / BLOCK) as u64
+    }
+
+    fn is_image(&self) -> bool {
+        self.is_image.get()
     }
 
     async fn read(&self, at: u64, count: u32) -> Res<Vec<u8>> {
