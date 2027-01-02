@@ -1217,6 +1217,11 @@ pub fn is_quoted(quoted: bool, letters: impl IntoIterator<Item = (char, bool)>) 
 /// Its letters. A value or what another command says stands there as a sign that no word has. Such a word only counts as quoted if it stays one word, and no option,
 /// whatever comes out of it.
 pub fn said(word: &Word) -> crate::parse::Word {
+    said_with(word, None)
+}
+
+/// `home`: what `$HOME` is, if that is known. It has neither blanks nor signs that stand for others.
+pub fn said_with(word: &Word, home: Option<&str>) -> crate::parse::Word {
     let (mut text, mut any, mut is_bare, mut is_wild) = (String::new(), false, false, false);
     let mut letters = Vec::new();
     for piece in word {
@@ -1226,6 +1231,11 @@ pub fn said(word: &Word) -> crate::parse::Word {
                 any |= quoted;
                 is_wild |= !quoted && some.contains(['*', '?', '[']);
                 letters.extend(some.chars().next().map(|c| (c, *quoted)));
+            }
+            Piece::Value { name, how: How::Plain, quoted } if name == "HOME" && let Some(home) = home => {
+                text += home;
+                any |= quoted;
+                letters.extend(home.chars().next().map(|c| (c, *quoted)));
             }
             Piece::Run { quoted, .. } | Piece::Math { quoted, .. } | Piece::Value { quoted, .. } => {
                 text.push(UNKNOWN);

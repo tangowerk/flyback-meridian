@@ -121,11 +121,12 @@ Flyback decides this, and not Stan:
 - what deletes, overwrites or moves onto something that is there; `!` says what would be lost, and *No* is the first button
 - formatting, restarting, switching off, installing, keys and pairing. Keys, pairing, the network, permissions and his own setup he doesn't even propose while he does something for you, unless you have asked for that
 - programs that talk with other computers, and what runs by itself at a start, such as `autoexec.sh`
+- more lines behind a script of yours, a name that means something else until now (`dir.sh`, `ll.sh`, a script called like a game) and the lists that Flyback goes by, such as `sources.txt` and `dial.txt`
 - scripts that do more than look, calculate, wait, ask you something, make folders and write new files; Flyback reads them first. One that never ends you stop with Escape
-- a name that only comes out when the line runs (`$x`, `$(...)`, `/home/b*n`), where it says what to do or where something goes
+- a name that only comes out when the line runs (`$x`, `$(...)`, `/home/b*n`), where it says what to do or where something goes. If its beginning is known (`mkdir "disk$i"`, `cp a.txt "new/$f"`) it is looked at while it runs
 - everything it doesn't know
 
-A text that he has read may have been written by somebody who wants something from him. So once he has looked into a file or seen what a script or an app printed, Flyback also asks before something is copied to a stick or a drive in the network, before an app or a script starts, and before a new command is put into `/home/bin`. This ends with your next question.
+A text that he has read may have been written by somebody who wants something from him. So once he has looked into a file or seen what a script or an app printed, Flyback also asks before something is copied to a stick or a drive in the network, before an app starts or a script that does more than look and make new files, and before a new command is put into `/home/bin`. This ends with your next question.
 
 *No* ends the task.
 
@@ -134,7 +135,10 @@ What runs without a question is watched while it runs, whatever the line looked 
 - what starts by itself (`/home/autoexec.sh`, `/home/bin`), and Flyback's own files: `/apps`, `/system`, `/roms`, and what the Pi starts from
 - replacing or deleting a file that was there before, and moving one to `/tmp`, where it is gone with the power
 - sticks and drives in the network, once he has read something that isn't from you
+- whatever would only harm later: more lines behind a script of yours or in one of the lists, a file under whose name you start something else, and a script where he has moved yours away
 - keys and passwords under another name. If a line has read one you see what it says, and he doesn't
+
+What short names and functions mean and where programs are looked for (`PATH`, `IFS`, `HOME`) is after such a line as it was before.
 
 While he only looks at something, nothing at all can change.
 

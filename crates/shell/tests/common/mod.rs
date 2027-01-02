@@ -768,7 +768,8 @@ impl World for Fake {
         no_disk(path)?;
         self.node(path)?;
         // What was only half written is no loss.
-        assert!(self.sticks.is_empty() || path.ends_with(".new~") || self.unstored.iter().all(|p| p == path || p.ends_with(".new~")), "{path} goes before {:?} is stored", self.unstored);
+        let is_half = |p: &str| p.ends_with('~') && p.contains(".new");
+        assert!(self.sticks.is_empty() || is_half(path) || self.unstored.iter().all(|p| p == path || is_half(p)), "{path} goes before {:?} is stored", self.unstored);
         if !self.inside(path).is_empty() {
             return Poll::Ready(Err(Fault::NotEmpty));
         }

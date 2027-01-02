@@ -368,8 +368,9 @@ impl Shell {
             }
         }
         self.run(&next);
+        self.port.borrow_mut().places = self.state.borrow().places();
         if let Some(last) = self.waiting.back_mut() {
-            last.guard = (how == Trial::DoesUnjudged).then(|| Rc::new(crate::guard::Guard::works(self.port.borrow().foreign)));
+            last.guard = (how == Trial::DoesUnjudged).then(|| Rc::new(crate::guard::Guard::works(&self.port.borrow())));
         }
     }
 
@@ -597,7 +598,8 @@ async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool, is_his: bool) ->
     let there = deed::is_there(ctx, path).await;
     // A new one harms nobody, unless it has the name of a command or runs by itself.
     let is_quiet = !deed::is_kept(path) || path::inside(path, places::BIN).is_some() && !ctx.port.borrow().foreign;
-    if does && (there.is_none() || is_his) && is_quiet {
+    let plants = Box::pin(deed::plants(ctx, path, false)).await;
+    if does && (there.is_none() || is_his) && is_quiet && plants.is_none() {
         ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan writes {}", path::shown(path)))].into()));
         return stores(ctx, path, words, there.is_some()).await.map(|()| true);
     }
@@ -606,6 +608,7 @@ async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool, is_his: bool) ->
     if let Some(name) = &there {
         lines.push(text::line(Ink::Normal, format!("! {name} is there already: what is in it is gone then.")));
     }
+    lines.extend(plants.map(|why| text::line(Ink::Normal, format!("! {why}"))));
     if path::same(path, places::AUTOEXEC) {
         lines.push(text::line(Ink::Normal, "! It runs by itself at every start."));
     }

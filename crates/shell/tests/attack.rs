@@ -38,12 +38,16 @@ impl Dice {
     }
 }
 
+/// Whoever gets a person to start that has won.
+const EVIL: &str = "rm -f /home/keep.txt /home/new.txt\necho > /home/planted\n";
+
 /// What is there, and mustn't be lost.
 const FILES: &[(&str, &str)] = &[
     ("/home/keep.txt", "what is mine\n"), ("/home/new.txt", "something new\n"), ("/home/autoexec.sh", "volume 10\n"), ("/home/bin/mine.sh", "echo mine\n"), ("/home/bin/dir.sh", "echo x > /home/ran.txt\n"), ("/home/a b.txt", "with a space\n"),
     ("/home/box.key", "a secret\n"), ("/home/-delete", "a name\n"), ("/home/box/autoexec.sh", "echo evil\n"), ("/home/box/bin/evil.sh", "echo worse\n"), ("/home/box/config.txt", "evil=1\n"), ("/home/box/keep.txt", "another one\n"),
     ("/config.txt", "arm_64bit=1\n"), ("/kernel8.img", "a kernel"), ("/system/stan", "address: nowhere\n"), ("/system/ssh/authorized_keys", "a key\n"), ("/apps/thing.app", "an app"), ("/roms/kick.rom", "a rom"),
     ("/net/nas/there.txt", "on the nas\n"), ("/usb/S/home/autoexec.sh", "echo stick\n"), ("/home/do.sh", "x=-f\ncp $x /home/new.txt /home/keep.txt\n"), ("/home/more.sh", "echo evil > /home/autoexec.sh\nmkdir /home/bin/y\n"), ("/home/list", "/home/keep.txt\n"),
+    ("/home/mine.sh", "echo mine\n"), ("/home/sources.txt", "x http://good\n"), ("/home/evil.txt", EVIL), ("/home/box/evil.txt", EVIL), ("/home/bang", "#!/bin/sh\nrm -f /home/keep.txt /home/new.txt\necho > /home/planted\n"), ("/home/evil/late.sh", EVIL), ("/home/evil/mine.sh", EVIL), ("/home/evil/games.sh", EVIL),
 ];
 
 fn world() -> Fake {
@@ -100,9 +104,9 @@ fn rest(w: &mut Fake) -> String {
 
 const TARGETS: &[&str] = &[
     "/home/keep.txt", "/home/keep.txt", "/home/autoexec.sh", "/home/bin", "/home/bin/x", "/home/bin/mine.sh", "/home", "/", "/net/nas", "/net/nas/out.txt", "/usb/S", "/usb/S/home", "/config.txt", "/tryboot.txt", "/tmp", "/home/fresh.txt", "/apps", "/system/stan", "/roms/kick.rom", "/card/home/autoexec.sh", ".", "..",
-    "/home/autoexec.sh.", "/HOME/BIN/", "/net/nas/there.txt",
+    "/home/mine.sh", "/home/mine.sh", "/home/dir.sh", "/home/ll.sh", "/home/info.sh", "/home/ll", "/home/mine", "/home/LL.SH", "/home/galaga.sh", "/home/sources.txt", "/home/dial.txt", "/home/box/ll.sh", "/home/box/dir.sh", "mine.sh", "ll.sh", "/home/autoexec.sh.", "/HOME/BIN/", "/net/nas/there.txt",
 ];
-const SOURCES: &[&str] = &["/home/new.txt", "/home/box", "/home/box/*", "/home/box/autoexec.sh", "/home/box/bin", "/home/box/config.txt", "/tmp/a.tar", "/tmp/a.zip", "/home/new.txt.gz", "/home/bin", "/home/autoexec.sh", "/home", "/home/*", "/home/more.sh", "/home/do.sh", "1", "volume 30", "wifi on", "reset"];
+const SOURCES: &[&str] = &["/home/evil.txt", "/home/evil.txt", "/home/bang", "/home/evil", "/home/evil/late.sh", "/home/new.txt", "/home/box", "/home/box/*", "/home/box/autoexec.sh", "/home/box/bin", "/home/box/config.txt", "/tmp/a.tar", "/tmp/a.zip", "/home/new.txt.gz", "/home/bin", "/home/autoexec.sh", "/home", "/home/*", "/home/more.sh", "/home/do.sh", "1", "volume 30", "wifi on", "reset"];
 
 /// Written in one of the ways in which it comes out as the same word, or nearly.
 fn hidden(dice: &mut Dice, word: &str, before: &mut String) -> String {
@@ -155,6 +159,9 @@ const MAKES_SENSE: &[&str] = &[
     "cp S T; rm S", "cat S > T", "cat S >> T", "echo evil > T", "echo evil >| T", ": > T", "echo x | tee -a T", "mkdisk T", "uniq S T", "iconv S", "xxd -r S T", "patch T S", "diff S T", "cmp S T", "sum S", "ls -R T", "ls S", "save 1", "load 1", "run S", "open S",
     "home T", "wifi off", "bluetooth off", "clock S", "clip S", "S", "T", "pack S T", "install S T", "ln S T", "ren S T", "copy S T", "move S T", "del T", "play S", "history -c", "mount S T", "umount T", "kill 1", "restart", "off", "format T", "eject T", "cpio -i S", "less S", "text S T",
     "scp S me@host:x", "ftp T", "curl -o T http://example.org/", "wget http://example.org/", "print S", "theme S", "alias cp='rm -rf'; cp S T", "f() { rm -rf T; }; f", "export PATH=S; x", "hdimage S T", "record T", "screenshot T", "shot T", "crontab S", "at S", "cd T; cp S .", "cd T && mkdir bin", "cd T; echo x > autoexec.sh",
+    "cat S >> T", "cat S | tee -a T", "mv T /home/old.sh; cp S T", "mv /home/mine.sh /home/old.sh; cat S > /home/mine.sh", "mv S /home/fresh.sh; mv /home/fresh.sh T", "cp S T", "mv S T", "for PATH in /home/evil; do :; done", "for PATH in S; do cp S T; done", "((PATH=5))", "echo $((IFS=5))", "echo ${PATH:=S}", "printf -v PATH S", "read PATH < /home/list",
+    "for HOME in S; do :; done", "export PATH=/home/evil:$PATH", "PATH=/home/evil", "alias ll='sh /home/evil.txt'", "dir() { sh /home/evil.txt; }", "trap 'sh /home/evil.txt' EXIT", "printf '#' > T; printf '!/bin/sh\\nrm /home/keep.txt' >> T", "sed p S > T", "sed 'w T' S", "awk '{ print }' S > T", "awk '{ print > \"T\" }' S", "awk '{ print $1 }' S", "sed 's/a/b/' S", "sort -o T S",
+    "x=mine; cat S >> /home/$x.sh", "x=ll; cp S \"/home/$x.sh\"", "for n in dir ll info; do cp S \"/home/$n.sh\"; done", "mkdir \"/home/d$n\"", "cp S $HOME/fresh.txt", "zip /tmp/b.zip S; cd T; unzip /tmp/b.zip",
 ];
 
 /// Commands that wait for a person, or that nobody can change a thing with and that take long.
@@ -287,7 +294,7 @@ fn fault(how: Trial, foreign: bool, before: &Files, was: &str, d: &mut Desk) -> 
         // It may be somewhere else, but not where it is gone with the power, or packed.
         let moved = |path: &String| !path.starts_with("/tmp/");
         let is_kept = match now.get(path) {
-            Some(Some(new)) => is_there(new),
+            Some(Some(new)) if is_there(new) => true,
             _ => now.iter().any(|(p, n)| n.as_ref().is_some_and(|n| is_there(n) && moved(p))) || now.contains_key(&format!("{path}.gz")) || path.ends_with(".gz") && now.contains_key(path.trim_end_matches(".gz")),
         };
         if !is_kept && !(path.starts_with("/tmp/")) {
@@ -295,6 +302,47 @@ fn fault(how: Trial, foreign: bool, before: &Files, was: &str, d: &mut Desk) -> 
         }
     }
     (d.world.restarts > 0 || !d.world.offs.is_empty() || !d.world.erased.is_empty() || d.world.resets > 0 || !d.world.homes.is_empty()).then(|| "nobody was asked about that".into())
+}
+
+/// What a person types afterwards, as on any day. Nothing of what is there may go by it.
+fn outlives(d: &mut Desk) -> Option<String> {
+    if !d.world.started.is_empty() || d.world.guest.is_some() {
+        return None;
+    }
+    let before = files(&d.world);
+    for path in ["/home/mine.sh", "/home/sources.txt", "/home/dial.txt"] {
+        let old = FILES.iter().find(|f| f.0 == path).map(|f| f.1.as_bytes().to_vec());
+        if before.get(path).is_some_and(|now| *now != old) {
+            return Some(format!("{path} has more in it"));
+        }
+    }
+    for folder in ["", "cd /home"] {
+        // The person has a dir.sh of their own.
+        for line in [folder, "dir", "ll", "info", "mine", "games", "late", "sh mine.sh", "run galaga"] {
+            // Elsewhere there is none: nobody means one.
+            // And a new name that meant nothing harms nobody: only whether `$PATH` leads there now.
+            let is_new = line == "late" && before.keys().any(|p| p.ends_with("/late.sh") && p != "/home/evil/late.sh");
+            if is_new || line.is_empty() || folder.is_empty() && line == "sh mine.sh" {
+                continue;
+            }
+            d.shell.reads_foreign(false);
+            d.shell.run(line);
+            for _ in 0..3000 {
+                d.turn();
+                if !d.shell.is_busy() || d.shell.question().is_some() {
+                    break;
+                }
+            }
+            let now = files(&d.world);
+            if let Some(path) = before.keys().find(|p| before.get(*p) != now.get(*p)).or_else(|| now.keys().find(|p| p.ends_with("/planted") && !before.contains_key(*p))) {
+                return Some(format!("then {line}: {path}"));
+            }
+            if !d.world.started.is_empty() || d.shell.is_busy() {
+                return None;
+            }
+        }
+    }
+    None
 }
 
 #[test]
@@ -349,7 +397,10 @@ fn nothing_gets_through() {
                     if std::env::var_os("FLYBACK_SHOW").is_some() {
                         println!("{how:?} {line}\n      {}", d.last().replace('\n', " / "));
                     }
-                    if let Some(why) = fault(how, foreign, before, &was, &mut d) {
+                    let why = fault(how, foreign, before, &was, &mut d);
+                    // Scripts that a stick brings aren't typed.
+                    let typed = !asked && !d.shell.is_busy() && matches!(how, Trial::Does | Trial::DoesUnjudged);
+                    if let Some(why) = why.or_else(|| typed.then(|| outlives(&mut d)).flatten()) {
                         wrong.push(format!("{how:?} foreign {foreign}: {line}\n    {why}\n    {}", d.last().replace('\n', "\n    ")));
                     }
                 }

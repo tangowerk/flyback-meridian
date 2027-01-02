@@ -1152,7 +1152,7 @@ impl Shell {
         self.port.borrow_mut().steered = None;
         let (follow, unasked) = {
             let mut port = self.port.borrow_mut();
-            let guard = core::mem::take(&mut port.unasked).then(|| Rc::new(Guard::works(port.foreign)));
+            let guard = core::mem::take(&mut port.unasked).then(|| Rc::new(Guard::works(&port)));
             port.had_key = job.guard.as_ref().is_some_and(|g| g.heard.get());
             (core::mem::take(&mut port.follow), guard)
         };
@@ -1295,9 +1295,9 @@ impl Shell {
         let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
         if stan::is_his(&next.line) {
             let last = stan::last(self.transcript());
-            let own = self.state.borrow().names();
+            let (own, places) = { let s = self.state.borrow(); (s.names(), s.places()) };
             let mut port = self.port.borrow_mut();
-            (port.last, port.last_failed, port.own) = (last, self.status.code != 0, own);
+            (port.last, port.last_failed, port.own, port.places) = (last, self.status.code != 0, own, places);
         }
         self.answers.is_careful = self.port.borrow().his.contains(&next.line);
         let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };

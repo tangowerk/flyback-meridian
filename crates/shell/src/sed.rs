@@ -434,6 +434,11 @@ fn parse(script: &str, extended: bool) -> Res<(Vec<Command>, Vec<String>)> {
     Ok((all, p.files))
 }
 
+/// Whether it writes no file. What it says goes to the next one.
+pub fn only_speaks(script: &str, extended: bool) -> bool {
+    parse(script, extended).is_ok_and(|(_, files)| files.is_empty())
+}
+
 pub struct Sed {
     ctx: Ctx,
     texts: Texts,

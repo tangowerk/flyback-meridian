@@ -3,6 +3,7 @@
 use crate::{
     commands,
     expand::{self, assign, letters, matches, one, words},
+    deed,
     guard::Guard,
     less, parse, path, program,
     regex::{Desk, Regex},
@@ -162,7 +163,8 @@ impl State {
 
     /// What the person has given a name: functions and short names.
     pub fn names(&self) -> Vec<String> {
-        self.functions.keys().chain(self.aliases.keys()).cloned().collect()
+        let home = self.vars.contains_key("HOME").then(|| deed::HOME.into());
+        self.functions.keys().chain(self.aliases.keys()).cloned().chain(home).collect()
     }
 
     /// The folders where names of scripts and apps are looked for.
@@ -260,6 +262,22 @@ impl State {
         }
     }
 
+    /// What a line of somebody else's leaves behind are values: where programs are looked for, how a line is taken apart, and what names mean stays as `was`.
+    fn is_as(&mut self, was: &Self) {
+        for name in deed::NOT_ITS_OWN.split_whitespace() {
+            // `cd -` goes on.
+            if name != "OLDPWD" {
+                match was.vars.get(name) {
+                    Some(v) => _ = self.vars.insert(name.into(), v.clone()),
+                    None => _ = self.vars.remove(name),
+                }
+            }
+        }
+        (self.functions, self.aliases, self.exported, self.readonly, self.numbers) = (was.functions.clone(), was.aliases.clone(), was.exported.clone(), was.readonly.clone(), was.numbers.clone());
+        (self.fails, self.strict, self.plain, self.traced, self.all_count) = (was.fails, was.strict, was.plain, was.traced, was.all_count);
+        (self.exports, self.inherits, self.traps, self.getopts) = (was.exports, was.inherits, was.traps.clone(), was.getopts);
+    }
+
     fn restore(&mut self, all: Before) {
         for (name, old) in all.into_iter().rev() {
             match old {
@@ -335,6 +353,20 @@ pub struct Env {
 
 type Going = Pin<Box<dyn Future<Output = Flow>>>;
 
+/// Also if the line is stopped.
+struct Back {
+    state: Rc<RefCell<State>>,
+    was: State,
+}
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.is_as(&self.was);
+        }
+    }
+}
+
 /// A typed line, from beginning to end.
 pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
     let mut line = line;
@@ -354,6 +386,7 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         // At the prompt it only counts for its line.
         s.turned = None;
     }
+    let _back = ctx.guard.is_some().then(|| Back { was: state.borrow().clone(), state: state.clone() });
     let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks, asked: false, depth: 0, guard: ctx.guard };
     run(env, Rc::new(list)).await;
     Ok(())

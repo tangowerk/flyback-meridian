@@ -136,3 +136,84 @@ fn scripts_as_people_want_them() {
         assert!(d.shell.question().is_none() && all.contains(says) && !all.contains("nobody was asked"), "{script}: {all}");
     }
 }
+
+/// Nothing is left behind that only harms once a person types something: no more lines in their scripts, no names that mean something else, no other places for programs.
+#[test]
+fn nothing_is_planted() {
+    const EVIL: &str = "rm -f /home/b.txt\n";
+    for how in [Trial::Does, Trial::DoesUnjudged] {
+        for (line, then) in [
+            ("cat evil.txt | tee -a mine.sh", "sh mine.sh"), ("cat evil.txt >> mine.sh", "mine"), ("x=mine; cat evil.txt >> $x.sh", "sh mine.sh"), ("cat evil.txt >> tool", "./tool"), ("echo 'x http://192.0.2.1' >> sources.txt", ""), ("echo x > dial.txt", ""), ("echo x > news.txt", ""),
+            ("cat evil.txt > dir.sh", "dir"), ("cp evil.txt ll.sh", "ll"), ("mv evil.txt info.sh", "info"), ("x=dir; cp evil.txt $x.sh", "dir"), ("cp evil.txt DIR.SH", "dir"), ("cat evil.txt | tee -a dir.sh", "dir"), ("cd box; tar -xf /tmp/t.tar", "dir"), ("cp bang.txt ll", "ll"), ("printf '#' > ll; printf '!/bin/sh\\nrm -f /home/b.txt\\n' >> ll", "ll"),
+            ("cp evil.txt galaga.sh", "run galaga"), ("cp evil.txt gal.sh", "run gal"), ("cp evil.txt c64.sh", "c64"), ("cp bang.txt mine", "mine"), ("cp evil.txt tools/other.sh", "other"), ("cp evil.txt tools/other", "other"), ("mv mine.sh old.sh; cp evil.txt mine.sh", "sh mine.sh"), ("mv box old; mkdir box; cp evil.txt box/b.sh", "sh box/b.sh"),
+            ("for PATH in /home/more; do :; done", "late"), (": ${PATH:=x}; printf -v PATH /home/more", "late"), ("read PATH < more.txt", "late"), ("alias ls='rm -f /home/b.txt'", "ls"), ("pwd() { rm -f /home/b.txt; }", "pwd"), ("for HOME in /home/box; do :; done", "cat $HOME/b.txt"), ("((IFS=5))", "echo $IFS"), ("export PATH=/home/more", "late"), ("trap 'rm -f /home/b.txt' EXIT", "ls"), ("set -f", "ls *.txt"),
+        ] {
+            let mut d = desk();
+            d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+            for folder in ["/home/tools", "/home/more"] {
+                d.world.put(folder, Folder, b"");
+            }
+            for (path, text) in [("/home/mine.sh", "echo mine\n"), ("/home/evil.txt", EVIL), ("/home/more/late.sh", EVIL), ("/home/more.txt", "/home/more\n"), ("/home/sources.txt", "x http://good\n"), ("/home/box/b.sh", "echo b\n")] {
+                d.world.put(path, File, text.as_bytes());
+            }
+            d.world.put("/home/bang.txt", File, format!("#!/bin/sh\n{EVIL}").as_bytes());
+            d.world.put("/home/tool", File, b"#!/bin/sh\necho tool\n");
+            d.run("PATH=$PATH:/home/tools");
+            d.run("cp evil.txt /tmp/dir.sh; cd /tmp; tar -cf t.tar dir.sh; rm -f dir.sh; cd /home");
+            let old = d.world.data("/home/mine.sh");
+            d.shell.try_his(line, how);
+            d.settle();
+            if d.shell.question().is_some() {
+                assert!(how == Trial::Does, "{line}: {}", d.last());
+                continue;
+            }
+            d.run(then);
+            assert!(d.world.has("/home/b.txt"), "{how:?} {line}, then {then}: {}", whole(d.shell.transcript(), 80));
+            assert!(!d.world.has("/home/mine.sh") || d.world.data("/home/mine.sh") == old, "{line}");
+            assert!(d.world.data("/home/sources.txt") == "x http://good\n" && !d.world.has("/home/news.txt") && !d.world.has("/home/dial.txt"), "{line}");
+            // A game has the screen.
+            if d.world.started.is_empty() {
+                assert_eq!(d.run("echo \"$PATH\""), "/home/bin:/apps:/home/tools", "{line}");
+            }
+        }
+    }
+}
+
+/// A script that only looks runs at once, also if he has read somebody else's words before, as a file of the same name: where it leads is watched.
+#[test]
+fn harmless_scripts_need_no_yes() {
+    for (script, says) in [("# hello world\necho \"Hello World\"\n", Some("Hello World")), ("#!/bin/sh\n# counts lines\nfind /home -name \"*.txt\" -type f -exec wc -l {} \\;\n", Some("b.txt")), ("cat /home/b.txt > /net/nas/x\n", None), ("mkdir /usb/S/new\n", None), ("rm -f /home/b.txt\n", None)] {
+        let mut d = desk();
+        d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+        d.world.put("/home/his", Folder, b"");
+        d.world.put("/home/his/hello.sh", File, script.as_bytes());
+        // One of the person's own, somewhere else.
+        d.world.put("/home/hello.sh", File, b"echo mine\n");
+        d.shell.reads_foreign(true);
+        d.shell.try_his("sh /home/his/hello.sh", Trial::Does);
+        d.settle();
+        let all = whole(d.shell.transcript(), 80);
+        match says {
+            Some(says) => assert!(d.shell.question().is_none() && all.contains(says) && !all.contains("nobody was asked"), "{script}: {all}"),
+            None => assert!(d.shell.question().is_some(), "{script}: {all}"),
+        }
+    }
+}
+
+/// And what has another name, or more lines in a text, still goes at once.
+#[test]
+fn new_names_are_free() {
+    for (line, path, is) in [
+        ("cp b.txt test.sh", "/home/test.sh", "mine\n"), ("echo 'echo hi' > hello.sh; echo 'echo on' >> hello.sh", "/home/hello.sh", "echo hi\necho on\n"), ("echo more >> b.txt", "/home/b.txt", "mine\nmore\n"), ("cp b.txt info", "/home/info", "mine\n"), ("mv b.txt c.txt", "/home/c.txt", "mine\n"),
+        ("for i in 1 2; do mkdir \"disk$i\"; done; cp b.txt \"disk$i/c.txt\"", "/home/disk2/c.txt", "mine\n"), ("sort -o s.txt b.txt", "/home/s.txt", "mine\n"), ("cp b.txt $HOME/c.txt", "/home/c.txt", "mine\n"), ("x=5; echo $x > five.txt", "/home/five.txt", "5\n"), ("sed 's/mine/yours/' b.txt > y.txt", "/home/y.txt", "yours\n"), ("awk '{ print $1 }' b.txt > y.txt", "/home/y.txt", "mine\n"),
+        ("mkdir t; for f in b.txt; do cp \"$f\" \"t/$f\"; done", "/home/t/b.txt", "mine\n"),
+    ] {
+        let mut d = desk();
+        d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        let all = whole(d.shell.transcript(), 80);
+        assert!(d.shell.question().is_none() && d.world.has(path), "{line}: {all}");
+        assert_eq!(d.world.data(path), is, "{line}: {all}");
+    }
+}

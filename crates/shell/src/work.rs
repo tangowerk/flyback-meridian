@@ -148,6 +148,10 @@ pub struct Port {
     pub escape: Option<bool>,
     /// Short names and functions of the person, for whoever looks at a line before it runs.
     pub own: Vec<String>,
+    /// The folders of their `$PATH`.
+    pub places: Vec<String>,
+    /// Scripts and folders of theirs that lines of his have moved away: nothing of his gets such a name, or it would run instead.
+    pub vacant: Rc<RefCell<Vec<String>>>,
     /// Lines that Stan has thought of: at their questions the button that loses nothing is chosen.
     pub his: Vec<String>,
     /// The one of them that runs next, and that no person has said yes to.

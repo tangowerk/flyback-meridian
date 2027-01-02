@@ -55,8 +55,8 @@ pub fn unknown(name: &str) -> String {
 pub const NO_NAME: &str = "\"\": not found";
 
 /// Where games and files for apps are looked for that are not in the folder one is in.
-const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
-const APPS: &str = "/apps";
+pub(crate) const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
+pub(crate) const APPS: &str = "/apps";
 /// Their entries are offered for `run`, too.
 pub const OFFERED: [&str; 3] = [APPS, GAMES[1], GAMES[2]];
 const GROW: &[&str] = &["Not now", "Restart and do it"];
@@ -2374,6 +2374,16 @@ async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool)
         games = Vec::from([games.swap_remove(i)]);
     }
     Ok(games)
+}
+
+/// Whether a game or an app begins like this, so that `run` would take it: here first, then elsewhere.
+pub(crate) async fn is_begun(ctx: &Ctx, start: &str) -> bool {
+    let here = [APPS].iter().chain(&GAMES).map(|f| String::from(*f)).collect();
+    if beginning(ctx, here, start, true).await.is_ok_and(|g| !g.is_empty()) {
+        return true;
+    }
+    let on = |other: &String| GAMES.map(|folder| format!("{other}{folder}"));
+    beginning(ctx, others(ctx).await.iter().flat_map(on).collect(), start, true).await.is_ok_and(|g| !g.is_empty())
 }
 
 /// `None`: it isn't one of several disks.

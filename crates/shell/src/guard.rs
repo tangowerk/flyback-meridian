@@ -2,9 +2,9 @@
 //! runs; here nobody knows that line, or trusts what was said of it. Whoever runs for Stan without a person's yes has a [`Guard`] in its `Ctx`, and with it all that it
 //! starts: scripts, programs, and commands that aren't in the kernel.
 
-use crate::{deed, errand, path, safe};
-use alloc::{boxed::Box, collections::BTreeMap, string::String, sync::Arc, vec::Vec};
-use core::{cell::{Cell, RefCell}, task::{Poll::Ready, ready}};
+use crate::{commands, deed, errand, path, safe, work::Port};
+use alloc::{boxed::Box, collections::BTreeMap, format, rc::Rc, string::String, sync::Arc, vec::Vec};
+use core::{cell::{Cell, RefCell}, task::{Poll::{self, Ready}, ready}};
 use flyback_home::{
     Answer, Board, Choice, Device, Disks, Door, Entry, Event, Fault, Format, Geometry, Growth, Guest, Kind, LineId, Link, Make, Media, Menus, Mount, Mounted, Net, News, Open, Pad, Picture, Playing, Reply, Room, Seek, Setting,
     SocketAddrV4, Stage, Task, Tune, Voice, Volume, Way, Where, Wish, World, Zone, places,
@@ -19,7 +19,16 @@ const LOST: &str = "would be gone when the power goes off, and nobody was asked.
 const OUT: &str = "that takes something out of this device after a text that isn't the person's, and nobody was asked. A line with this very path as its last word asks them";
 const KEY: &str = "a key or a password would be in there, under a name that doesn't say so. Only the person does that";
 const HISTORY: &str = crate::history::FILE;
+const PLANT: &str = "the person may start that, or Flyback goes by what is in it, and nobody was asked. A line with this very path as its last word asks the person";
+const NAME: &str = "that name means something else until now, and nobody was asked. Take another one, or a line with this very path as its last word asks the person";
 const MORE: &str = "nobody was asked about that. Write it as a line of its own";
+
+#[derive(Default)]
+struct Asked {
+    call: String,
+    entries: BTreeMap<String, Result<Entry, Fault>>,
+    starts: BTreeMap<String, Result<Vec<u8>, Fault>>,
+}
 
 #[derive(Default)]
 pub struct Guard {
@@ -27,6 +36,13 @@ pub struct Guard {
     looks: bool,
     /// Somebody else's words may have led here: nothing leaves the device.
     foreign: bool,
+    /// `Port::places`, `Port::vacant`
+    places: Vec<String>,
+    vacant: Rc<RefCell<Vec<String>>>,
+    /// The names of all games and apps, once somebody wants to know them.
+    games: RefCell<Option<Hunt>>,
+    /// What it has asked on the way to this one call. A question to the `World` is asked until it has its answer, and then not again.
+    asked: RefCell<Asked>,
     /// Files and folders that were written since it began, and whether they are new.
     known: RefCell<BTreeMap<String, bool>>,
     /// What was copied, and may go now.
@@ -60,9 +76,9 @@ impl Guard {
         Self { looks: true, ..Self::default() }
     }
 
-    /// `foreign`: what was read before may have been written by somebody else.
-    pub fn works(foreign: bool) -> Self {
-        Self { foreign, ..Self::default() }
+    /// What was read before may have been written by somebody else.
+    pub fn works(port: &Port) -> Self {
+        Self { foreign: port.foreign, places: port.places.clone(), vacant: port.vacant.clone(), ..Self::default() }
     }
 
     pub fn only_looks(&self) -> bool {
@@ -118,6 +134,9 @@ impl Guard {
         if deed::is_kept(path) {
             return self.no(KEPT);
         }
+        if deed::is_list(finished(path)) {
+            return self.no(PLANT);
+        }
         if self.foreign && deed::leads_out(path) { self.no(OUT) } else { Ok(()) }
     }
 
@@ -161,7 +180,7 @@ impl Guard {
             return Ready(Ok(()));
         }
         self.comes(path)?;
-        let is_new = match ready!(world.entry(path)) {
+        let is_new = match ready!(self.entry(world, path)) {
             Err(Fault::NotFound) => true,
             Err(why) => return Ready(Err(why)),
             Ok(there) => {
@@ -172,11 +191,162 @@ impl Guard {
                 if over && is_file && !self.was_asked(path) && !self.was_asked(&whole) && path::inside(path, OWN).is_none() {
                     return Ready(self.no(THERE));
                 }
+                if !over && is_file {
+                    let mut start = [0; 4];
+                    let n = if deed::is_runnable(&whole) { 0 } else { ready!(self.start(world, path, &mut start))? };
+                    let is_in_place = !whole.contains('.') && self.is_place(path::parent(&whole));
+                    if deed::is_runnable(&whole) || is_in_place || deed::runs_by(&start[..n.min(4)]) {
+                        return Ready(self.no(PLANT));
+                    }
+                }
                 over
             }
         };
         self.knows(path, is_new);
         Ready(Ok(()))
+    }
+}
+
+impl Guard {
+    /// One call of whoever has it, which may come many times until it is done.
+    fn call<T>(&self, call: String, mut f: impl FnMut() -> Answer<T>) -> Answer<T> {
+        if self.asked.borrow().call != call {
+            *self.asked.borrow_mut() = Asked { call, ..Asked::default() };
+        }
+        let done = f();
+        if done.is_ready() {
+            *self.asked.borrow_mut() = Asked::default();
+        }
+        done
+    }
+
+    fn entry(&self, world: &mut dyn World, path: &str) -> Answer<Entry> {
+        if let Some(known) = self.asked.borrow().entries.get(path) {
+            return Ready(known.clone());
+        }
+        let entry = ready!(world.entry(path));
+        self.asked.borrow_mut().entries.insert(path.into(), entry.clone());
+        Ready(entry)
+    }
+
+    fn start(&self, world: &mut dyn World, path: &str, start: &mut [u8; 4]) -> Answer<usize> {
+        if !self.asked.borrow().starts.contains_key(path) {
+            let n = ready!(world.read(path, 0, start));
+            self.asked.borrow_mut().starts.insert(path.into(), n.map(|n| start[..n.min(4)].into()));
+        }
+        Ready(self.asked.borrow().starts[path].clone().map(|known| {
+            start[..known.len()].copy_from_slice(&known);
+            known.len()
+        }))
+    }
+
+    /// Programs are looked for there.
+    fn is_place(&self, folder: &str) -> bool {
+        self.places.iter().any(|p| path::same(p, folder))
+    }
+
+    /// Before something new gets a name by which it may be started: nobody may mean something else by that. `start`: its first bytes.
+    fn plants(&self, world: &mut dyn World, path: &str, start: &[u8]) -> Answer<()> {
+        let path = finished(path);
+        if self.was_asked(path) {
+            return Ready(Ok(()));
+        }
+        // One byte may be the first of the two.
+        let is_script = deed::is_runnable(path) || start == b"#" || start == [0x7F] || deed::runs_by(start);
+        if is_script && deed::is_vacant(&self.vacant.borrow(), path) {
+            return Ready(self.no(NAME));
+        }
+        let Some((name, is_sure)) = deed::starts_as(path) else {
+            return Ready(if deed::is_runnable(path) && self.is_place(path::parent(path)) { self.no(NAME) } else { Ok(()) });
+        };
+        if self.is_place(path::parent(path)) || is_script && deed::is_taken(name) {
+            return Ready(self.no(NAME));
+        }
+        if !is_script {
+            return Ready(Ok(()));
+        }
+        // The one without an ending goes first, and these only come when nothing is here.
+        let others = [(!is_sure).then(|| format!("{path}.sh")), Some(format!("{}/{name}.sh", places::OLD_BIN)), Some(format!("{}/{name}", places::OLD_BIN))];
+        for other in others.into_iter().flatten() {
+            if ready!(self.entry(world, &other)).is_ok() {
+                return Ready(self.no(NAME));
+            }
+        }
+        let mut games = self.games.borrow_mut();
+        let games = games.get_or_insert_with(Hunt::new);
+        ready!(games.all(world));
+        Ready(if games.names.iter().any(|n| path::behind(n, name).is_some()) { self.no(NAME) } else { Ok(()) })
+    }
+
+    /// The same for what comes from elsewhere as a whole.
+    fn brings(&self, world: &mut dyn World, from: &str, to: &str) -> Answer<()> {
+        if deed::starts_as(finished(to)).is_none() && !deed::is_runnable(finished(to)) {
+            return Ready(Ok(()));
+        }
+        let mut start = [0; 4];
+        let n = match ready!(self.entry(world, from)) {
+            Ok(e) if !matches!(e.kind, Kind::Folder | Kind::Value) => ready!(self.start(world, from, &mut start))?,
+            // `rename` says what is wrong.
+            _ => return Ready(Ok(())),
+        };
+        self.plants(world, to, &start[..n.min(4)])
+    }
+
+    /// Before something of the person's goes from there.
+    fn vacates(&self, world: &mut dyn World, path: &str) -> Answer<()> {
+        if self.is_new(path) || deed::is_vacant(&self.vacant.borrow(), path) {
+            return Ready(Ok(()));
+        }
+        let is_folder = matches!(ready!(self.entry(world, path)), Ok(e) if e.kind == Kind::Folder);
+        if is_folder || deed::is_runnable(path) || !path::name(path).contains('.') {
+            let mut vacant = self.vacant.borrow_mut();
+            if vacant.len() >= MOST_VACANT {
+                return Ready(self.no(MORE));
+            }
+            vacant.push(path.into());
+        }
+        Ready(Ok(()))
+    }
+}
+
+const MOST_VACANT: usize = 1000;
+
+/// Goes through the folders in which `run` looks, one in a turn.
+struct Hunt {
+    folders: Vec<String>,
+    /// Sticks and shares come behind the card.
+    others: bool,
+    looked: usize,
+    names: Vec<String>,
+}
+
+impl Hunt {
+    fn new() -> Self {
+        Self { folders: [commands::APPS].iter().chain(&commands::GAMES).map(|f| String::from(*f)).collect(), others: false, looked: 0, names: Vec::new() }
+    }
+
+    fn all(&mut self, world: &mut dyn World) -> Poll<()> {
+        let Some(folder) = self.folders.last().cloned().filter(|_| self.looked < 1000) else {
+            if core::mem::replace(&mut self.others, true) {
+                return Ready(());
+            }
+            let sticks = world.volumes().into_iter().filter(|v| !v.name.is_empty()).map(|v| path::join("/usb", &v.name));
+            let all = sticks.chain(world.mounts().into_iter().map(|m| path::join("/net", &m.name)));
+            self.folders = all.flat_map(|other| commands::GAMES.map(|f| format!("{other}{f}"))).collect();
+            self.looked = 0;
+            return Poll::Pending;
+        };
+        let entries = ready!(world.list(&folder)).unwrap_or_default();
+        self.folders.pop();
+        self.looked += 1;
+        for e in entries {
+            match e.kind {
+                Kind::Folder if self.folders.len() < 1000 => self.folders.push(path::join(&folder, &e.name)),
+                Kind::Game | Kind::State if self.names.len() < MOST => self.names.push(e.name),
+                _ => (),
+            }
+        }
+        Poll::Pending
     }
 }
 
@@ -253,9 +423,15 @@ impl World for Guarded<'_> {
     }
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
-        ready!(self.guard.begins(self.world, path, from == 0))?;
-        self.guard.keeps_key(path)?;
-        self.world.write(path, from, data)
+        let guard = self.guard;
+        guard.call(format!("write {path} {from}"), || {
+            ready!(guard.begins(self.world, path, from == 0))?;
+            if from == 0 {
+                ready!(guard.plants(self.world, path, data))?;
+            }
+            guard.keeps_key(path)?;
+            self.world.write(path, from, data)
+        })
     }
 
     fn make_folder(&mut self, path: &str) -> Answer<()> {
@@ -269,40 +445,51 @@ impl World for Guarded<'_> {
 
     fn remove(&mut self, path: &str) -> Answer<()> {
         let guard = self.guard;
-        if !guard.is_new(path) {
-            guard.leaves(path)?;
-            let all = key(path);
-            if !guard.was_asked(path) && !guard.given.borrow().iter().any(|g| path::inside(&all, g).is_some()) {
-                return Ready(guard.no(GONE));
+        guard.call(format!("remove {path}"), || {
+            if !guard.is_new(path) {
+                guard.leaves(path)?;
+                let all = key(path);
+                if !guard.was_asked(path) && !guard.given.borrow().iter().any(|g| path::inside(&all, g).is_some()) {
+                    return Ready(guard.no(GONE));
+                }
             }
-        }
-        let done = ready!(self.world.remove(path));
-        if done.is_ok() {
-            guard.known.borrow_mut().remove(&key(path));
-        }
-        Ready(done)
+            ready!(guard.vacates(self.world, path))?;
+            let done = ready!(self.world.remove(path));
+            if done.is_ok() {
+                guard.known.borrow_mut().remove(&key(path));
+            }
+            Ready(done)
+        })
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
         let guard = self.guard;
-        guard.leaves(from)?;
-        guard.stays(from, to)?;
-        guard.keeps_name(from, to)?;
-        guard.comes(to)?;
-        let done = ready!(self.world.rename(from, to));
-        if done.is_ok() && guard.is_new(from) {
-            guard.knows(to, true);
-        }
-        Ready(done)
+        guard.call(format!("rename {from} {to}"), || {
+            guard.leaves(from)?;
+            guard.stays(from, to)?;
+            guard.keeps_name(from, to)?;
+            guard.comes(to)?;
+            ready!(guard.brings(self.world, from, to))?;
+            ready!(guard.vacates(self.world, from))?;
+            let done = ready!(self.world.rename(from, to));
+            if done.is_ok() && guard.is_new(from) {
+                guard.knows(to, true);
+            }
+            Ready(done)
+        })
     }
 
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
         let guard = self.guard;
-        guard.leaves(from)?;
-        guard.stays(from, to)?;
-        guard.keeps_name(from, to)?;
-        ready!(guard.begins(self.world, to, true))?;
-        self.world.replace(from, to)
+        guard.call(format!("replace {from} {to}"), || {
+            guard.leaves(from)?;
+            guard.stays(from, to)?;
+            guard.keeps_name(from, to)?;
+            ready!(guard.begins(self.world, to, true))?;
+            ready!(guard.brings(self.world, from, to))?;
+            ready!(guard.vacates(self.world, from))?;
+            self.world.replace(from, to)
+        })
     }
 
     fn room(&mut self, path: &str) -> Answer<Room> {
