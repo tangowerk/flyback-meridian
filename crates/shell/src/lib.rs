@@ -1136,6 +1136,7 @@ impl Shell {
             let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
             self.event = if is_told { None } else if port.crashed { Some(Event::Crash) } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
+        let result = result.and(if job.guard.as_ref().is_some_and(|g| g.shut.get()) { Err(guard::DOOR.into()) } else { Ok(()) });
         let went_wrong = result.is_err() || self.port.borrow().complained;
         if let Err(why) = result {
             self.port.borrow_mut().complaint = Some(why.clone());
@@ -1153,7 +1154,8 @@ impl Shell {
         let (follow, unasked) = {
             let mut port = self.port.borrow_mut();
             let guard = core::mem::take(&mut port.unasked).then(|| Rc::new(Guard::works(&port)));
-            port.had_key = job.guard.as_ref().is_some_and(|g| g.heard.get());
+            port.had_key = port.reads_key || job.guard.as_ref().is_some_and(|g| g.heard.get());
+            port.shows_key |= port.had_key;
             (core::mem::take(&mut port.follow), guard)
         };
         for (i, line) in follow.into_iter().enumerate().rev() {
@@ -1309,7 +1311,10 @@ impl Shell {
         }
         let guard = next.guard.clone();
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, guard: guard.clone(), ..Ctx::default() };
-        self.port.borrow_mut().far = next.far;
+        {
+            let mut port = self.port.borrow_mut();
+            (port.far, port.reads_key) = (next.far, false);
+        }
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
             Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
@@ -1550,7 +1555,10 @@ impl Shell {
                 self.leave();
                 self.editor.show("");
             }
-            Key::Ctrl('l') => self.answers.clear(self.job.as_ref().map(|j| j.id)),
+            Key::Ctrl('l') => {
+                self.port.borrow_mut().shows_key = false;
+                self.answers.clear(self.job.as_ref().map(|j| j.id));
+            }
             Key::PageUp => self.page(true),
             Key::PageDown => self.page(false),
             Key::Up { shift: true } if self.answers.transcript.focus.is_none() => self.answers.enter(),

@@ -48,6 +48,12 @@ const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal
 /// Their words are names of keys, entries and pages, and no files: in the folder / the page System isn't /system.
 const NO_FILES: &str = " press menu sleep ";
 
+/// These read nothing of what is in a file, or only bring it somewhere else as it is, where the guard looks at its name.
+const NO_TEXT: &str = " ls pwd cd du df tree stat echo printf basename dirname seq expr true false test [ : mkdir touch rm rmdir cp mv set run menu press sleep eject clear ";
+/// So many folders are gone through, and so long, for a key somewhere in them.
+const DEEP: usize = 300;
+const DEEP_US: u64 = 3_000_000;
+
 /// What they say of a file is its name and numbers, nothing of what is in it: `find` may run them.
 const NUMBERS: &str = " wc ls stat file du basename dirname echo ";
 
@@ -91,7 +97,9 @@ impl Simple {
                 };
                 // What stands behind these is a pattern, whatever it is.
                 let is_pattern = |i: usize| i > 0 && self.words[i].quoted && matches!(text(i - 1), "-name" | "-iname" | "-path");
-                (0..n).all(|i| is_harmless(i) && (!is_open(&self.words[i]) || is_pattern(i))) && !self.loose
+                // Where it begins may be any one word: if that were -delete, the guard would refuse it.
+                let is_start = |i: usize| i == 0 && self.words[i].quoted;
+                (0..n).all(|i| is_harmless(i) && (!is_open(&self.words[i]) || is_pattern(i) || is_start(i))) && !self.loose
             }
             "tail" => !self.has('f') && !self.loose,
             "sort" => !self.has('o') && !self.loose,
@@ -212,6 +220,9 @@ struct Reader<'a> {
     typed: Vec<String>,
     /// Files that are written, and whether behind their end.
     to: Vec<(Word, bool)>,
+    /// Files that are read behind `<`, and what a loop goes through.
+    from: Vec<Word>,
+    loops: Vec<Word>,
     /// What `run` is to start, where only a look at the card tells what that is.
     runs: Vec<String>,
     /// Scripts that are to run.
@@ -245,7 +256,11 @@ impl Reader<'_> {
                     if !self.may_be_set(name) {
                         self.is(Deed::Grave);
                     }
-                    words.iter().flatten().for_each(|w| self.word(w));
+                    for w in words.iter().flatten() {
+                        self.word(w);
+                        let said = self.said(w);
+                        self.loops.push(said);
+                    }
                     self.list(body);
                 }
                 Command::Count { parts, body } => {
@@ -315,7 +330,12 @@ impl Reader<'_> {
 
     fn leads(&mut self, redirect: &Redirect) {
         match redirect {
-            Redirect::In(w) | Redirect::Here(w) => self.word(w),
+            Redirect::Here(w) => self.word(w),
+            Redirect::In(w) => {
+                self.word(w);
+                let w = self.said(w);
+                self.from.push(w);
+            }
             Redirect::Out(w, behind) | Redirect::Error(w, behind) | Redirect::Both(w, behind) => {
                 self.word(w);
                 let w = self.said(w);
@@ -460,9 +480,6 @@ pub fn is_taken(name: &str) -> bool {
 /// What would come of a file at this path later, though nothing is lost by it now. `behind`: what is there gets more.
 pub async fn plants(ctx: &Ctx, path: &str, behind: bool) -> Option<String> {
     let path = ctx.whole(path);
-    if crate::guard::is_odd(&path) {
-        return Some(format!("{} may be another name of a file that is there.", path::shown(&path)));
-    }
     if is_list(&path) {
         return Some(format!("Flyback goes by what is in {}.", path::shown(&path)));
     }
@@ -472,10 +489,13 @@ pub async fn plants(ctx: &Ctx, path: &str, behind: bool) -> Option<String> {
     }
     let (places, vacant) = { let port = ctx.port.borrow(); (port.places.clone(), port.vacant.clone()) };
     let (name, _) = starts_as(&path).filter(|n| n.1)?;
-    if is_taken(name) || crate::commands::is_begun(ctx, name).await {
+    let is_at = |p: &str| path::same(p, path::parent(&path));
+    // Nobody is used to typing only the first letters of a game in a folder where they seldom are.
+    let is_usual = is_at(path::HOME) || places.iter().any(|p| is_at(p));
+    if is_taken(name) || crate::commands::is_begun(ctx, name, !is_usual).await {
         return Some(format!("{name} means something else until now. Then it is this script."));
     }
-    let is_in_place = places.iter().any(|p| path::same(p, path::parent(&path)) && path::inside(p, places::BIN).is_none());
+    let is_in_place = places.iter().any(|p| is_at(p) && path::inside(p, places::BIN).is_none());
     if is_in_place || is_vacant(&vacant.borrow(), &path) {
         return Some(format!("{name} may be what you type for something else."));
     }
@@ -502,10 +522,12 @@ pub fn leads_out(path: &str) -> bool {
 pub fn is_secret(path: &str) -> bool {
     let path = places::plain(path);
     // Half of it is as good.
-    let name = path::name(crate::guard::finished(&path)).to_ascii_lowercase();
-    let is_ours = crate::errand::is_beams(&path) || path::same(&path, crate::history::FILE);
+    let name = path::name(crate::guard::finished(&path)).to_lowercase();
+    let stem = name.rsplit_once('.').map_or(&*name, |n| n.0);
+    // A copy of what was typed is one, too. Of several tokens a game tells, and The Secret of something is one.
+    let is_ours = crate::errand::is_beams(&path) || name == path::name(crate::history::FILE) || stem.ends_with("token") || name.contains("secret") && !System::of_path(&path).is_some_and(|s| !s.is_text());
     is_ours || [".key", ".pem", ".ppk", ".p12", ".pfx", ".kdbx"].iter().any(|e| name.ends_with(e)) || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc"].contains(&&*name)
-        || ["password", "passwd", "passwort", "secret", "token", "credential", "api-key", "apikey", "api_key"].iter().any(|w| name.contains(w))
+        || ["password", "passwd", "passwort", "credential", "api-key", "apikey", "api_key"].iter().any(|w| name.contains(w))
 }
 
 /// Of these a line that does something may read, but what it says then stays here. Flyback's own files otherwise have nothing to hide.
@@ -687,6 +709,9 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
     for one in reader.all.iter().take(SOME) {
         loses(ctx, one, &mut all).await;
     }
+    if all.deed != Deed::Looks && let Some(name) = Box::pin(finds_key(ctx, &reader)).await {
+        all.losses.push(format!("There are keys or passwords in it ({name}). In a file with another name Stan can read them."));
+    }
     if reader.all.iter().any(|one| one.name == "press" && one.has('t')) && ctx.port.borrow().private {
         // On a page of the menu that only chooses an entry. But another command of the line may leave the page.
         let is_chosen = reader.all.len() == 1 && ctx.now(|w| w.door().steer.menu).await;
@@ -699,6 +724,55 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
         all.notes.push(format!("{word} stands for a name that only you know: put it there."));
     }
     all
+}
+
+/// A file that says by its name that a key is in it, among those of which the line takes what is in them.
+async fn finds_key(ctx: &Ctx, reader: &Reader<'_>) -> Option<String> {
+    let until = ctx.port.borrow().now + DEEP_US;
+    let mut all: Vec<(&Word, &str, bool)> = reader.from.iter().map(|w| (w, &*ctx.folder, false)).collect();
+    let here = Word { text: ".".into(), quoted: true };
+    for one in reader.all.iter().filter(|one| !is_in(NO_TEXT, one.name)) {
+        let is_deep = match one.name {
+            "tar" => true,
+            "zip" | "grep" => one.has('r') || one.has('R'),
+            "find" => one.words.iter().any(|w| w.text.starts_with("-exec") || w.text == "-ok"),
+            "history" => return Some("~/.history".into()),
+            _ => false,
+        };
+        let folder = one.flags.iter().rfind(|f| one.name == "tar" && f.0 == 'C').map_or(&*ctx.folder, |f| &*f.1);
+        let words = one.words.iter().filter(|w| !w.text.starts_with('-'));
+        all.extend(words.clone().filter(|w| !is_open(w)).map(|w| (w, folder, is_deep)));
+        if words.clone().any(is_open) {
+            all.extend(reader.loops.iter().filter(|w| !is_open(w)).map(|w| (w, &*ctx.folder, is_deep)));
+        }
+        if one.name == "grep" && is_deep && one.words.len() < 2 {
+            all.push((&here, folder, true));
+        }
+    }
+    let mut folders = Vec::new();
+    for (word, folder, is_deep) in all {
+        let there = Ctx { folder: ctx.whole(folder), ..ctx.clone() };
+        for f in crate::commands::one(&there, word).await.unwrap_or_default() {
+            match f.is_folder() {
+                false if is_private(&f.path) => return Some(path::shown(&f.path)),
+                true if is_deep => folders.push(f.path),
+                _ => (),
+            }
+        }
+    }
+    let mut at = 0;
+    while at < folders.len().min(DEEP) && ctx.port.borrow().now < until {
+        for e in ctx.list(&folders[at]).await.unwrap_or_default() {
+            let path = path::join(&folders[at], &e.name);
+            match e.kind {
+                Kind::Folder => folders.push(path),
+                _ if is_private(&path) => return Some(path::shown(&path)),
+                _ => (),
+            }
+        }
+        at += 1;
+    }
+    None
 }
 
 /// Whether the shell takes a file for this name, and not what Flyback knows by it.
@@ -729,6 +803,13 @@ pub async fn is_there(ctx: &Ctx, path: &str) -> Option<String> {
 }
 
 async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
+    // Else some of them would be there already when it comes to this one.
+    if let ("mv", [from @ .., _]) = (one.name, &one.words[..]) {
+        for word in from.iter().filter(|w| !is_open(w)) {
+            let kept = crate::commands::one(ctx, word).await.unwrap_or_default().into_iter().find(|f| is_kept(&f.path) || crate::errand::leads(&f.path));
+            all.losses.extend(kept.map(|f| format!("Flyback keeps {} or starts it by itself: it isn't there any more then.", path::shown(&f.path))));
+        }
+    }
     let text = |i: usize| one.words.get(i).map_or("", |w| w.text.as_str());
     let loss = match (one.name, text(0)) {
         ("rm" | "rmdir", _) => {

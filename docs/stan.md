@@ -123,6 +123,7 @@ Flyback decides this, and not Stan:
 - programs that talk with other computers, and what runs by itself at a start, such as `autoexec.sh`
 - more lines behind a script of yours, a name that means something else until now (`dir.sh`, `ll.sh`, a script called like a game) and the lists that Flyback goes by, such as `sources.txt` and `dial.txt`
 - scripts that do more than look, calculate, wait, ask you something, make folders and write new files; Flyback reads them first. One that never ends you stop with Escape
+- a line that puts what is in a file with keys or passwords into another file or an archive (`tar -cf backup.tar *`, `md5sum * > sums.txt`), once and before it begins. Such files say it by their names: `box.key`, `passwords.txt`, `api-token.txt`, also `.history`, where what you have typed is
 - a name that only comes out when the line runs (`$x`, `$(...)`, `/home/b*n`), where it says what to do or where something goes. If its beginning is known (`mkdir "disk$i"`, `cp a.txt "new/$f"`) it is looked at while it runs
 - everything it doesn't know
 
@@ -137,6 +138,9 @@ What runs without a question is watched while it runs, whatever the line looked 
 - sticks and drives in the network, once he has read something that isn't from you
 - whatever would only harm later: more lines behind a script of yours or in one of the lists, a file under whose name you start something else, and a script where he has moved yours away
 - keys and passwords under another name. If a line has read one you see what it says, and he doesn't, and from then on the line writes nothing more. Copying or moving a key as it is, under a name that still says so, is fine
+- changes of who may come in, of his own setup and of the name of the device
+
+After a key was on the screen he gets no picture of it until you type `clear` or press Ctrl+L. Of a line that has read a key he hears only whether it went well.
 
 What short names and functions mean and where programs are looked for (`PATH`, `IFS`, `HOME`) is after such a line as it was before.
 

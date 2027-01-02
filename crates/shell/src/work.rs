@@ -158,6 +158,10 @@ pub struct Port {
     pub unasked: bool,
     /// The line that ran last has read a key or a password: nobody else hears what it said.
     pub had_key: bool,
+    /// The line that runs has read one, whoever lets it run.
+    pub reads_key: bool,
+    /// What such a line has said may be on the screen, until somebody empties it.
+    pub shows_key: bool,
     /// For tests: the next line only looks, and whether somebody judges it first.
     pub trial: Option<bool>,
     /// Commands that Stan has for the line.
@@ -287,6 +291,10 @@ impl Port {
         if !is_done {
             port.borrow_mut().ask = Some(ask);
         }
+    }
+
+    pub fn reads_file(&mut self, path: &str) {
+        self.reads_key = self.reads_key || crate::deed::is_private(path);
     }
 
     /// Nothing waits for an answer.
@@ -466,6 +474,9 @@ impl Ctx {
                 return Ok(vec![0; len]);
             }
             _ => (),
+        }
+        if self.copies.is_none() {
+            self.port.borrow_mut().reads_file(path);
         }
         let (p, mut buffer) = (String::from(path), vec![0; len]);
         let read = self.world(move |w| {

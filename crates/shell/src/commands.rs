@@ -646,6 +646,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 }
                 pause().await;
             }
+            if ctx.guard.as_ref().is_some_and(|g| g.has_key()) {
+                return Err(format!("clip: {}", crate::guard::WAS_KEY));
+            }
             ctx.port.borrow_mut().clipboard = text::decode(&all);
             Ok(none())
         }
@@ -975,6 +978,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "clear" => {
             args.at_most(0)?;
             ctx.out(Out::Clear);
+            ctx.port.borrow_mut().shows_key = false;
             Ok(none())
         }
         _ => {
@@ -1110,7 +1114,7 @@ async fn every<'a>(ctx: &Ctx, words: &'a [Word]) -> Res<Vec<(&'a Word, Vec<Found
 }
 
 /// The files of one word.
-async fn one(ctx: &Ctx, w: &Word) -> Res<Vec<Found>> {
+pub(crate) async fn one(ctx: &Ctx, w: &Word) -> Res<Vec<Found>> {
     if w.text.is_empty() {
         return Err(NO_NAME.into());
     }
@@ -2369,22 +2373,27 @@ async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool)
         }
     }
     let mut games = first_disks(games).await;
-    let whole = |name: &str| name.chars().count() == start.chars().count();
-    let is_it = |f: &Found| whole(f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem)) || disk(f).is_some_and(|d| whole(d.title()));
-    if games.len() > 1 && let Some(i) = games.iter().position(is_it) {
+    if games.len() > 1 && let Some(i) = games.iter().position(|f| is_called(f, start)) {
         games = Vec::from([games.swap_remove(i)]);
     }
     Ok(games)
 }
 
-/// Whether a game or an app begins like this, so that `run` would take it: here first, then elsewhere.
-pub(crate) async fn is_begun(ctx: &Ctx, start: &str) -> bool {
+/// Of one that begins like this: whether nothing else comes behind it.
+fn is_called(f: &Found, start: &str) -> bool {
+    let whole = |name: &str| name.chars().count() == start.chars().count();
+    whole(f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem)) || disk(f).is_some_and(|d| whole(d.title()))
+}
+
+/// Whether a game or an app begins like this, so that `run` would take it: here first, then elsewhere. `whole`: only one with this very name.
+pub(crate) async fn is_begun(ctx: &Ctx, start: &str, whole: bool) -> bool {
+    let has = |games: Res<Vec<Found>>| games.is_ok_and(|g| g.iter().any(|f| !whole || is_called(f, start)));
     let here = [APPS].iter().chain(&GAMES).map(|f| String::from(*f)).collect();
-    if beginning(ctx, here, start, true).await.is_ok_and(|g| !g.is_empty()) {
+    if has(beginning(ctx, here, start, true).await) {
         return true;
     }
     let on = |other: &String| GAMES.map(|folder| format!("{other}{folder}"));
-    beginning(ctx, others(ctx).await.iter().flat_map(on).collect(), start, true).await.is_ok_and(|g| !g.is_empty())
+    has(beginning(ctx, others(ctx).await.iter().flat_map(on).collect(), start, true).await)
 }
 
 /// `None`: it isn't one of several disks.

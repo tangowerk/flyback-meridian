@@ -19,11 +19,11 @@ const LOST: &str = "would be gone when the power goes off, and nobody was asked.
 const OUT: &str = "that takes something out of this device after a text that isn't the person's, and nobody was asked. A line with this very path as its last word asks them";
 const KEY: &str = "a key or a password would be in there, under a name that doesn't say so. Only the person does that";
 const SECRET: &str = "nobody gets to hear what is in there";
-const HISTORY: &str = crate::history::FILE;
 const PLANT: &str = "the person may start that, or Flyback goes by what is in it, and nobody was asked. A line with this very path as its last word asks the person";
 const NAME: &str = "that name means something else until now, and nobody was asked. Take another one, or a line with this very path as its last word asks the person";
-const WAS_KEY: &str = "a key or a password was read before, and may be in there. Only the person does that";
-const OTHER: &str = "that may be another name of a file that is there, and nobody was asked. Write the name as ls says it";
+pub const WAS_KEY: &str = "a key or a password was read before, and may be in there. Only the person does that";
+const OTHER: &str = "that is another name of a file that is there, and nobody was asked. Write the name as ls says it";
+pub const DOOR: &str = "nobody was asked about that, and it is as it was. Only the person changes who may come in, who answers and what this device is called";
 const MORE: &str = "nobody was asked about that. Write it as a line of its own";
 
 #[derive(Default)]
@@ -57,7 +57,9 @@ pub struct Guard {
     pub broke: Cell<bool>,
     /// A key or a password was read: what the line says isn't for him.
     pub heard: Cell<bool>,
-    /// The same, and not only the lines from before. From then on it may be in all that is written, whatever is read behind it.
+    /// Something at the door was to change, and didn't.
+    pub shut: Cell<bool>,
+    /// The same as `heard`, but not for what is only copied. From then on it may be in all that is written, whatever is read behind it.
     has_key: Cell<bool>,
 }
 
@@ -75,7 +77,7 @@ struct Mark {
 pub type Copies = Rc<(String, String)>;
 
 fn key(path: &str) -> String {
-    places::plain(path).to_lowercase()
+    path.to_lowercase()
 }
 
 /// The same from the root of its disk on: where two of these are the same it may be one file.
@@ -83,15 +85,11 @@ pub fn bare(path: &str) -> String {
     crate::program::seen_from(path).last().unwrap_or_default().to_lowercase()
 }
 
-/// Whether one of its names may mean a file that is called otherwise: a card has short ones like LONGNA~1.TXT, and some disks don't count a dot at the end.
-pub fn is_odd(path: &str) -> bool {
-    path.split('/').any(|name| {
-        if name.ends_with(['.', ' ']) {
-            return true;
-        }
-        let end = name.rfind('~').map(|at| name[at + 1..].split('.').next().unwrap_or_default());
-        end.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    })
+/// Whether this name may mean a file that is called otherwise: a card has short ones like LONGNA~1.TXT, and some disks don't count a dot at the end. Only a look at the
+/// folder tells.
+pub fn is_odd(name: &str) -> bool {
+    let end = name.rfind('~').map(|at| name[at + 1..].split('.').next().unwrap_or_default());
+    name.ends_with(['.', ' ']) || end.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn overlaps(a: &str, b: &str) -> bool {
@@ -107,6 +105,11 @@ pub fn finished(path: &str) -> &str {
 const MOST: usize = 50_000;
 
 impl Guard {
+    /// A key may be in all that the line does now.
+    pub fn has_key(&self) -> bool {
+        self.has_key.get()
+    }
+
     pub fn looks() -> Self {
         Self { looks: true, ..Self::default() }
     }
@@ -254,9 +257,6 @@ impl Guard {
     /// Whether something may come to this path.
     fn comes(&self, path: &str) -> Result<(), Fault> {
         self.may()?;
-        if is_odd(path) {
-            return self.no(OTHER);
-        }
         if deed::is_kept(path) {
             return self.no(KEPT);
         }
@@ -269,9 +269,6 @@ impl Guard {
     /// Whether what is at this path may go from there.
     fn leaves(&self, path: &str) -> Result<(), Fault> {
         self.may()?;
-        if is_odd(path) {
-            return self.no(OTHER);
-        }
         if !self.is_new(path) && (deed::is_kept(path) || errand::leads(path)) { self.no(KEPT) } else { Ok(()) }
     }
 
@@ -281,7 +278,7 @@ impl Guard {
             self.heard.set(true);
             // What is only copied goes where `keeps_key` has looked.
             let is_copied = copies.is_some_and(|c| c.0 == path || c.1 == finished(path));
-            self.has_key.set(self.has_key.get() || !is_copied && !path::same(&places::plain(path), HISTORY));
+            self.has_key.set(self.has_key.get() || !is_copied);
         }
     }
 
@@ -313,6 +310,7 @@ impl Guard {
             return Ready(Ok((known, false)));
         }
         self.comes(path)?;
+        ready!(self.is_itself(world, path))?;
         let mark = |mine: bool| Mark { path: key(path), mine, open: true };
         match ready!(self.entry(world, path)) {
             Err(Fault::NotFound) => Ready(Ok((mark(true), true))),
@@ -321,7 +319,7 @@ impl Guard {
                 let whole = path::join(path::parent(path), &there.name);
                 self.comes(&whole)?;
                 let is_file = !matches!(there.kind, Kind::Folder | Kind::Value);
-                if over && is_file && !self.was_asked(path) && !self.was_asked(&whole) && path::inside(path, OWN).is_none() {
+                if over && is_file && !self.was_asked(path) && !self.was_asked(&whole) {
                     return Ready(self.no(THERE));
                 }
                 if !over && is_file {
@@ -362,6 +360,22 @@ impl Guard {
         let entry = ready!(world.entry(path));
         self.asked.borrow_mut().entries.insert(path.into(), entry.clone());
         Ready(entry)
+    }
+
+    /// Whether all that is there on the way is called as it stands in the path.
+    fn is_itself(&self, world: &mut dyn World, path: &str) -> Answer<()> {
+        for end in path.match_indices('/').map(|m| m.0).chain([path.len()]) {
+            let (part, name) = (&path[..end], path::name(&path[..end]));
+            if !is_odd(name) {
+                continue;
+            }
+            match ready!(self.entry(world, part)) {
+                Ok(there) if !path::same(&there.name, name) => return Ready(self.no(OTHER)),
+                Ok(_) | Err(Fault::NotFound | Fault::NotAFolder) => (),
+                Err(why) => return Ready(Err(why)),
+            }
+        }
+        Ready(Ok(()))
     }
 
     fn start(&self, world: &mut dyn World, path: &str, start: &mut [u8; 4]) -> Answer<usize> {
@@ -410,7 +424,10 @@ impl Guard {
         let mut games = self.games.borrow_mut();
         let games = games.get_or_insert_with(Hunt::new);
         ready!(games.all(world));
-        Ready(if games.names.iter().any(|n| path::behind(n, name).is_some()) { self.no(NAME) } else { Ok(()) })
+        // Elsewhere nobody is used to typing only its first letters, and only the whole name counts.
+        let is_home = path::same(path::parent(path), path::HOME);
+        let means = |rest: &str| is_home || rest.is_empty() || rest.starts_with('.') || rest.starts_with(" (");
+        Ready(if games.names.iter().any(|n| path::behind(n, name).is_some_and(means)) { self.no(NAME) } else { Ok(()) })
     }
 
     /// The same for what comes from elsewhere as a whole.
@@ -500,9 +517,6 @@ impl Hunt {
     }
 }
 
-/// Each program has a folder of its own there, and does in it what it likes.
-const OWN: &str = "/home/apps";
-
 /// The `World` of whoever has a guard.
 pub struct Guarded<'a> {
     world: &'a mut dyn World,
@@ -534,6 +548,7 @@ impl<'a> Guarded<'a> {
         if *was != *now {
             *now = *was;
             self.guard.broke.set(true);
+            self.guard.shut.set(true);
         }
     }
 
@@ -611,15 +626,18 @@ impl World for Guarded<'_> {
 
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         let guard = self.guard;
-        guard.comes(path)?;
-        guard.keeps_key(path, None)?;
-        let done = ready!(self.world.make_folder(path));
-        if done.is_ok() {
-            guard.arrives(path);
-            guard.forget(path);
-            guard.marks(path, true);
-        }
-        Ready(done)
+        guard.call(format!("make {path}"), || {
+            guard.comes(path)?;
+            ready!(guard.is_itself(self.world, path))?;
+            guard.keeps_key(path, None)?;
+            let done = ready!(self.world.make_folder(path));
+            if done.is_ok() {
+                guard.arrives(path);
+                guard.forget(path);
+                guard.marks(path, true);
+            }
+            Ready(done)
+        })
     }
 
     fn remove(&mut self, path: &str) -> Answer<()> {
@@ -627,6 +645,7 @@ impl World for Guarded<'_> {
         guard.call(format!("remove {path}"), || {
             if !guard.is_new(path) {
                 guard.leaves(path)?;
+                ready!(guard.is_itself(self.world, path))?;
                 let all = key(path);
                 if !guard.was_asked(path) && !guard.given.borrow().iter().any(|g| path::inside(&all, g).is_some()) {
                     return Ready(guard.no(GONE));
@@ -649,6 +668,8 @@ impl World for Guarded<'_> {
         guard.call(format!("rename {from} {to}"), || {
             guard.goes(from, to, copies)?;
             guard.comes(to)?;
+            ready!(guard.is_itself(self.world, from))?;
+            ready!(guard.is_itself(self.world, to))?;
             ready!(guard.brings(self.world, from, to))?;
             // Only its letters get bigger or smaller.
             let counts = ready!(guard.vacates(self.world, from))? && bare(from) != bare(to);
@@ -666,6 +687,7 @@ impl World for Guarded<'_> {
         let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("replace {from} {to}"), || {
             guard.goes(from, to, copies)?;
+            ready!(guard.is_itself(self.world, from))?;
             ready!(guard.begins(self.world, to, 0))?;
             ready!(guard.brings(self.world, from, to))?;
             // Only its letters get bigger or smaller.
@@ -1015,7 +1037,7 @@ impl World for Guarded<'_> {
     }
 
     fn door(&mut self) -> &mut Door {
-        if self.guard.looks && self.door.is_none() {
+        if self.door.is_none() {
             self.door = Some(Box::new(self.world.door().clone()));
         }
         self.world.door()

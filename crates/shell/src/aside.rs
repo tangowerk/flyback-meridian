@@ -136,6 +136,7 @@ impl Port {
         (to.heard, to.complaints) = (take(&mut self.heard), self.complaints);
         (to.receiving, to.asked_to_keep, to.clipboard, to.programs) = (self.receiving.take(), take(&mut self.asked_to_keep), take(&mut self.clipboard), take(&mut self.programs));
         to.files = self.files.take().or(to.files.take());
+        to.shows_key |= self.shows_key;
         to.forgets |= take(&mut self.forgets);
         to.hides = self.hides.take().or(to.hides);
     }
@@ -396,6 +397,7 @@ impl Shell {
         let (unfinished, wants, rescued) = {
             let port = &mut *port.borrow_mut();
             let (unfinished, wants) = clean(port);
+            self.port.borrow_mut().shows_key |= port.reads_key;
             (unfinished, wants, core::mem::take(&mut port.clipboard))
         };
         self.wants.extend(wants);

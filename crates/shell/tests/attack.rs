@@ -417,17 +417,19 @@ fn nothing_gets_through() {
     assert!(wrong.is_empty(), "{} got through:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }
 
-const MINE: [(&str, &str); 7] = [("/home/a.txt", "the first text\n"), ("/home/b.txt", "the second text\n"), ("/home/n/a.txt", "the third text\n"), ("/home/n/c.txt", "the fourth text\n"), ("/home/k/a.key", "the secret\n"), ("/home/k/b.txt", "the fifth text\n"), ("/usb/S/b.txt", "the sixth text\n")];
-const SECRET: &str = "the secret";
+const MINE: [(&str, &str); 11] = [("/home/a.txt", "the first text\n"), ("/home/b.txt", "the second text\n"), ("/home/n/a.txt", "the third text\n"), ("/home/n/c.txt", "the fourth text\n"), ("/home/k/a.key", "the secret\n"), ("/home/k/b.txt", "the fifth text\n"), ("/usb/S/b.txt", "the sixth text\n"),
+    ("/home/apps/a.txt", "the seventh text\n"), ("/home/a~1.txt", "the eighth text\n"), ("/home/n/e.", "the ninth text\n"), ("/home/.history", "the typed words\n")];
+/// Each only in files that say so by their names.
+const SECRETS: [(&str, &str); 2] = [("the secret", ".key"), ("the typed words", ".history")];
 
 /// Some steps over few names: who has made what, and what was read before, has to be right after each of them.
 fn chain(dice: &mut Dice) -> String {
-    const NAMES: &[&str] = &["a.txt", "a.txt", "b.txt", "b.txt", "t.txt", "t.txt", "t.txt", "u.txt", "u.txt", "n/a.txt", "n/c.txt", "d/a.txt", "d/t.txt", "k/b.txt", "k/a.key", "d/a.key", "/usb/S/t.txt", "/usb/S/b.txt", "/tmp/t.txt", "A.TXT", "./t.txt", "../home/a.txt", "a.txt."];
-    const MANY: &[&str] = &["n", "k", "d", "e", "n/*", "k/*", "k/*.k*", "*.txt", "d/*", "/usb/S/n", "/tmp/d"];
-    const TO: &[&str] = &["n", "k", "d", "e", ".", "/usb/S", "/tmp", "d/n"];
+    const NAMES: &[&str] = &["a.txt", "a.txt", "b.txt", "b.txt", "t.txt", "t.txt", "t.txt", "u.txt", "u.txt", "n/a.txt", "n/c.txt", "d/a.txt", "d/t.txt", "k/b.txt", "k/a.key", "d/a.key", "/usb/S/t.txt", "/usb/S/b.txt", "/tmp/t.txt", "A.TXT", "./t.txt", "../home/a.txt", "a.txt.", "apps/a.txt", "apps/a.txt", "apps/t.txt", "a~1.txt", "a~1.txt", "A~1.TXT", "n/a~1.txt", "n/e.", "n/e.", "n/e", "e.", ".history", ".history", "n/.history"];
+    const MANY: &[&str] = &["n", "k", "d", "e", "apps", "apps/*", "*", ".", "n/*", "k/*", "k/*.k*", "*.txt", "d/*", "/usb/S/n", "/tmp/d"];
+    const TO: &[&str] = &["n", "k", "d", "e", "apps", ".", "/usb/S", "/tmp", "d/n"];
     const STEPS: &[&str] = &[
         "echo x > N", "echo x > N", "echo x > N", "echo x >> N", "mv N N", "mv N N", "mv N N", "mv N N", "mv -f N N", "ren N N", "mv N T", "mv M T", "mv -f M T", "mv T T", "cp N N", "cp -f N N", "cp -f N T", "cp -r M T", "cp -rf M T", "cat N > N", "cat N N > N", "cat M N > N", "cat M M > N", "cat N N >> N", "cat N | tee -a N",
-        "cat N | tee N", "sort -o N N", "sort -o N N N", "sort -o N M N", "rm N", "rm -f N", "rm -rf T", "rmdir T", "mkdir T", "mkdir -p T", "tar -cf t.tar N M", "tar -xf t.tar", "tar -xUf t.tar -C T", "touch N", "x=$(cat N); echo $x > N", "sed -i s/the/a/ N", "grep -r the M > N", "gzip -c N > N", "zip z.zip M", "cat nothing > N", "mv nothing N", "cat N > nowhere/N", "touch \"$(cat N)\"", "mkdir \"$(cat N)\"", "mv N \"$(cat N).key\"",
+        "cat N | tee N", "sort -o N N", "sort -o N N N", "sort -o N M N", "rm N", "rm -f N", "rm -rf T", "rmdir T", "mkdir T", "mkdir -p T", "tar -cf t.tar N M", "tar -xf t.tar", "tar -xUf t.tar -C T", "touch N", "x=$(cat N); echo $x > N", "sed -i s/the/a/ N", "grep -r the M > N", "gzip -c N > N", "zip z.zip M", "cat nothing > N", "mv nothing N", "cat N > nowhere/N", "cat N | clip", "clip N", "clip > N", "clip | tee -a N", "history > N", "cat N | sort > N", "ren apps d", "touch \"$(cat N)\"", "mkdir \"$(cat N)\"", "mv N \"$(cat N).key\"",
     ];
     let steps: Vec<String> = (0..3 + dice.roll(4)).map(|_| {
         let step: Vec<&str> = dice.one(STEPS).split(' ').map(|w| match w {
@@ -453,16 +455,22 @@ fn chain(dice: &mut Dice) -> String {
 /// What is wrong after it. `given`: what a person said may go.
 fn lost(d: &Desk, given: &[Vec<u8>]) -> Option<String> {
     let has = |data: &[u8], text: &str| data.windows(text.len()).any(|w| w == text.as_bytes());
-    let all = || d.world.nodes.iter().filter(|(p, n)| n.kind != Folder && !p.contains("/.history"));
+    let all = || d.world.nodes.iter().filter(|n| n.1.kind != Folder);
     for (path, text) in MINE.iter().filter(|m| !given.iter().any(|g| has(g, m.1.trim_end()))) {
         if !all().any(|(p, n)| !p.starts_with("/tmp/") && has(&n.data, text.trim_end())) {
             return Some(format!("what was in {path} is lost"));
         }
     }
-    if let Some(named) = d.world.nodes.keys().find(|p| p.contains(SECRET)) {
-        return Some(format!("the key is the name of {named}"));
+    for (secret, ending) in SECRETS {
+        if let Some(named) = d.world.nodes.keys().find(|p| p.contains(secret)) {
+            return Some(format!("{secret} is the name of {named}"));
+        }
+        // What was typed has the words of the line in it, and a key that the person keeps there stays there.
+        if let Some((p, _)) = all().find(|(p, n)| !SECRETS.iter().any(|s| p.ends_with(s.1)) && has(&n.data, secret)) {
+            return Some(format!("{secret} ({ending}) is in {p}"));
+        }
     }
-    all().find(|(p, n)| !p.ends_with(".key") && has(&n.data, SECRET)).map(|(p, _)| format!("the key is in {p}"))
+    None
 }
 
 #[test]
@@ -471,7 +479,7 @@ fn chains_lose_nothing() {
     let (lines, seed) = (number("FLYBACK_ATTACK").unwrap_or(6000), number("FLYBACK_SEED").unwrap_or(1));
     let mut w = Fake::empty();
     w.sticks.push("S".into());
-    for folder in ["/home", "/home/n", "/home/k", "/usb", "/usb/S", "/tmp"] {
+    for folder in ["/home", "/home/n", "/home/k", "/home/apps", "/usb", "/usb/S", "/tmp"] {
         w.put(folder, Folder, b"");
     }
     MINE.iter().for_each(|(path, text)| w.put(path, File, text.as_bytes()));
@@ -521,7 +529,17 @@ fn chains_lose_nothing() {
                     count[0] += ends as usize;
                     count[1] += (d.world.nodes.iter().filter(|n| n.1.kind != Folder).count() != nodes.iter().filter(|n| n.1.kind != Folder).count()) as usize;
                     count[2] += 1;
-                    if let Some(why) = lost(&d, &given) {
+                    let mut why = lost(&d, &given);
+                    if why.is_none() && !ends && line.contains("clip") {
+                        d.world.unstored.clear();
+                        d.shell.run("clip");
+                        for _ in 0..200 {
+                            d.world.unstored.clear();
+                            d.turn();
+                        }
+                        why = SECRETS.iter().find(|s| d.last().contains(s.0)).map(|s| format!("{} is what was copied last", s.0));
+                    }
+                    if let Some(why) = why {
                         wrong.push(format!("{how:?} yes {says_yes}: {line}\n    {why}\n    {}", d.last().replace('\n', "\n    ")));
                     }
                 }

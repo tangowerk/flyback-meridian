@@ -367,6 +367,7 @@ impl Drop for Back {
             // A key may be in any value, and the next line may say it.
             if self.guard.heard.get() {
                 (state.vars, state.args, state.last) = (self.was.vars.clone(), self.was.args.clone(), self.was.last.clone());
+                state.status = state.status.min(1);
             }
         }
     }
