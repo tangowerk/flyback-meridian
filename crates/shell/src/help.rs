@@ -86,10 +86,9 @@ fn page(c: &Command, columns: usize) -> Vec<Line> {
 }
 
 /// Commands that have to do with something: `man -k copy`.
-pub fn about(word: &str, columns: usize) -> Res<Input> {
+pub fn named(word: &str, columns: usize) -> Vec<Line> {
     let word = word.to_lowercase();
-    let lines = list(table::all().filter(|c| c.name.contains(&word) || c.what.to_lowercase().contains(&word)), columns);
-    if lines.is_empty() { Err(format!("man: no command has to do with {word}")) } else { Ok(Fixed::of(lines.into_iter().map(|l| Thing::Row(l, None)))) }
+    list(table::all().filter(|c| c.name.contains(&word) || c.what.to_lowercase().contains(&word)), columns)
 }
 
 /// A command, a group of them or something about the language.

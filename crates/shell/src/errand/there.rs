@@ -5,7 +5,7 @@ use super::{
     pack::{Pack, Raw},
     talk::{self, Ask, Hear, Job, PIECE, Reply, Say, State, Step, Tell},
 };
-pub use crate::ask::Book;
+pub use crate::manual::Book;
 use crate::{
     call::Did,
     commands::{self, Args, none},
@@ -386,6 +386,10 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
             "gopher" | "gemini" => crate::gopher::gopher(ctx, command.unwrap_or_default(), flags, words).await,
             command @ ("curl" | "wget") => crate::fetch::by_ftp(ctx, if command == "wget" { "wget" } else { "curl" }, flags, words).await,
             "ftp" => crate::ftp::ftp(ctx, flags, words, input).await,
+            "man" => {
+                let typed: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+                crate::manual::man(ctx, books, flags.iter().rfind(|f| f.0 == 'k').map(|f| f.1.as_str()), &typed)
+            }
             "ask" => crate::ask::ask(ctx, flags, words, about, books).await,
             "bc" => match input {
                 Some(input) => Ok(crate::bc::bc(input, flags.iter().any(|f| f.0 == 'l'))),
@@ -403,7 +407,7 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
     })
 }
 
-/// Does what the shell wants. The program's code at its end is for nobody. `books`: the chapters of the manual, for `ask`.
+/// Does what the shell wants. The program's code at its end is for nobody. `books`: the chapters of the manual, for `man` and `ask`.
 pub fn run(wire: &mut dyn Wire, books: &'static [Book]) {
     let mut world = Remote { wire, open: None, reply: None, moved: false, gone: false, shell_us: 0, heard: 0, time: 0, zone: Zone::Utc, door: Door::default() };
     let first = Say { tells: Vec::new(), state: None, ask: Some((Ask::Job(VERSION), true)), step: Step::Works { us: 0 } };

@@ -9955,7 +9955,7 @@ def stan(me, model, again, qmp_path, wait, port):
     there.until(r"\A/\Z", 30)
     # Slow, and stopped in the middle: by Escape and by Ctrl+C, and the shell is back at once.
     for stop in ("\x1b", "\x03"):
-        there.type("ask slow\r")
+        there.type("ask how slow\r")
         there.until(r"^We had", 30)
         there.type(stop)
         begun = time.monotonic()

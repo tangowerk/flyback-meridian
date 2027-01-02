@@ -165,10 +165,10 @@ fn a_conversation() {
 fn escape_stops_an_answer() {
     let (servers, mut d) = start();
     lead(&mut d, &servers, "");
-    for asked in ["slow please", "huge please", "silent please"] {
+    for asked in ["how slow please", "how huge please", "how silent please"] {
         d.shell.text(&format!("ask {asked}\n"));
-        let begun = |d: &Desk| d.last().contains(if asked.starts_with("slow") { "We had" } else { "more and more" });
-        if asked.starts_with("silent") { (0..200).for_each(|_| d.turn()) } else { until(&mut d, asked, begun) }
+        let begun = |d: &Desk| d.last().contains(if asked.contains("slow") { "We had" } else { "more and more" });
+        if asked.contains("silent") { (0..200).for_each(|_| d.turn()) } else { until(&mut d, asked, begun) }
         d.shell.press_key(Key::Escape, false, false, false);
         for _ in 0..200 {
             d.turn();
@@ -177,10 +177,10 @@ fn escape_stops_an_answer() {
         assert!(!d.shell.is_reading());
     }
     // One that never ends does, by itself.
-    let said = run(&mut d, "ask huge please");
+    let said = run(&mut d, "ask how huge please");
     assert!(said.len() < 40_000 && said.contains("more and more"), "{}", said.len());
     // Ctrl+C is the same as everywhere.
-    d.shell.text("ask slow please\n");
+    d.shell.text("ask how slow please\n");
     (0..200).for_each(|_| d.turn());
     d.shell.press_key(Key::Ctrl('c'), false, true, false);
     d.settle();
@@ -199,7 +199,7 @@ fn lines_that_do_not_work_are_mended() {
     assert_eq!(said, "One of those again.\n(A command of his doesn't work here and was left out.)\nThen play.");
     assert_eq!(typed(&d), "");
     for asked in ["ask how do I look it up", "ask how does it look once more"] {
-        assert_eq!(run(&mut d, asked), "Found it in the drawer.\n  mkdir b");
+        assert_eq!(run(&mut d, asked).lines().filter(|l| !l.starts_with("Stan reads: ")).collect::<Vec<_>>().join("\n"), "Found it in the drawer.\n  mkdir b");
     }
 }
 

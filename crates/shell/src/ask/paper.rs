@@ -62,6 +62,33 @@ const LARGEST: usize = 16 << 10;
 const SIGHTS: usize = 4;
 const LEFT_OUT: &str = "(A command of his doesn't work here and was left out.)";
 
+/// How a sentence begins that only says that there is no command, and what it then says of it. Whoever asked wants to hear something, or nothing at all.
+const IDLE: [&str; 13] = ["kein befehl", "keine befehle", "kein weiterer befehl", "keine weiteren befehle", "hier ist kein befehl", "dafür ist kein befehl", "es ist kein befehl", "dazu ist kein befehl", "no command", "no further command", "no more command", "nothing to look up", "nichts nachzuschlagen"];
+const NEEDED: [&str; 7] = ["nötig", "notwendig", "erforderlich", "gebraucht", "needed", "necessary", "required"];
+const LONGEST_IDLE: usize = 100;
+/// As a whole answer: he has nothing to look up, or to mend.
+const NOTHING: &str = "NONE";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Idle {
+    /// Its end will tell.
+    Perhaps,
+    Yes,
+    No,
+}
+
+/// Whether this sentence is one of these.
+fn idles(sentence: &str) -> Idle {
+    let words = sentence.trim_start_matches([' ', '(', '[', '*', '_', '-']).to_lowercase();
+    let bare = words.trim_end_matches(['.', '!', ')', ']', '*', ' ', '\n']);
+    let is_over = words.ends_with(['.', '!', ')', '\n']);
+    if !is_over && words.len() < LONGEST_IDLE && IDLE.iter().any(|i| i.starts_with(&words) || words.starts_with(i)) {
+        return Idle::Perhaps;
+    }
+    let is_one = is_over && IDLE.iter().any(|i| bare.trim_end_matches('s') == *i || bare.starts_with(i) && NEEDED.iter().any(|n| bare.contains(n)));
+    if is_one { Idle::Yes } else { Idle::No }
+}
+
 /// Takes his words apart, line by line: most of them can be shown while they come.
 #[derive(Default)]
 pub struct Pieces {
@@ -83,6 +110,14 @@ pub struct Pieces {
     /// This one is words.
     flows: bool,
     fenced: bool,
+    /// The beginning of a sentence that may be one that nobody needs, and whether one begins now.
+    quiet: String,
+    goes_on: bool,
+    /// The letter before was the end of one.
+    stops: bool,
+    /// Something of this line is there, or something of it was left out.
+    has_words: bool,
+    left_out: bool,
     /// A `*` that may be the first of two.
     star: bool,
     all: Vec<Piece>,
@@ -188,10 +223,66 @@ impl Pieces {
     fn may_be_more(&self) -> bool {
         let line = self.line.trim_start();
         let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (matches!(word, FILE | SCRIPT) || line.trim_end() == word || word == LIST && line[word.len()..].starts_with(':'));
-        line.is_empty() || self.fenced || self.file.is_some() || self.below.is_some() || !self.listed.is_empty() || begins(MORE) || begins(SCRIPT) || begins(END) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && self.web && web::is_wish(line) || self.looks && [LOOK, SEE, web::SEARCH, web::READ].iter().take(if self.web { 4 } else { 2 }).any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
+        line.is_empty() || self.fenced || self.file.is_some() || self.below.is_some() || !self.listed.is_empty() || begins(MORE) || begins(NOTHING) || line.trim_end().trim_end_matches('.') == NOTHING || begins(SCRIPT) || begins(END) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && self.web && web::is_wish(line) || self.looks && [LOOK, SEE, web::SEARCH, web::READ].iter().take(if self.web { 4 } else { 2 }).any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
     }
 
+    /// It had no room for the rest: half a command is another one.
+    pub fn is_cut(&mut self) {
+        if !self.flows && self.line.trim_start().starts_with(['$', '`']) {
+            self.line.clear();
+        }
+    }
+
+    /// A letter of a sentence, unless that is one that nobody needs.
     fn word(&mut self, c: char, new: &mut Vec<Piece>) {
+        if self.goes_on {
+            return self.letter(c, new);
+        }
+        // What has closed it belongs to it.
+        if self.quiet.is_empty() && self.left_out && matches!(c, ')' | ']' | '*') {
+            return;
+        }
+        self.quiet.push(c);
+        match idles(&self.quiet) {
+            Idle::Perhaps => (),
+            Idle::Yes => {
+                self.quiet.clear();
+                self.left_out = true;
+            }
+            Idle::No => self.says_it(new),
+        }
+    }
+
+    fn says_it(&mut self, new: &mut Vec<Piece>) {
+        self.goes_on = true;
+        for c in core::mem::take(&mut self.quiet).chars() {
+            self.letter(c, new);
+        }
+    }
+
+    /// The end of a line ends a sentence, too. Whether anything of it is there.
+    fn ends_sentence(&mut self, new: &mut Vec<Piece>) -> bool {
+        if !self.quiet.is_empty() {
+            if idles(&format!("{}\n", self.quiet)) == Idle::Yes {
+                self.quiet.clear();
+                self.left_out = true;
+            } else {
+                self.says_it(new);
+            }
+        }
+        (self.goes_on, self.stops) = (false, false);
+        let is_empty = core::mem::take(&mut self.left_out) && !self.has_words;
+        self.has_words = false;
+        !is_empty
+    }
+
+    fn letter(&mut self, c: char, new: &mut Vec<Piece>) {
+        self.has_words |= c.is_alphanumeric();
+        if c == ' ' && self.stops {
+            self.goes_on = false;
+        }
+        self.stops = matches!(c, '.' | '!' | '?' | ':');
+
         if c == '*' && !self.star {
             self.star = true;
             return;
@@ -234,10 +325,11 @@ impl Pieces {
             return;
         }
         if core::mem::take(&mut self.flows) {
+            let is_there = self.ends_sentence(new);
             if core::mem::take(&mut self.star) {
                 new.push(Piece::Words("*".into()));
             }
-            return new.push(Piece::Words("\n".into()));
+            return new.extend(is_there.then(|| Piece::Words("\n".into())));
         }
         if let Some(wanted) = words.strip_prefix(LOOK).filter(|w| self.looks && !w.starts_with(char::is_alphabetic)) {
             let wanted = wanted.trim_start_matches(':').trim();
@@ -282,7 +374,7 @@ impl Pieces {
             return;
         }
         // The end of a text that had no beginning.
-        if words == END {
+        if words == END || words.trim_end_matches('.') == NOTHING {
             return;
         }
         if words.starts_with(SCRIPT) {
@@ -303,7 +395,9 @@ impl Pieces {
             for c in words.chars() {
                 self.word(c, new);
             }
-            new.push(Piece::Words("\n".into()));
+            if self.ends_sentence(new) {
+                new.push(Piece::Words("\n".into()));
+            }
         }
     }
 
@@ -348,7 +442,7 @@ impl Pieces {
     /// What he says instead of a line, if that is something.
     pub fn words(&self) -> Option<Piece> {
         let said = self.all().0;
-        (!said.is_empty() && said != "NONE").then(|| Piece::Words(said + "\n"))
+        (!said.is_empty()).then(|| Piece::Words(said + "\n"))
     }
 
     /// His text gets another name, also where he runs it.
@@ -397,6 +491,14 @@ impl Pieces {
     /// And is run once, if he has forgotten that.
     pub fn runs(&mut self, line: String) {
         self.all.push(Piece::Line(line));
+    }
+
+    /// Nothing of it is for anybody: not a word, no line and no text.
+    pub fn is_silent(&self) -> bool {
+        self.wrong.is_empty() && !self.all.iter().any(|p| match p {
+            Piece::Words(words) => !words.trim().is_empty(),
+            _ => true,
+        })
     }
 
     /// The lines that nobody has looked at yet.
@@ -613,6 +715,27 @@ mod tests {
                 assert_eq!(flat(&shown), is, "{said} {piece}");
             }
         }
+    }
+
+    /// Who waits for an answer doesn't want to hear that there is none.
+    #[test]
+    fn nothing_of_no_command() {
+        for (said, is) in [
+            ("Kein Befehl nötig.", ""), ("(Kein Befehl nötig.)", ""), ("Kein Befehl nötig", ""), ("NONE", ""), ("NONE.\n", ""), ("No command needed.\nIt runs.", "It runs.\n"), ("No commands", ""),
+            ("Na klar. Kein Befehl nötig.", "Na klar.\n"), ("Hier ist kein Befehl nötig. Der Ton geht.", "Der Ton geht.\n"), ("Keine weiteren Befehle erforderlich!\n$ ls", "<ls>"),
+            ("Kein Befehl hier kann das.", "Kein Befehl hier kann das.\n"), ("Keiner da. Nobody is.", "Keiner da. Nobody is.\n"), ("No command of mine does that.", "No command of mine does that.\n"), ("None of them is there.", "None of them is there.\n"),
+        ] {
+            for piece in 1..30 {
+                let (p, _) = read(said, piece, false);
+                let all: String = flat(&p.all).lines().map(|l| format!("{}{}", l.trim(), if l.starts_with('<') { "" } else { "\n" })).collect();
+                assert_eq!(all, is, "{said} in {piece}");
+            }
+        }
+        let (mut p, known) = (Pieces::new(false), Known::default());
+        p.feed("Here.\n$ rm /home/old", &known);
+        p.is_cut();
+        p.end(&known);
+        assert_eq!(p.all(), ("Here.".to_string(), Vec::new()));
     }
 
     #[test]

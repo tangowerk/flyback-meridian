@@ -91,7 +91,7 @@ impl Leave {
             "curl" | "wget" => (Kind::Carries, &[]),
             "part" | "hdimage" => (Kind::Images, &[]),
             "diff" => (Kind::Reads, &[]),
-            "bc" => (Kind::Counts, &[]),
+            "bc" | "man" => (Kind::Counts, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
             "ask" => (Kind::Own, &[places::TALK]),
             "floppy" => (Kind::Named, &[places::FLOPPY]),

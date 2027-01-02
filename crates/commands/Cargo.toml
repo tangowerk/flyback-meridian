@@ -13,6 +13,9 @@ flyback-heap = { path = "../heap" }
 flyback-process = { path = "../process" }
 flyback-shell = { path = "../shell" }
 
+[build-dependencies]
+flyback-manual = { path = "../manual" }
+
 [[bin]]
 name = "commands"
 path = "src/main.rs"

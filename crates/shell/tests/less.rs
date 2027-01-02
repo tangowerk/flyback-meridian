@@ -173,10 +173,38 @@ fn man() {
     assert!(seen(&d).starts_with("ls ["), "{}", seen(&d));
     keys(&mut d, "q");
     assert!(d.run("man nothing").contains("nothing"));
-    assert!(d.run("man").starts_with("man: which command?"));
     assert!(d.run("man -k calendar").starts_with("cal "));
-    assert_eq!(d.run("man -k qqq"), "man: no command has to do with qqq");
+    assert_eq!(d.run("man -k qqq"), "man: nothing has to do with qqq. man lists all pages, help all commands");
     assert_eq!(d.run("man cal | head -n 1"), "cal [-s] [-y] [[month] year]");
+}
+
+/// Its pages are in commands.app, and so is what looks in them.
+#[test]
+fn the_manual() {
+    let mut d = open("man disks");
+    assert_eq!(seen(&d), "Disks  (Games)|man disks  3 (END)");
+    keys(&mut d, "q");
+    assert_eq!(d.run("man disks | cat"), "Disks  (Games)\n\nF9 and then Disks changes the disk.");
+    assert_eq!(d.run("man USB disks | tail -n 1"), "They are in /usb.");
+    // The only one that begins so.
+    assert_eq!(d.run("man usb-d | tail -n 1"), "They are in /usb.");
+    let all = d.run("man | cat");
+    assert!(all.starts_with("Games\ndisks") && all.contains("\nusb-disks  sticks\n") && all.contains("man -k sound"), "{all}");
+    let found = d.run("man -k disk");
+    assert!(found.contains("mkdisk  ") && found.contains("\nman disks  change disks in a game") && found.contains("\nman usb-disks"), "{found}");
+    assert!(d.run("man -k changes the disk").ends_with("man disks  change disks in a game"), "{}", d.last());
+    assert!(d.run("man disks nothing like that").contains("has nothing called"));
+    // A group of commands has no page, but help knows it, and a setting has neither.
+    assert!(d.run("man files | cat").starts_with("ls  ") && d.run("man volume | cat").contains("volume"), "{}", d.last());
+    // Without the file what the kernel knows is still there, and it says what is missing.
+    d.world.commands = None;
+    assert!(d.run("man ls | head -n 1").starts_with("ls ["));
+    assert!(d.run("man files | cat").starts_with("ls  "));
+    for line in ["man", "man disks"] {
+        assert!(d.run(line).starts_with("man: commands.app is missing: update Flyback again"), "{line}: {}", d.last());
+    }
+    let found = d.run("man -k disk");
+    assert!(found.contains("mkdisk  ") && found.contains("commands.app is missing"), "{found}");
 }
 
 #[test]

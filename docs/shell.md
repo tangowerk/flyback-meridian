@@ -90,6 +90,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`). On a screen of 40 columns the time of day stays away and long names are shortened in the middle, `The Great Gi…+9].d64`; so it is with all tables. Through a pipe, into a file and over SSH all of it goes |
 | `cat notes.txt` | shows a text |
 | `less notes.txt`, `ls -l \| less` | page by page, on the whole screen: Space goes on, `b` back, `/word` finds, `n` the next one, `q` ends it. The wheel works, too. `man cp` shows the help of a command like that |
+| `man`, `man disks` | the manual, as it is [on the web](https://tangowerk.github.io/flyback-meridian/manual/): all pages with a few words each, or one of them. `man amiga-500 hard disk` opens only that part, `man -k sound` looks through commands and pages. It is always the manual of this very version, and it is in `commands.app` |
 | `edit notes.txt` | writes one (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
@@ -195,7 +196,7 @@ A game that was started has a line in the shell that says what became of it: it 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
-A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `diff`, `bc`, `hdimage`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, [`floppy`](floppy.md), `part`, `ask`, the player of [text adventures](stories.md), and what `curl` and `wget` do with `ftp://`. Nothing about them is different, and nobody is asked for
+A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `diff`, `bc`, `hdimage`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, [`floppy`](floppy.md), `part`, `ask`, `man`, the player of [text adventures](stories.md), and what `curl` and `wget` do with `ftp://`. Nothing about them is different, and nobody is asked for
 anything. The file comes with the image and with updates, and belongs to its kernel: if it is missing, or is another one, they say so, and all else works.
 They run as [programs](tools.md) do, so they need what those need. On a Pi with 1 GB there is no memory for them while a [recording](record.md) runs: `ed: a recording has the memory for programs`. Beside eight
 other programs there is no room for one more: `ed: too many programs run already`. Stop the recording, or one of the others, and type it again.
