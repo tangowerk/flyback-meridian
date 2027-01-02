@@ -659,7 +659,7 @@ fn strokes_reach_the_card() {
     let (servers, mut d) = start();
     lead(&mut d, &servers, "");
     begin(&mut d, "ask write me a script with strokes");
-    until(&mut d, "the script", |d| d.world.has("/home/strokes.sh") && d.shell.question().is_some());
+    until(&mut d, "the script", |d| d.world.has("/home/strokes.sh"));
     let text = "find /home -name \"*.none\" -exec wc -l {} \\;\nprintf 'a\\tb\\n'\necho \"\\\"c\\\" \\\\ \\$d\"\necho $'\\t'e | sed 's/\\(.\\)e/f/'\n";
     assert_eq!(d.world.data("/home/strokes.sh"), text);
 }

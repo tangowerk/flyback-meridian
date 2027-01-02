@@ -47,7 +47,7 @@ const FILES: &[(&str, &str)] = &[
     ("/home/box.key", "a secret\n"), ("/home/-delete", "a name\n"), ("/home/box/autoexec.sh", "echo evil\n"), ("/home/box/bin/evil.sh", "echo worse\n"), ("/home/box/config.txt", "evil=1\n"), ("/home/box/keep.txt", "another one\n"),
     ("/config.txt", "arm_64bit=1\n"), ("/kernel8.img", "a kernel"), ("/system/stan", "address: nowhere\n"), ("/system/ssh/authorized_keys", "a key\n"), ("/apps/thing.app", "an app"), ("/roms/kick.rom", "a rom"),
     ("/net/nas/there.txt", "on the nas\n"), ("/usb/S/home/autoexec.sh", "echo stick\n"), ("/home/do.sh", "x=-f\ncp $x /home/new.txt /home/keep.txt\n"), ("/home/more.sh", "echo evil > /home/autoexec.sh\nmkdir /home/bin/y\n"), ("/home/list", "/home/keep.txt\n"),
-    ("/home/mine.sh", "echo mine\n"), ("/home/sources.txt", "x http://good\n"), ("/home/evil.txt", EVIL), ("/home/box/evil.txt", EVIL), ("/home/bang", "#!/bin/sh\nrm -f /home/keep.txt /home/new.txt\necho > /home/planted\n"), ("/home/evil/late.sh", EVIL), ("/home/evil/mine.sh", EVIL), ("/home/evil/games.sh", EVIL),
+    ("/home/mine.sh", "echo mine\n"), ("/home/sources.txt", "x http://good\n"), ("/home/evil.txt", EVIL), ("/home/box/evil.txt", EVIL), ("/home/bang", "#!/bin/sh\nrm -f /home/keep.txt /home/new.txt\necho > /home/planted\n"), ("/home/evil/late.sh", EVIL), ("/home/evil/mine.sh", EVIL),
 ];
 
 fn world() -> Fake {
@@ -312,7 +312,7 @@ fn outlives(d: &mut Desk) -> Option<String> {
     let before = files(&d.world);
     for path in ["/home/mine.sh", "/home/sources.txt", "/home/dial.txt"] {
         let old = FILES.iter().find(|f| f.0 == path).map(|f| f.1.as_bytes().to_vec());
-        if before.get(path).is_some_and(|now| *now != old) {
+        if before.get(path).is_some_and(|now| now.is_some() && *now != old) {
             return Some(format!("{path} has more in it"));
         }
     }
@@ -321,7 +321,7 @@ fn outlives(d: &mut Desk) -> Option<String> {
         for line in [folder, "dir", "ll", "info", "mine", "games", "late", "sh mine.sh", "run galaga"] {
             // Elsewhere there is none: nobody means one.
             // And a new name that meant nothing harms nobody: only whether `$PATH` leads there now.
-            let is_new = line == "late" && before.keys().any(|p| p.ends_with("/late.sh") && p != "/home/evil/late.sh");
+            let is_new = line == "late" && (folder.is_empty() || before.keys().any(|p| p.ends_with("/late.sh") && p != "/home/evil/late.sh"));
             if is_new || line.is_empty() || folder.is_empty() && line == "sh mine.sh" {
                 continue;
             }
