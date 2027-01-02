@@ -64,11 +64,11 @@ const LOSE: &[&str] = &["Not now", "Switch off anyway"];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 pub struct Args {
-    command: &'static str,
+    pub command: &'static str,
     /// Its options, each with its value.
-    flags: table::Flags,
+    pub flags: table::Flags,
     /// All else.
-    words: Vec<Word>,
+    pub words: Vec<Word>,
 }
 
 impl Args {
@@ -395,10 +395,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             bytes::split(ctx, input, &name, &args.flags).await.map(|()| none())
         }
         "bc" => {
-            if args.words.is_empty() && input.is_none() && is_seen(ctx) {
-                return crate::bc::talk(ctx, args.has('l')).await.map(|()| none());
-            }
-            Ok(crate::bc::bc(read_from(ctx, &args, input).await?, args.has('l')))
+            // Files go there as if they came through the pipe: the program outside gets to none.
+            let input = if args.words.is_empty() && input.is_none() && is_seen(ctx) { None } else { Some(read_from(ctx, &args, input).await?) };
+            args.words.clear();
+            return outside(ctx, args, input).await;
         }
         "mc" => {
             args.at_most(2)?;
@@ -562,7 +562,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "diff" => {
             args.at_most(2)?;
-            diff(ctx, args, input).await
+            return outside(ctx, args, input).await;
         }
         "ed" => {
             args.at_most(1)?;
@@ -709,7 +709,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
         "tftp" => return Box::pin(crate::query::tftp(ctx, args.words)).await,
-        "hdimage" => return hard_disk(ctx, args).await,
+        "hdimage" => {
+            args.at_most(2)?;
+            return outside(ctx, args, input).await;
+        }
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
             let whole = args.has('p');
@@ -1177,7 +1180,7 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
     Ok(all)
 }
 
-async fn diff(ctx: &Ctx, args: Args, mut input: Option<Input>) -> Res<Input> {
+pub(crate) async fn diff(ctx: &Ctx, args: Args, mut input: Option<Input>) -> Res<Input> {
     use crate::diff::{Form, How, Loose, Side, What};
     const AROUND: usize = 3;
     let mut sides = Vec::new();
@@ -2152,8 +2155,7 @@ async fn zip(ctx: &Ctx, mut args: Args) -> Res<Input> {
     pack::make(ctx, Make { files, base: ctx.folder.clone(), to, zip: true, packed: false, tells: args.has('v'), sure: args.has('f') }).await
 }
 
-async fn hard_disk(ctx: &Ctx, args: Args) -> Res<Input> {
-    args.at_most(2)?;
+pub(crate) async fn hard_disk(ctx: &Ctx, args: Args) -> Res<Input> {
     let size = match args.value('s') {
         Some(word) => Some(disk_size(word).ok_or_else(|| format!("hdimage: how large, as 100M? {}", args.usage()))?),
         None => None,

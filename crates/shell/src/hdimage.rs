@@ -19,7 +19,7 @@ use flyback_home::{Kind, Zone};
 use flyback_zip as zip;
 
 /// Where the PC's disks are, and the one with DOS.
-const GAMES: &str = "/games/pc";
+pub(crate) const GAMES: &str = "/games/pc";
 const SYSTEMS: &str = "/roms/pc";
 /// Free on it for what a game saves, if nobody says how large it is to be.
 const SPARE: u64 = 8 << 20;

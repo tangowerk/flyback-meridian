@@ -31,6 +31,10 @@ enum Kind {
     Packs,
     /// `floppy`: the one or two files that are named to it, and its own.
     Named,
+    /// `diff`: reads any file, and can bring nothing of it anywhere.
+    Reads,
+    /// `bc`: has what comes through the pipe or from a person, and nothing else.
+    Counts,
     /// These only ask somebody.
     Asks,
     /// Keeps its own files.
@@ -85,7 +89,9 @@ impl Leave {
             "ftp" => (Kind::Carries, &[]),
             // Only for addresses with ftp://.
             "curl" | "wget" => (Kind::Carries, &[]),
-            "part" => (Kind::Images, &[]),
+            "part" | "hdimage" => (Kind::Images, &[]),
+            "diff" => (Kind::Reads, &[]),
+            "bc" => (Kind::Counts, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
             "ask" => (Kind::Own, &[places::TALK]),
             "floppy" => (Kind::Named, &[places::FLOPPY]),
@@ -258,7 +264,7 @@ impl Leave {
                 called(path) || before.is_some_and(called) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder))
             }
             Kind::Packs => self.gives && self.folder.is_empty() && called(path) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder)),
-            Kind::Asks | Kind::Own => false,
+            Kind::Asks | Kind::Own | Kind::Reads | Kind::Counts => false,
             Kind::Saves | Kind::Carries | Kind::Images => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
         }
     }
@@ -311,8 +317,8 @@ impl Leave {
         }
         let on_the_way = || self.own.iter().any(|own| path::inside(own, path).is_some());
         let may = self.is_own(path) || match (self.kind, deed) {
-            (Kind::Edits | Kind::Patches, Deed::Look | Deed::Read) => true,
-            (Kind::Edits | Kind::Named, Deed::Folder) | (Kind::Asks, _) => false,
+            (Kind::Edits | Kind::Patches | Kind::Reads, Deed::Look | Deed::Read) => true,
+            (Kind::Edits | Kind::Named, Deed::Folder) | (Kind::Asks | Kind::Counts | Kind::Reads, _) => false,
             (Kind::Named, Deed::Look | Deed::Read) if !is_beams(path) && self.is_named(|n| path::same(n, path)) => true,
             (Kind::Named, Deed::Remove) => self.is_open(path) && made.has(path),
             (Kind::Named, _) => self.is_open(path),
@@ -320,6 +326,8 @@ impl Leave {
             (Kind::Images, Deed::Look | Deed::Read) => !is_beams(path),
             // Of a copy in several files, those of the one that was there before.
             (Kind::Images, Deed::Remove) => self.is_open(path) && (made.has(path) || self.has_disks() && stem(path).is_some_and(|s| made.files.iter().any(|m| path::behind(m, s).and_then(|rest| rest.get(..4)).is_some_and(|n| stem(n).is_some())))),
+            // Where it puts them if nobody says anything else.
+            (Kind::Images, Deed::Folder) => self.command == "hdimage" && path::inside(crate::hdimage::GAMES, path).is_some(),
             (Kind::Images, _) => deed == Deed::Write && self.is_open(path),
             // What a person keeps secret there is no business of an archive.
             (Kind::Packs, Deed::Read) => !is_beams(path) && (self.gives || self.is_named(|n| path::same(n, path)) || self.is_open(path)),
@@ -382,7 +390,7 @@ impl Leave {
             },
             // And nobody else gets there: the key of the person would go with it.
             Way::Tcp(TO_TALK | TO_MODELS | TO_SEARCH) => false,
-            _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs | Kind::Images) || self.command == STORY => false,
+            _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs | Kind::Images | Kind::Reads | Kind::Counts) || self.command == STORY => false,
             // Names of computers.
             Way::Udp(None) | Way::Tcp(_) => true,
             Way::Trust { .. } => matches!(self.command, "gopher" | "gemini"),
@@ -394,7 +402,7 @@ impl Leave {
 
     /// Whether it may lead somewhere at home that nobody has named, once a person agrees. Whoever only asks one server never does.
     pub fn may_ask(&self) -> bool {
-        !matches!(self.kind, Kind::Asks | Kind::Named) && self.command != "ask"
+        !matches!(self.kind, Kind::Asks | Kind::Named | Kind::Reads | Kind::Counts) && self.command != "ask"
     }
 
     /// Whether it keeps addresses from one time to the next.
@@ -456,7 +464,7 @@ impl Leave {
             2 => self.command == STORY,
             _ => false,
         };
-        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp" | "ask")) && (!state.escape || matches!(self.command, "ask" | "part"))
+        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp" | "ask" | "bc")) && (!state.escape || matches!(self.command, "ask" | "part"))
             && (state.farewell.is_empty() && !state.has_read || self.command == "ed") && (state.failure.is_none() || matches!(self.command, "ftp" | "curl" | "wget"))
     }
 }

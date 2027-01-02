@@ -8,7 +8,7 @@ use super::{
 pub use crate::ask::Book;
 use crate::{
     call::Did,
-    commands::{self, none},
+    commands::{self, Args, none},
     parse::Word,
     streams::{Batch, Input, Step as Stepping, Stream},
     text,
@@ -193,8 +193,8 @@ impl World for Remote<'_> {
         self.zone
     }
 
-    fn room(&mut self, _: &str) -> Answer<Room> {
-        never()
+    fn room(&mut self, path: &str) -> Answer<Room> {
+        self.some_time(Ask::Room(path.into())).map(|reply| if let Some(Reply::Room(room)) = reply { room } else { Err(lost()) })
     }
 
     fn start(&mut self, _: &str) -> Answer<()> {
@@ -387,6 +387,12 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
             command @ ("curl" | "wget") => crate::fetch::by_ftp(ctx, if command == "wget" { "wget" } else { "curl" }, flags, words).await,
             "ftp" => crate::ftp::ftp(ctx, flags, words, input).await,
             "ask" => crate::ask::ask(ctx, flags, words, about, books).await,
+            "bc" => match input {
+                Some(input) => Ok(crate::bc::bc(input, flags.iter().any(|f| f.0 == 'l'))),
+                None => crate::bc::talk(ctx, flags.iter().any(|f| f.0 == 'l')).await.map(|()| none()),
+            },
+            "diff" => commands::diff(ctx, Args { command: "diff", flags, words }, input).await,
+            "hdimage" => commands::hard_disk(ctx, Args { command: "hdimage", flags, words }).await,
             "floppy" => Ok(crate::floppy::floppy(ctx, flags, words)),
             STORY => {
                 let path = words.first().map(|w| w.text.clone()).unwrap_or_default();

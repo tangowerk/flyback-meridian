@@ -838,6 +838,7 @@ impl Errand {
                 done(may, away(ctx.clone(), made.clone(), from, Some((to, true))))
             }
             Ask::Settle(path) => asks(ctx, may(&path, Deed::Look), Reply::Done, move |w| w.settle(&path)),
+            Ask::Room(path) => asks(ctx, may(&path, Deed::Look), Reply::Room, move |w| w.room(&path)),
             Ask::Doubt(path) => {
                 let may = may(&path, Deed::Look).and_then(|()| if self.leave.has_disks() { Ok(()) } else { Err(Fault::ReadOnly) });
                 asks(ctx, may, Reply::Done, move |w| w.doubt(&path))
