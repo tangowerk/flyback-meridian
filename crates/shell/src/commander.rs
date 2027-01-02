@@ -6,7 +6,7 @@
 
 mod dialog;
 mod draw;
-mod jobs;
+pub(crate) mod jobs;
 mod pane;
 
 use crate::{

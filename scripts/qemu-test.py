@@ -2143,6 +2143,7 @@ def command(qmp_path, name, **arguments):
             f.flush()
             while "return" not in (answer := json.loads(f.readline())):
                 assert "error" not in answer, f"{name}: {answer}"
+    return answer["return"]
 
 
 def status(qmp_path):
@@ -10092,6 +10093,11 @@ def test_files():
 PARTS_CARD = ROOT / "target/test-parts-card.img"
 
 
+def traffic(qmp_path):
+    """How many bytes were read from the card and written to it since the start."""
+    return sum(one["stats"]["rd_bytes"] + one["stats"]["wr_bytes"] for one in command(qmp_path, "query-blockstats"))
+
+
 def partitions(me, sticks, folder, qmp_path, wait, port):
     """Disks down to their blocks: shown, checked, copied into a file while a game runs, and changed by a person at the keyboard."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -10101,8 +10107,21 @@ def partitions(me, sticks, folder, qmp_path, wait, port):
     keys.press("127.0.0.1", "=2c", port=port)
     assert wait("post: over", timeout=60), "the start was never told to its end"
 
+    def runs(line):
+        """However slow the computer is today: it may take its time as long as it gets on, which the traffic of the card tells."""
+        one = concurrent.futures.ThreadPoolExecutor(1)
+        done, far, begin = one.submit(me.run, line, timeout=1200), None, time.monotonic()
+        # Whoever gives up doesn't wait for it: it ends with QEMU.
+        one.shutdown(wait=False)
+        since = begin
+        while not concurrent.futures.wait([done], timeout=5).done:
+            if (now := traffic(qmp_path)) != far:
+                far, since = now, time.monotonic()
+            assert time.monotonic() - since < 120, f"{line}: nothing has moved for two minutes, after {time.monotonic() - begin:.0f} s and {far} bytes"
+        return done.result()
+
     def says(line, code=0):
-        r = me.run(line, timeout=120)
+        r = runs(line)
         assert r.returncode == code, (line, r)
         return (r.stdout + r.stderr).decode()
 
@@ -10110,7 +10129,8 @@ def partitions(me, sticks, folder, qmp_path, wait, port):
         keys.press("127.0.0.1", *typed(line), "=28", port=port)
         question(ask, wait, "Go on")
         keys.press("127.0.0.1", "=4f", "@0.3", "=28", "@1", *typed(name), "=28", port=port)
-        end = time.monotonic() + 90
+        # Most of this is between the memory and a made-up stick, where nobody sees how far it is.
+        end = time.monotonic() + 600
         while not re.search(until, shown := says("part"), re.M):
             assert time.monotonic() < end, f"{line}: {shown}"
             time.sleep(0.5)
@@ -10130,7 +10150,7 @@ def partitions(me, sticks, folder, qmp_path, wait, port):
     turned(wait, answered, "longest turn before")
     assert "compared" in says("part copy 2 /home/small.img.gz")
     # The game saves its state every minute: then the copy has to say that it is none.
-    r = me.run("part copy card:1 /usb/FULL/card.img.gz", timeout=120)
+    r = runs("part copy card:1 /usb/FULL/card.img.gz")
     assert b"compared" in r.stdout if r.returncode == 0 else b"written there meanwhile" in r.stderr or b"isn't what is on card:1" in r.stderr, r
     turned(wait, answered, "longest turn while disks are copied")
     left = wait.log().count("mode 480p60 after")

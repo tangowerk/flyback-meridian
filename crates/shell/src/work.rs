@@ -156,6 +156,8 @@ pub struct Port {
     pub his: Vec<String>,
     /// The one of them that runs next, and that no person has said yes to.
     pub unasked: bool,
+    /// A person has said yes to it: what they were told of.
+    pub sure: Option<Rc<Guard>>,
     /// The line that ran last has read a key or a password: nobody else hears what it said.
     pub had_key: bool,
     /// The line that runs has read one, whoever lets it run.

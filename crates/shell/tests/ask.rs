@@ -494,7 +494,10 @@ fn a_task_that_is_watched() {
     // Nobody sees in the line what is in the archive.
     run(&mut d, "tar -cf /home/a.tar -C /home/box bin");
     let said = does(&mut d, "cd /home\ntar -xf a.tar");
-    assert!(said.contains("That was it. REFUSED") && !d.world.has("/home/bin"), "{said}");
+    assert!(d.shell.question().is_some() && said.contains("It brings ~/bin/ls.sh"), "{said}");
+    d.push(flyback_shell::Button::Ok);
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    assert!(!d.world.has("/home/bin"), "{said}");
     // The person sees it, and nobody else.
     for line in ["cat /home/box.key", "cat /home/b*.key", "x=/home/box.key; cat $x", "cp /home/box.key /home/other; cat /home/other/box.key"] {
         run(&mut d, "clear; ask new");

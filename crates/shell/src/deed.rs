@@ -7,9 +7,10 @@ use crate::{
     path,
     syntax::{self, Command, How, List, Piece, Redirect, Test},
     table::{self, Flags},
-    work::{Ctx, NULL},
+    work::{Ctx, NULL, idle},
 };
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use core::{future::{Future, poll_fn}, pin::pin, task::Poll};
 use flyback_home::{Kind, places};
 use flyback_systems::System;
 
@@ -527,9 +528,11 @@ pub fn is_secret(path: &str) -> bool {
     let path = places::plain(path);
     // Half of it is as good.
     let name = path::name(crate::guard::finished(&path)).to_lowercase();
-    let stem = name.rsplit_once('.').map_or(&*name, |n| n.0);
-    // A copy of what was typed is one, too. Of several tokens a game tells, and The Secret of something is one.
-    let is_ours = crate::errand::is_beams(&path) || name == path::name(crate::history::FILE) || stem.ends_with("token") || name.contains("secret") && !System::of_path(&path).is_some_and(|s| !s.is_text());
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
+    // A copy of what was typed is one, too. A game has lists of tokens, and The Secret of something is one.
+    let is_game = System::of_path(&path).is_some_and(|s| !s.is_text());
+    let is_plain = stem == "tokens" && matches!(ending, "txt" | "lst" | "csv" | "dat") || matches!(stem, "token-list" | "tokenlist");
+    let is_ours = crate::errand::is_beams(&path) || name == path::name(crate::history::FILE) || !is_game && (name.contains("token") && !is_plain || name.contains("secret"));
     is_ours || [".key", ".pem", ".ppk", ".p12", ".pfx", ".kdbx"].iter().any(|e| name.ends_with(e)) || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc"].contains(&&*name)
         || ["password", "passwd", "passwort", "credential", "api-key", "apikey", "api_key"].iter().any(|w| name.contains(w))
 }
@@ -537,6 +540,120 @@ pub fn is_secret(path: &str) -> bool {
 /// Of these a line that does something may read, but what it says then stays here. Flyback's own files otherwise have nothing to hide.
 pub fn is_private(path: &str) -> bool {
     is_secret(path) && (!crate::errand::is_beams(&places::plain(path)) || crate::program::seen_from(path).any(|p| path::inside(&p, "/system").is_some()))
+}
+
+/// Commands that keep something of Flyback's own, or in which a person goes on by themselves.
+pub fn has_own(name: &str) -> bool {
+    is_in(" dial ssh wifi bluetooth ask irc news gopher gemini history home mount umount allow hostname ip set format bootdisk grow edit vi mc save load button option pads receive zone ", name)
+}
+
+/// What comes of a line where it starts by itself, where Flyback goes by it, or under a name that means something else: whoever says yes has to be told. What the line
+/// itself says counts as told. The rest is the answer.
+async fn plants_all(ctx: &Ctx, reader: &Reader<'_>, sure: &Rc<crate::guard::Guard>) -> Vec<String> {
+    let until = ctx.port.borrow().now + BRINGS_US;
+    // Mostly it goes there first.
+    let first = reader.all.first().filter(|one| one.name == "cd" && one.words.len() == 1 && !is_open(&one.words[0]));
+    let ctx = &Ctx { folder: first.map_or(ctx.folder.clone(), |one| ctx.whole(&one.words[0].text)), ..ctx.clone() };
+    let mut said: Vec<&str> = reader.to.iter().map(|t| &*t.0.text).collect();
+    let mut all = Vec::new();
+    for one in &reader.all {
+        let value = |flag| one.flags.iter().rfind(|f| f.0 == flag).map(|f| &*f.1);
+        let words = || one.words.iter().map(|w| &*w.text);
+        match one.name {
+            "tar" if one.has('x') => {
+                let names: Vec<&str> = words().collect();
+                if let Some(file) = value('f').filter(|_| !one.has('O')) {
+                    unpacks(ctx, file, true, value('C').unwrap_or_default(), &names, until, &mut all).await;
+                }
+            }
+            "unzip" if !one.has('l') => {
+                let names: Vec<&str> = words().skip(1).collect();
+                if let Some(file) = one.words.first() {
+                    unpacks(ctx, &file.text, false, value('d').unwrap_or_default(), &names, until, &mut all).await;
+                }
+            }
+            "cp" | "mv" => copies(ctx, one, until, &mut all).await,
+            "tar" => said.extend(value('f')),
+            "zip" => said.extend(words().next()),
+            "mkdir" => words().for_each(|w| sure.tells(&ctx.whole(w), false)),
+            // The only one that keeps this list, if it is what the person is asked about.
+            "get" if reader.all.len() == 1 => {
+                sure.tells(places::SOURCES, false);
+                said.extend(words().chain(one.flags.iter().map(|f| &*f.1)));
+            }
+            "find" | "run" | "sh" | "." | "xargs" | "rm" | "rmdir" => (),
+            name if is_in(LOOKS, name) || has_own(name) => (),
+            _ => said.extend(words().map(|w| w.strip_prefix("of=").unwrap_or(w)).chain(one.flags.iter().map(|f| &*f.1))),
+        }
+    }
+    said.iter().filter(|w| !w.is_empty() && !w.contains(syntax::UNKNOWN)).for_each(|w| sure.tells(&ctx.whole(w), true));
+    let places = ctx.port.borrow().places.clone();
+    let mut untold = Vec::new();
+    for (i, path) in all.into_iter().enumerate() {
+        if i % 32 == 31 {
+            idle().await;
+        }
+        // Most are nothing of that kind, and nobody has to look at the card for them.
+        let may = is_kept(&path) || is_list(&path) || is_runnable(&path) || places.iter().any(|p| path::same(p, path::parent(&path)));
+        if may && ctx.world({ let (sure, path) = (sure.clone(), path.clone()); move |w| sure.checks(w, &path) }).await.is_err() {
+            sure.tells(&path, false);
+            untold.push(path);
+        }
+    }
+    untold
+}
+
+/// So long an archive is looked through, and folders that are copied.
+const BRINGS_US: u64 = 8_000_000;
+
+/// What an archive that is there already brings.
+async fn unpacks(ctx: &Ctx, file: &str, is_tar: bool, to: &str, names: &[&str], until: u64, all: &mut Vec<String>) {
+    let Ok(Some(found)) = ctx.look(&ctx.whole(file)).await else { return };
+    let mut look = pin!(crate::commander::jobs::look_into(ctx, &found, is_tar));
+    let some = poll_fn(|cx| if ctx.port.borrow().now >= until { Poll::Ready(None) } else { look.as_mut().poll(cx).map(Some) }).await;
+    let to = ctx.whole(to);
+    let is_meant = |name: &str| names.is_empty() || names.iter().any(|n| crate::unzip::is_meant(name, n));
+    all.extend(some.and_then(Result::ok).unwrap_or_default().iter().filter(|m| is_meant(&m.name)).map(|m| path::join(&to, m.name.trim_end_matches('/'))));
+}
+
+/// What is copied or moved, at the path that it gets.
+async fn copies(ctx: &Ctx, one: &Simple, until: u64, all: &mut Vec<String>) {
+    let Some((to, from)) = one.words.split_last().filter(|(to, _)| !is_open(to)) else { return };
+    let whole = ctx.whole(&to.text);
+    let is_folder = matches!(ctx.look(&whole).await, Ok(Some(f)) if f.is_folder());
+    let mut folders = Vec::new();
+    for word in from.iter().filter(|w| !is_open(w)) {
+        for f in crate::commands::one(ctx, word).await.unwrap_or_default() {
+            let to = if is_folder { path::join(&whole, path::name(&f.path)) } else { whole.clone() };
+            if f.is_folder() && (one.name == "mv" || one.has('r') || one.has('R') || one.has('a')) {
+                folders.push((f.path, to.clone()));
+            }
+            all.push(to);
+        }
+    }
+    below(ctx, folders, until, &mut |_, to, _| {
+        all.push(to);
+        false
+    }).await;
+}
+
+/// Goes through folders that are here and there, until one is found.
+async fn below(ctx: &Ctx, mut folders: Vec<(String, String)>, until: u64, is_it: &mut dyn FnMut(&str, String, bool) -> bool) {
+    let mut at = 0;
+    while at < folders.len().min(DEEP) && ctx.port.borrow().now < until {
+        let (from, to) = folders[at].clone();
+        for e in ctx.list(&from).await.unwrap_or_default() {
+            let (from, to) = (path::join(&from, &e.name), path::join(&to, &e.name));
+            let is_folder = e.kind == Kind::Folder;
+            if is_it(&from, to.clone(), is_folder) {
+                return;
+            }
+            if is_folder {
+                folders.push((from, to));
+            }
+        }
+        at += 1;
+    }
 }
 
 /// Whether a line names one of them.
@@ -567,6 +684,8 @@ pub struct Weighed {
     pub leaves: bool,
     /// It is `rm` alone, which asks whoever is there.
     pub asks_again: bool,
+    /// What looks at the line after a yes.
+    pub sure: Rc<crate::guard::Guard>,
 }
 
 impl Weighed {
@@ -655,7 +774,7 @@ fn is_lure(one: &Simple, folder: &str) -> bool {
 pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
     let own = ctx.port.borrow().own.clone();
     let settings = ctx.now(|w| w.settings()).await;
-    let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new(), leaves: false, asks_again: false };
+    let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new(), leaves: false, asks_again: false, sure: Rc::new(crate::guard::Guard::after_yes(&ctx.port.borrow())) };
     let Some(reader) = read(line, &ctx.folder, &own, settings, false) else { return all };
     all.deed = reader.worst.unwrap_or(Deed::Looks);
     // What stands behind a cd means another folder than the one that is looked at here. And of very many nobody looks at the last ones.
@@ -710,6 +829,15 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
             all.notes.push(why);
         }
     }
+    if all.deed != Deed::Looks {
+        let mut untold = Box::pin(plants_all(ctx, &reader, &all.sure)).await;
+        // A folder is said with what is in it.
+        let parents: Vec<String> = untold.iter().map(|p| path::parent(p).into()).collect();
+        untold.retain(|p| !parents.contains(p));
+        let some = untold.iter().take(SOME / 2).map(|p| path::shown(p)).collect::<Vec<_>>().join(", ");
+        let more = if untold.len() > SOME / 2 { format!(" and {} more", untold.len() - SOME / 2) } else { String::new() };
+        all.losses.extend((!untold.is_empty()).then(|| format!("It brings {some}{more}. Flyback starts that by itself or goes by it, or the name means something else until now.")));
+    }
     for one in reader.all.iter().take(SOME) {
         loses(ctx, one, &mut all).await;
     }
@@ -760,24 +888,17 @@ async fn finds_key(ctx: &Ctx, reader: &Reader<'_>) -> Option<String> {
         for f in crate::commands::one(&there, word).await.unwrap_or_default() {
             match f.is_folder() {
                 false if is_private(&f.path) => return Some(path::shown(&f.path)),
-                true if is_deep => folders.push(f.path),
+                true if is_deep => folders.push((f.path, String::new())),
                 _ => (),
             }
         }
     }
-    let mut at = 0;
-    while at < folders.len().min(DEEP) && ctx.port.borrow().now < until {
-        for e in ctx.list(&folders[at]).await.unwrap_or_default() {
-            let path = path::join(&folders[at], &e.name);
-            match e.kind {
-                Kind::Folder => folders.push(path),
-                _ if is_private(&path) => return Some(path::shown(&path)),
-                _ => (),
-            }
-        }
-        at += 1;
-    }
-    None
+    let mut found = None;
+    below(ctx, folders, until, &mut |path, _, is_folder| {
+        found = (!is_folder && is_private(path)).then(|| path::shown(path));
+        found.is_some()
+    }).await;
+    found
 }
 
 /// Whether the shell takes a file for this name, and not what Flyback knows by it.
