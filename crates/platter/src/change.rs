@@ -101,7 +101,7 @@ impl New {
     }
 
     /// Blocks that have to be empty, and what is written then. Not for an Amiga.
-    fn blocks(&self, table: &Table, from: u64, len: u64) -> Res<(u32, Vec<(u32, Vec<u8>)>)> {
+    fn blocks(&self, table: &Table, from: u64, len: u64) -> Res<(u32, crate::Writes)> {
         let (Ok(from), Ok(len)) = (u32::try_from(from), u32::try_from(len)) else { return Err("an MBR only knows the first 2 TB".into()) };
         let kind = match self.form {
             Form::Fat16 => return dos::fat16(from, len, &self.label, self.serial),

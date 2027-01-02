@@ -37,6 +37,8 @@ part copy /net/nas/stick.img.gz 1    # and back
 part resize 1:1 20G                  # larger or smaller, the files stay
 ```
 
+A copy is read again and compared with the disk. Places without files are left out, which the last line says; `part copy -a` takes them, too.
+
 *Disks* in the menu *Apps* has the same as a list: Enter on a line says what can be done with it. Whatever changes a disk asks twice. The images of hard disks change in the same way, with the name of the file in the place of the number: `part add -n Games work.hdf`. [All about it](docs:storage.md#partitions-and-copies-of-whole-disks)
 
 ### All games on a disk

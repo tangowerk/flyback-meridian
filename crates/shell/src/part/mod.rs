@@ -17,7 +17,7 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::String, vec::Vec};
-use flyback_platter::{Sort, Volume, check, image, table, volume};
+use flyback_platter::{Sort, Table, Volume, check, image, table, volume};
 use alter::Act;
 use place::{Place, Seen, Spot, survey};
 
@@ -118,8 +118,9 @@ fn unknown(v: &Volume) -> String {
     }
 }
 
-fn sort(s: Sort) -> &'static str {
-    match s {
+fn sort(t: &Table) -> &'static str {
+    match t.sort {
+        Sort::Empty if t.is_riddle() => "no table, and something unknown",
         Sort::None => "no table",
         Sort::Mbr => "MBR",
         Sort::Gpt => "GPT",
@@ -156,7 +157,7 @@ fn list(ctx: &Ctx, all: &[Seen]) -> Vec<String> {
             Err(why) => lines.extend(fit::hanging(ctx, format!("{}  {size}  {}: {why}", d.word, d.name), 3)),
             Ok(t) => {
                 let doubt = t.doubt.map(|why| format!(", {why}")).unwrap_or_default();
-                lines.extend(fit::hanging(ctx, format!("{}  {size}  {}, {}{doubt}", d.word, d.name, sort(t.sort)), 3));
+                lines.extend(fit::hanging(ctx, format!("{}  {size}  {}, {}{doubt}", d.word, d.name, sort(t)), 3));
             }
         }
         for s in &d.spots {
@@ -222,7 +223,7 @@ async fn show(ctx: &Ctx, what: &str) -> Res<Vec<String>> {
         None => {
             lines.extend(row(if place.is_image() { "image" } else { "disk" }, format!("{}, {}", place.name, whole(place.bytes))));
             lines.extend(row("device", place.device.clone()));
-            lines.extend(row("table", sort(t.sort).into()));
+            lines.extend(row("table", sort(t).into()));
             lines.extend(row("note", t.doubt.map(String::from).unwrap_or_default()));
             lines.extend(row("locked", place.locked.clone()));
             for p in &t.parts {

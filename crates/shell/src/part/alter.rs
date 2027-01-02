@@ -2,7 +2,7 @@
 
 use super::{copy::{Tell, size, there}, place::{Place, Source}};
 use crate::{path, text, work::Res};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use flyback_platter::{
     Medium, Part, Sort, Table, amiga,
     change::{self, Form, New},
@@ -149,7 +149,7 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
             let new = new(&place, form, table, (at, len), &name).await.map_err(wrong)?;
             table.may_have(new.form).and_then(|()| new.fits(table, at, len)).map_err(wrong)?;
             let others = if whole { "Whatever else is on it is gone then." } else { "The others stay as they are." };
-            (format!("A new partition of {} with {} goes where nothing is. {others}", text::size(len * 512), new.form.name()), Job::Add(blank, (at, len), new))
+            (format!("A new partition of {} with {} goes where nothing is. {others}", text::size(len * 512), new.form.name()), Job::Add(blank.map(Box::new), (at, len), new))
         }
         Act::Format { form, name } if whole => {
             let blank = Table::blank(m, false, serial(&place, &name).await)?;
@@ -163,7 +163,7 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
                 let place_of = *blank.gaps().first().ok_or_else(|| wrong("it is too small".into()))?;
                 let new = new(&place, form, &blank, place_of, &name).await.map_err(wrong)?;
                 new.fits(&blank, place_of.0, place_of.1).map_err(wrong)?;
-                (format!("All of it is made new, as one partition with {}: whatever is on it is gone then.", new.form.name()), Job::Add(Some(blank), place_of, new))
+                (format!("All of it is made new, as one partition with {}: whatever is on it is gone then.", new.form.name()), Job::Add(Some(Box::new(blank)), place_of, new))
             }
         }
         Act::Format { form, name } => {
@@ -233,7 +233,7 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
 
 enum Job {
     /// A new table before it, if there is none.
-    Add(Option<Table>, (u64, u64), New),
+    Add(Option<Box<Table>>, (u64, u64), New),
     Whole(New),
     Format(New),
     Remove,

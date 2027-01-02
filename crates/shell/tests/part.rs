@@ -571,6 +571,9 @@ fn nothing_gets_lost() {
             let mut said = if back.is_empty() { agree(&mut d, way, "Empty one"); d.last() } else { d.run(way) };
             assert!(said.replace('\n', " ").contains(", compared"), "{name}, {way}: {said}");
             assert_eq!(said.replace('\n', " ").contains("What is free was left out"), leaves, "{name}, {way}: {said}");
+            if name == "nobody knows" {
+                assert!(d.run("part show 3").contains("something unknown"), "{}", d.last());
+            }
             if !back.is_empty() {
                 agree(&mut d, back, "Empty one");
                 said = d.last();

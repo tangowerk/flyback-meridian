@@ -364,7 +364,7 @@ fn what_starts() {
     for (has_file, drive) in [(false, Some(0)), (true, None)] {
         let mut image = divided(true);
         // An entry of its root folder.
-        image[(128 + (1024 + 1) / 2) * SECTOR + 30] = has_file as u8;
+        image[(128 + 512) * SECTOR + 30] = has_file as u8;
         let mut card = Card { image, ..Card::new(&[0]) };
         let mut e = start();
         for _ in 0..50 {

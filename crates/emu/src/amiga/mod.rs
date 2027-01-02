@@ -368,7 +368,7 @@ impl Amiga {
             let Some(first) = sector(0) else { return false };
             if first.is_ok_and(|b| b.starts_with(b"DOS")) {
                 // In the middle. As long as no file is there nothing can start from it, and the disk with the system stays in the drive.
-                let Some(root) = sector((controller.sectors as u64 + 1) / 2) else { return false };
+                let Some(root) = sector((controller.sectors as u64).div_ceil(2)) else { return false };
                 has_system = !root.is_ok_and(|b| b[..4] == [0, 0, 0, 2] && b[24..312].iter().all(|b| *b == 0));
             }
         }

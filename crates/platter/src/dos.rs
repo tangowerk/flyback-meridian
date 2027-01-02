@@ -2,7 +2,7 @@
 //! in the first sector that starts the active partition, and FAT16.
 
 use crate::{BLOCK, Block, Res, put};
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{string::String, vec};
 
 /// Sectors of a track, and with it where the first partition begins.
 pub const TRACK: u64 = 63;
@@ -85,7 +85,7 @@ pub fn fits(len: u64) -> Res<()> {
 }
 
 /// Blocks that have to be empty, and then what is written over them.
-pub(crate) fn fat16(from: u32, len: u32, label: &str, serial: u32) -> Res<(u32, Vec<(u32, Vec<u8>)>)> {
+pub(crate) fn fat16(from: u32, len: u32, label: &str, serial: u32) -> Res<(u32, crate::Writes)> {
     fits(len as u64)?;
     let Shape { per, table } = shape(len).ok_or("FAT16 can't have this size")?;
     let mut name = [b' '; 11];

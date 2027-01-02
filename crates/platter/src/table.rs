@@ -282,6 +282,11 @@ impl Table {
         self.parts.iter().find(|p| p.number == number)
     }
 
+    /// Nothing that is known here, but its first block has something in it: that may be all that somebody has.
+    pub fn is_riddle(&self) -> bool {
+        self.sort == Sort::Empty && self.first.iter().any(|b| *b != 0)
+    }
+
     /// Where nothing is, aligned, and worth it: from and length.
     pub fn gaps(&self) -> Vec<(u64, u64)> {
         if !matches!(self.sort, Sort::Mbr | Sort::Gpt | Sort::Rigid) {

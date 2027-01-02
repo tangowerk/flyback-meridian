@@ -63,7 +63,7 @@ impl App {
         };
         for (i, d) in self.all.iter().enumerate() {
             let kind = match &d.table {
-                Ok(t) => t.doubt.map_or(sort(t.sort).into(), |why| format!("{}, {why}", sort(t.sort))),
+                Ok(t) => t.doubt.map_or(sort(t).into(), |why| format!("{}, {why}", sort(t))),
                 Err(why) => why.clone(),
             };
             // A line of air between two.

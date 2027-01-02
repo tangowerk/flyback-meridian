@@ -37,6 +37,8 @@ pub const MOST: u32 = 256;
 
 pub type Res<T> = Result<T, String>;
 pub type Block = [u8; BLOCK];
+/// Where, and what is written there.
+pub(crate) type Writes = Vec<(u32, Vec<u8>)>;
 
 /// Blocks of 512 bytes. A fault is words for a person.
 pub trait Medium {
