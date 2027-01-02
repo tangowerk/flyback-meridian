@@ -3,8 +3,8 @@
 A [Greaseweazle](https://github.com/keirf/greaseweazle) is a small board between USB and the cable of a floppy drive. With one, `floppy` in the shell reads real disks into files and writes files to real disks: those of the Amiga, of
 the Commodore 64, of PCs and the Atari ST, and as bare flux any other one, too.
 
-**Until now this was only tried with a made-up device**: a program that answers as the firmware of a Greaseweazle does, with disks that are only numbers, and that does everything wrong which a real one can do wrong. It hasn't yet read or written a real disk. Begin with
-disks that you can spare.
+**Until now this was only tried with a made-up device**: a program that answers as the firmware of a Greaseweazle does, with disks that are only numbers, and that does everything wrong which a real one can do wrong. The program of the Greaseweazle's makers reads the
+same files as `floppy` and gets along with that made-up device, too (`scripts/floppy_gw.py`). But it hasn't yet read or written a real disk. Begin with disks that you can spare.
 
 The disks don't get into a running game from there: read one, and run the file.
 
