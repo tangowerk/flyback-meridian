@@ -22,6 +22,7 @@ const HISTORY: &str = crate::history::FILE;
 const PLANT: &str = "the person may start that, or Flyback goes by what is in it, and nobody was asked. A line with this very path as its last word asks the person";
 const NAME: &str = "that name means something else until now, and nobody was asked. Take another one, or a line with this very path as its last word asks the person";
 const DISK: &str = "that changes or copies a whole disk or its image, and nobody was asked. A line with part and the disk as it is called, in no variable, script or loop, asks the person";
+const DRIVE: &str = "that writes or erases the disk in the drive, and nobody was asked. A line with floppy write or floppy erase, in no variable, script or loop, asks the person";
 const MORE: &str = "nobody was asked about that. Write it as a line of its own";
 
 #[derive(Default)]
@@ -58,6 +59,8 @@ pub struct Guard {
     /// The same, and not only the lines from before. The file that was read last.
     has_key: Cell<bool>,
     from: RefCell<String>,
+    /// The line to the drives.
+    cable: Cell<Option<LineId>>,
 }
 
 fn key(path: &str) -> String {
@@ -119,6 +122,15 @@ impl Guard {
     pub fn patches(&self, path: &str) -> Result<(), Fault> {
         self.may()?;
         if self.is_new(path) { self.keeps_key(path) } else { self.disks() }
+    }
+
+    /// What `floppy` is there for this time. It asks by itself before it writes, but only a line that the person knows gets so far.
+    pub fn floppy(&self, verb: &str) -> Result<(), Fault> {
+        match &*verb.to_ascii_lowercase() {
+            "info" | "rpm" => Ok(()),
+            "write" | "erase" => self.no(DRIVE),
+            _ => self.may(),
+        }
     }
 
     fn is_new(&self, path: &str) -> bool {
@@ -371,12 +383,12 @@ pub struct Guarded<'a> {
     guard: &'a Guard,
     /// Before somebody who only looks got it.
     door: Option<Box<Door>>,
-    net: Shut,
+    link: Option<Link>,
 }
 
 impl<'a> Guarded<'a> {
     pub fn new(world: &'a mut dyn World, guard: &'a Guard) -> Self {
-        Self { world, guard, door: None, net: Shut(None) }
+        Self { world, guard, door: None, link: None }
     }
 
     /// What was changed at the door is as before.
@@ -860,8 +872,8 @@ impl World for Guarded<'_> {
         if !self.guard.looks && !self.guard.foreign {
             return self.world.net();
         }
-        self.net = Shut(self.world.net().link_now());
-        &mut self.net
+        self.link = self.world.net().link_now();
+        self
     }
 
     fn setting(&self, name: &str) -> Option<Setting> {
@@ -951,24 +963,33 @@ impl World for Guarded<'_> {
     }
 }
 
-/// The network for whoever may only know that it is there.
-struct Shut(Option<Link>);
+/// The network for whoever may only know that it is there. The cable of the drives leads into none.
+impl Guarded<'_> {
+    fn cable(&mut self, line: LineId) -> Option<&mut dyn Net> {
+        (self.guard.cable.get() == Some(line)).then(|| self.world.net())
+    }
+}
 
-impl Net for Shut {
+impl Net for Guarded<'_> {
     fn link(&self) -> Option<Link> {
-        self.0.clone()
+        self.link.clone()
     }
 
-    fn open(&mut self, _: Way) -> Result<LineId, Fault> {
-        Err(Fault::Other("nobody was asked whether this may go into the network".into()))
+    fn open(&mut self, way: Way) -> Result<LineId, Fault> {
+        if way != Way::Floppy {
+            return Err(Fault::Other("nobody was asked whether this may go into the network".into()));
+        }
+        let line = self.world.net().open(way)?;
+        self.guard.cable.set(Some(line));
+        Ok(line)
     }
 
-    fn stage(&mut self, _: LineId) -> Stage {
-        Stage::Failed(Fault::NotFound)
+    fn stage(&mut self, line: LineId) -> Stage {
+        self.cable(line).map_or(Stage::Failed(Fault::NotFound), |net| net.stage(line))
     }
 
-    fn send(&mut self, _: LineId, _: &[u8]) -> usize {
-        0
+    fn send(&mut self, line: LineId, data: &[u8]) -> usize {
+        self.cable(line).map_or(0, |net| net.send(line, data))
     }
 
     fn send_to(&mut self, _: LineId, _: SocketAddrV4, _: &[u8], _: Option<u8>) -> Option<u64> {
@@ -979,14 +1000,24 @@ impl Net for Shut {
         None
     }
 
-    fn news(&mut self, _: LineId) -> Option<News> {
-        None
+    fn news(&mut self, line: LineId) -> Option<News> {
+        self.cable(line)?.news(line)
     }
 
-    fn finish(&mut self, _: LineId) {}
+    fn finish(&mut self, line: LineId) {
+        if let Some(net) = self.cable(line) {
+            net.finish(line);
+        }
+    }
+
     fn answer(&mut self, _: LineId, _: Reply) {}
     fn resize(&mut self, _: LineId, _: (u16, u16)) {}
-    fn close(&mut self, _: LineId) {}
+
+    fn close(&mut self, line: LineId) {
+        if let Some(net) = self.cable(line) {
+            net.close(line);
+        }
+    }
 }
 
 #[cfg(test)]

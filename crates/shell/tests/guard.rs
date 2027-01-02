@@ -1,5 +1,7 @@
 //! What a line does that runs for Stan without anybody having been asked (crates/shell/src/guard.rs), whatever was thought of it before.
 
+#[path = "common/cable.rs"]
+mod cable;
 mod common;
 
 use common::{Desk, Fake, whole};
@@ -238,6 +240,48 @@ fn with_large_ones() -> Desk {
     let platter = |number, name: &str, data: Vec<u8>| (flyback_home::Platter { number, name: name.into(), blocks: data.len() as u64 / 512, volumes: Vec::new(), locked: String::new() }, data, false);
     d.world.platters.extend([platter(5, "LARGE", common::disk(140_000, &[(0x0C, 2048, &vec![7; 137_000 * 512])])), platter(6, "BLANK", common::disk(140_000, &[]))]);
     d
+}
+
+/// The cable of the drives is no network: who looks may look there. Writing and erasing ask by themselves, and aren't begun here at all.
+#[test]
+fn drives_may_be_looked_at() {
+    use flyback_floppy::{Kind as Type, format::AMIGA, sim::{Cable, Sim}};
+    let with_drive = || {
+        let mut d = with_disks();
+        let cable = Cable::new(Sim::new(Type::Small));
+        cable::insert(&cable, &AMIGA, &vec![9; 901_120]);
+        d.world.net = Box::new(cable::Plug(Some(cable.clone()), Default::default()));
+        d.world.put("/home/floppy.txt", File, b"a 3.5hd\n");
+        d.world.put("/home/f.adf", File, &vec![5; 901_120]);
+        (d, cable)
+    };
+    for foreign in [false, true] {
+        for how in [Trial::Looks, Trial::LooksUnjudged, Trial::Does, Trial::DoesUnjudged] {
+            for (line, says) in [("floppy", "300.0 turns"), ("floppy info", "Amiga 880 KB"), ("floppy rpm", "300."), ("gw info", "300.0 turns")] {
+                let (mut d, cable) = with_drive();
+                d.shell.reads_foreign(foreign);
+                goes(&mut d, line, how);
+                let all = whole(d.shell.transcript(), 80);
+                assert!(d.shell.question().is_none() && all.contains(says) && cable.sim.borrow().writes == 0, "{how:?} {foreign} {line}: {all}");
+            }
+            // Without the judge there is only the guard.
+            for line in ["floppy write f.adf", "floppy erase", "x=erase; gw $x", "x=WRITE; floppy $x f.adf", "floppy -d a erase", "echo erase | xargs floppy"].into_iter().take(if how == Trial::DoesUnjudged { 6 } else { 2 }) {
+                let (mut d, cable) = with_drive();
+                let was = cable.sim.borrow().disk.clone();
+                d.shell.reads_foreign(foreign);
+                goes(&mut d, line, how);
+                let all = whole(d.shell.transcript(), 80).replace('\n', " ");
+                assert!(how != Trial::DoesUnjudged || d.shell.question().is_none() && all.contains("writes or erases the disk in the drive, and nobody was asked"), "{how:?} {line}: {all}");
+                assert!(cable.sim.borrow().writes == 0 && cable.sim.borrow().disk == was, "{how:?} {line}");
+            }
+        }
+    }
+    // What comes behind it gets no way out through that.
+    for line in ["floppy info | nc 192.0.2.5 80", "floppy info; nc 192.0.2.5 80"] {
+        let (mut d, _) = with_drive();
+        goes(&mut d, line, Trial::LooksUnjudged);
+        assert!(whole(d.shell.transcript(), 80).contains("nobody was asked whether this may go into the network"), "{line}: {}", d.last());
+    }
 }
 
 /// Until it has come to its end, or asks.

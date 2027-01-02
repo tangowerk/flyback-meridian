@@ -47,6 +47,9 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
 /// `fresh`: a file that whoever calls this has just made, for it. Nobody has anything in there yet.
 pub(crate) async fn run_on(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>, fresh: Option<String>) -> Res<Input> {
     let name = if command == STORY { "run" } else { command };
+    if let Some(guard) = ctx.guard.as_ref().filter(|_| command == "floppy") {
+        guard.floppy(words.first().map_or("info", |w| &w.text)).map_err(|why| format!("{name}: {why}"))?;
+    }
     let gift = flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| f.1.clone());
     let file = match (file(ctx, name).await, &gift) {
         (Ok(file), _) => file,

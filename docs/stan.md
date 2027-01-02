@@ -137,6 +137,7 @@ What runs without a question is watched while it runs, whatever the line looked 
 - sticks and drives in the network, once he has read something that isn't from you
 - whatever would only harm later: more lines behind a script of yours or in one of the lists, a file under whose name you start something else, and a script where he has moved yours away
 - whatever `part` changes on a disk or in an image that was there before, and copies of whole disks: nobody can tell by a name what is in there. Looking at disks (`part`, `part show`, `part check`) is free
+- writing or erasing the floppy disk in the drive. `floppy info` and `floppy rpm` are free, too
 - keys and passwords under another name. If a line has read one you see what it says, and he doesn't
 
 What short names and functions mean and where programs are looked for (`PATH`, `IFS`, `HOME`) is after such a line as it was before.
