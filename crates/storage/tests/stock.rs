@@ -595,7 +595,7 @@ fn somebody_takes_all_of_it() {
     data[458..462].copy_from_slice(&len.to_le_bytes());
     data[510..512].copy_from_slice(&[0x55, 0xAA]);
     data.resize(80 << 20, 0);
-    let (a, other) = (Image::new(data), image("taken-b", "OTHER", "2"));
+    let (a, other) = (Image::new(data), image("taken-other", "OTHER", "2"));
     let mut table = Table::new(&[&a, &other]);
     let file = Random(4).bytes(3_000_000);
     table.ask("GAMES", |f| f.make_folder("/more")).unwrap();
