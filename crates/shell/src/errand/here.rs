@@ -859,6 +859,7 @@ impl Errand {
             Ask::Entry(path) => asks(ctx, may(&path, Deed::Look), Reply::Entry, move |w| w.entry(&path)),
             Ask::Read { path, from, len } => {
                 let mut buffer = alloc::vec![0; len.min(PIECE)];
+                ctx.port.borrow_mut().reads_file(&path);
                 asks(ctx, may(&path, Deed::Read), Reply::Bytes, move |w| w.read(&path, from, &mut buffer).map_ok(|n| {
                     let mut data = take(&mut buffer);
                     data.truncate(n);

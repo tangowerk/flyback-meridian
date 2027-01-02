@@ -1138,6 +1138,7 @@ impl Shell {
             let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
             self.event = if is_told { None } else if port.crashed { Some(Event::Crash) } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
+        let result = result.and(if job.guard.as_ref().is_some_and(|g| g.shut.get()) { Err(guard::DOOR.into()) } else { Ok(()) });
         let went_wrong = result.is_err() || self.port.borrow().complained;
         if let Err(why) = result {
             self.port.borrow_mut().complaint = Some(why.clone());
@@ -1155,7 +1156,8 @@ impl Shell {
         let (follow, unasked) = {
             let mut port = self.port.borrow_mut();
             let guard = core::mem::take(&mut port.unasked).then(|| Rc::new(Guard::works(&port)));
-            port.had_key = job.guard.as_ref().is_some_and(|g| g.heard.get());
+            port.had_key = port.reads_key || job.guard.as_ref().is_some_and(|g| g.heard.get());
+            port.shows_key |= port.had_key;
             (core::mem::take(&mut port.follow), guard)
         };
         for (i, line) in follow.into_iter().enumerate().rev() {
@@ -1163,16 +1165,16 @@ impl Shell {
             let guard = job.guard.clone().or_else(|| unasked.clone().filter(|_| i == 0));
             self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false, guard });
         }
-        self.clean_up();
+        self.clean_up(job.guard);
         self.look_again = true;
         self.listing = None;
         self.sync();
     }
 
-    fn clean_up(&mut self) {
+    fn clean_up(&mut self, guard: Option<Rc<Guard>>) {
         let (unfinished, wants) = aside::clean(&mut self.port.borrow_mut());
         self.wants.extend(wants);
-        self.remove_unfinished(unfinished);
+        self.remove_unfinished(unfinished, guard);
     }
 
     /// Whether Stan may have the screen's keys now. As soon as a person has pressed one that is over, and with it what he was doing.
@@ -1226,7 +1228,7 @@ impl Shell {
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
             self.status.code = STOPPED;
             let last = script::stopped(&self.port);
-            self.clean_up();
+            self.clean_up(job.guard.clone());
             match last {
                 // Stopped once more, that ends, too.
                 Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far, startup: false, guard: job.guard, number: None }),
@@ -1311,7 +1313,10 @@ impl Shell {
         }
         let guard = next.guard.clone();
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, guard: guard.clone(), ..Ctx::default() };
-        self.port.borrow_mut().far = next.far;
+        {
+            let mut port = self.port.borrow_mut();
+            (port.far, port.reads_key) = (next.far, false);
+        }
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
             Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
@@ -1552,7 +1557,10 @@ impl Shell {
                 self.leave();
                 self.editor.show("");
             }
-            Key::Ctrl('l') => self.answers.clear(self.job.as_ref().map(|j| j.id)),
+            Key::Ctrl('l') => {
+                self.port.borrow_mut().shows_key = false;
+                self.answers.clear(self.job.as_ref().map(|j| j.id));
+            }
             Key::PageUp => self.page(true),
             Key::PageDown => self.page(false),
             Key::Up { shift: true } if self.answers.transcript.focus.is_none() => self.answers.enter(),

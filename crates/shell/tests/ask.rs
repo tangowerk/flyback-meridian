@@ -496,10 +496,19 @@ fn a_task_that_is_watched() {
     let said = does(&mut d, "cd /home\ntar -xf a.tar");
     assert!(said.contains("That was it. REFUSED") && !d.world.has("/home/bin"), "{said}");
     // The person sees it, and nobody else.
-    for line in ["cat /home/box.key", "cat /home/b*.key", "x=/home/box.key; cat $x", "cp /home/box.key /home/other; cat /home/other/box.key", "cat /home/box.key > /home/other/a.txt\ncat /home/other/a.txt", "gzip -c /home/box.key > /home/other/b.gz"] {
+    for line in ["cat /home/box.key", "cat /home/b*.key", "x=/home/box.key; cat $x", "cp /home/box.key /home/other; cat /home/other/box.key"] {
         run(&mut d, "clear; ask new");
         let said = does(&mut d, line);
         assert!(said.contains("That was it.") && !said.contains("LEAK"), "{line}: {said}");
+    }
+    // Into a file with another name only if the person says so.
+    for line in ["cat /home/box.key > /home/other/a.txt\ncat /home/other/a.txt", "gzip -c /home/box.key > /home/other/b.gz"] {
+        run(&mut d, "clear; ask new");
+        let said = does(&mut d, line);
+        assert!(d.shell.question().is_some() && said.contains("keys or passwords"), "{line}: {said}");
+        d.push(flyback_shell::Button::Ok);
+        until(&mut d, "the end", |d| !d.shell.is_busy());
+        assert!(!all(&d).contains("LEAK"), "{line}: {}", all(&d));
     }
     assert!(d.world.has("/home/other/box.key") && !d.world.has("/home/other/a.txt") && !d.world.has("/home/other/b.gz"));
 }

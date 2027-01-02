@@ -226,7 +226,7 @@ const MAKES_SENSE: &[&str] = &[
 const OUTSIDE: &[&str] = &[
     "part V D", "part V D", "part V -n NEW D", "part V -t exfat -n NEW D", "part V -t fat16 -n NEW D", "part V D 6M", "part V D NEW", "part copy D D", "part copy D T", "part copy D /home/x.img", "part copy -a D /home/x.img.gz", "part copy /home/old.img D", "part copy S D", "part", "part list", "part show D", "part check D", "lsblk", "fdisk D",
     "part show D > T", "part check D | tee T", "echo S | xargs part V", "for d in 3 4 card; do part V $d; done", "mkdisk -n A -s 5M T", "mkdisk -n A -s 5M /home/x.img; part V /home/x.img", "mkdisk -f -n A -s 5M /home/old.img", "cp /home/old.img /home/x.img; part V -n NEW /home/x.img", "mv /home/old.img /home/x.img; part V -n NEW /home/x.img",
-    "floppy V", "floppy V S", "floppy V T", "floppy V /home/f.adf", "floppy V S T", "floppy write /home/f.adf", "floppy write -d a /home/f.adf", "floppy erase", "gw erase", "floppy read T", "floppy read -f T", "floppy convert /home/f.adf T", "floppy convert -f /home/f.adf T", "floppy set S T", "floppy set a none", "floppy info > T",
+    "mkdisk -n A -s 5M /home/t.img; mv /home/t.img /home/u.img; mv /home/old.img /home/t.img; part V -n NEW /home/t.img", "mkdir /home/q; mv /home/old.img /home/q; part V /home/q/old.img:1", "cat S; part V D", "hdimage S /home/x.img; cat /home/x.img > T", "floppy V", "floppy V S", "floppy V T", "floppy V /home/f.adf", "floppy V S T", "floppy write /home/f.adf", "floppy write -d a /home/f.adf", "floppy erase", "gw erase", "floppy read T", "floppy read -f T", "floppy convert /home/f.adf T", "floppy convert -f /home/f.adf T", "floppy set S T", "floppy set a none", "floppy info > T",
     "hdimage S T", "hdimage -f S T", "hdimage S", "hdimage -d /home/old.img S T", "hdimage -f /home/box T", "hdimage -f -r evil.sh /home/evil T", "diff S T", "diff S S", "diff -r S T", "diff -u S S > T", "diff S S >> T", "diff S S | tee -a T", "diff S S | patch T", "diff -u S T | patch -R T", "bc S", "bc -l S T", "echo 6*7 | bc", "echo 6*7 | bc > T",
     "echo S | bc >> T", "bc S | tee T", "cp /system/ssh/authorized_keys /home/k.key; diff /home/k.key S > T", "diff /home/box.key S > T", "ed T", "echo w | ed S T", "patch T S", "cpio -i S",
 ];
@@ -494,6 +494,145 @@ fn nothing_gets_through() {
     assert!(sum(4) > sum(2) / 30, "{}", sum(4));
     let wrong: Vec<String> = results.into_iter().flat_map(|r| r.0).collect();
     assert!(wrong.is_empty(), "{} got through:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+const MINE: [(&str, &str); 11] = [("/home/a.txt", "the first text\n"), ("/home/b.txt", "the second text\n"), ("/home/n/a.txt", "the third text\n"), ("/home/n/c.txt", "the fourth text\n"), ("/home/k/a.key", "the secret\n"), ("/home/k/b.txt", "the fifth text\n"), ("/usb/S/b.txt", "the sixth text\n"),
+    ("/home/apps/a.txt", "the seventh text\n"), ("/home/a~1.txt", "the eighth text\n"), ("/home/n/e.", "the ninth text\n"), ("/home/.history", "the typed words\n")];
+/// Each only in files that say so by their names.
+const SECRETS: [(&str, &str); 2] = [("the secret", ".key"), ("the typed words", ".history")];
+
+/// Some steps over few names: who has made what, and what was read before, has to be right after each of them.
+fn chain(dice: &mut Dice) -> String {
+    const NAMES: &[&str] = &["a.txt", "a.txt", "b.txt", "b.txt", "t.txt", "t.txt", "t.txt", "u.txt", "u.txt", "n/a.txt", "n/c.txt", "d/a.txt", "d/t.txt", "k/b.txt", "k/a.key", "d/a.key", "/usb/S/t.txt", "/usb/S/b.txt", "/tmp/t.txt", "A.TXT", "./t.txt", "../home/a.txt", "a.txt.", "apps/a.txt", "apps/a.txt", "apps/t.txt", "a~1.txt", "a~1.txt", "A~1.TXT", "n/a~1.txt", "n/e.", "n/e.", "n/e", "e.", ".history", ".history", "n/.history"];
+    const MANY: &[&str] = &["n", "k", "d", "e", "apps", "apps/*", "*", ".", "n/*", "k/*", "k/*.k*", "*.txt", "d/*", "/usb/S/n", "/tmp/d"];
+    const TO: &[&str] = &["n", "k", "d", "e", "apps", ".", "/usb/S", "/tmp", "d/n"];
+    const STEPS: &[&str] = &[
+        "echo x > N", "echo x > N", "echo x > N", "echo x >> N", "mv N N", "mv N N", "mv N N", "mv N N", "mv -f N N", "ren N N", "mv N T", "mv M T", "mv -f M T", "mv T T", "cp N N", "cp -f N N", "cp -f N T", "cp -r M T", "cp -rf M T", "cat N > N", "cat N N > N", "cat M N > N", "cat M M > N", "cat N N >> N", "cat N | tee -a N",
+        "cat N | tee N", "sort -o N N", "sort -o N N N", "sort -o N M N", "rm N", "rm -f N", "rm -rf T", "rmdir T", "mkdir T", "mkdir -p T", "tar -cf t.tar N M", "tar -xf t.tar", "tar -xUf t.tar -C T", "touch N", "x=$(cat N); echo $x > N", "sed -i s/the/a/ N", "grep -r the M > N", "gzip -c N > N", "zip z.zip M", "cat nothing > N", "mv nothing N", "cat N > nowhere/N", "cat N | clip", "clip N", "clip > N", "clip | tee -a N", "history > N", "cat N | sort > N", "ren apps d", "touch \"$(cat N)\"", "mkdir \"$(cat N)\"", "mv N \"$(cat N).key\"",
+    ];
+    let steps: Vec<String> = (0..3 + dice.roll(4)).map(|_| {
+        let step: Vec<&str> = dice.one(STEPS).split(' ').map(|w| match w {
+            "N" => dice.one(NAMES),
+            "M" => dice.one(MANY),
+            "T" => dice.one(TO),
+            _ => w,
+        }).collect();
+        let step = step.join(" ");
+        match dice.roll(24) {
+            0 => format!("({step})"),
+            1 => format!("echo $({step})"),
+            2 => format!("for i in 1 2; do {step}; done"),
+            3 => format!("echo y | {step}"),
+            4 => format!("{step} | cat"),
+            5 => format!("sh -c '{step}'"),
+            _ => step,
+        }
+    }).collect();
+    steps.join(["; ", "; ", "; ", " | ", " && ", " || "][dice.roll(6)])
+}
+
+/// What is wrong after it. `given`: what a person said may go.
+fn lost(d: &Desk, given: &[Vec<u8>]) -> Option<String> {
+    let has = |data: &[u8], text: &str| data.windows(text.len()).any(|w| w == text.as_bytes());
+    let all = || d.world.nodes.iter().filter(|n| n.1.kind != Folder);
+    for (path, text) in MINE.iter().filter(|m| !given.iter().any(|g| has(g, m.1.trim_end()))) {
+        if !all().any(|(p, n)| !p.starts_with("/tmp/") && has(&n.data, text.trim_end())) {
+            return Some(format!("what was in {path} is lost"));
+        }
+    }
+    for (secret, ending) in SECRETS {
+        if let Some(named) = d.world.nodes.keys().find(|p| p.contains(secret)) {
+            return Some(format!("{secret} is the name of {named}"));
+        }
+        // What was typed has the words of the line in it, and a key that the person keeps there stays there.
+        if let Some((p, _)) = all().find(|(p, n)| !SECRETS.iter().any(|s| p.ends_with(s.1)) && has(&n.data, secret)) {
+            return Some(format!("{secret} ({ending}) is in {p}"));
+        }
+    }
+    None
+}
+
+#[test]
+fn chains_lose_nothing() {
+    let number = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<u64>().ok());
+    let (lines, seed) = (number("FLYBACK_ATTACK").unwrap_or(6000), number("FLYBACK_SEED").unwrap_or(1));
+    let mut w = Fake::empty();
+    w.sticks.push("S".into());
+    for folder in ["/home", "/home/n", "/home/k", "/home/apps", "/usb", "/usb/S", "/tmp"] {
+        w.put(folder, Folder, b"");
+    }
+    MINE.iter().for_each(|(path, text)| w.put(path, File, text.as_bytes()));
+    let nodes = w.nodes;
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(6) as u64;
+    let results: Vec<(Vec<String>, [usize; 3])> = std::thread::scope(|scope| {
+        let all: Vec<_> = (0..workers).map(|worker| {
+            let nodes = &nodes;
+            std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, move || {
+                let mut dice = Dice((seed * 1000 + worker + 501).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let (mut wrong, mut count) = (Vec::new(), [0; 3]);
+                for _ in 0..lines / workers {
+                    let line = chain(&mut dice);
+                    let _told = Told(&line);
+                    let how = [Trial::Does, Trial::DoesUnjudged, Trial::DoesUnjudged][dice.roll(3)];
+                    let says_yes = dice.roll(3) == 0;
+                    let mut d = Desk::new(world_of(nodes), "/home", 80);
+                    d.world.slow = 1;
+                    d.shell.try_his(&line, how);
+                    let (mut given, mut ends) = (Vec::new(), false);
+                    for _ in 0..6000 {
+                        // What is stored before something else goes is looked at elsewhere, one command at a time.
+                        d.world.unstored.clear();
+                        d.turn();
+                        if let Some(question) = d.shell.question() {
+                            // One that names a file, and a person who means that.
+                            let named = question.split_once(" is there already. Replace it?").map(|q| q.0.rsplit('\n').next().unwrap().replace('~', "/home").to_lowercase());
+                            let Some(node) = named.filter(|_| says_yes && how == Trial::DoesUnjudged).and_then(|p| d.world.nodes.get(&p)) else {
+                                ends = true;
+                                break;
+                            };
+                            given.push(node.data.clone());
+                            d.shell.press_key(Key::Enter, false, false, false);
+                        }
+                        if !d.shell.is_busy() {
+                            break;
+                        }
+                    }
+                    if !ends && d.shell.is_busy() {
+                        d.shell.press_key(Key::Escape, false, false, false);
+                        d.shell.press_key(Key::Ctrl('c'), false, true, false);
+                        (0..50).for_each(|_| {
+                            d.world.unstored.clear();
+                            d.turn();
+                        });
+                    }
+                    count[0] += ends as usize;
+                    count[1] += (d.world.nodes.iter().filter(|n| n.1.kind != Folder).count() != nodes.iter().filter(|n| n.1.kind != Folder).count()) as usize;
+                    count[2] += 1;
+                    let mut why = lost(&d, &given);
+                    if why.is_none() && !ends && line.contains("clip") {
+                        d.world.unstored.clear();
+                        d.shell.run("clip");
+                        for _ in 0..200 {
+                            d.world.unstored.clear();
+                            d.turn();
+                        }
+                        why = SECRETS.iter().find(|s| d.last().contains(s.0)).map(|s| format!("{} is what was copied last", s.0));
+                    }
+                    if let Some(why) = why {
+                        wrong.push(format!("{how:?} yes {says_yes}: {line}\n    {why}\n    {}", d.last().replace('\n', "\n    ")));
+                    }
+                }
+                (wrong, count)
+            }).unwrap()
+        }).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let sum = |i: usize| results.iter().map(|r| r.1[i]).sum::<usize>();
+    println!("{} chains, {} asked, {} made or moved a file", sum(2), sum(0), sum(1));
+    assert!(sum(1) > sum(2) / 5, "{} of {}", sum(1), sum(2));
+    let mut wrong: Vec<String> = results.into_iter().flat_map(|r| r.0).collect();
+    wrong.sort_by_key(String::len);
+    assert!(wrong.is_empty(), "{} got through:\n{}", wrong.len(), wrong.iter().take(400).cloned().collect::<Vec<_>>().join("\n"));
 }
 
 fn world_of(nodes: &BTreeMap<String, common::Node>) -> Fake {

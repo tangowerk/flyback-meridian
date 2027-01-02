@@ -50,9 +50,15 @@ pub async fn passes(ctx: &Ctx, acts: bool, message: Vec<u8>) -> Res<Vec<u8>> {
     match ask {
         Ask::State | Ask::Wait { .. } => (),
         Ask::Picture => {
+            // A game has the whole picture.
+            let is_hidden = ctx.now(|w| w.guest().is_some_and(|g| !g.frozen)).await;
+            if !is_hidden && (ctx.port.borrow().shows_key || ctx.port.borrow().reads_key) {
+                return Err("a key or a password may be on the screen. clear takes it away, and then you can look".into());
+            }
             let port = &mut *ctx.port.borrow_mut();
             (port.foreign, port.saw) = (true, true);
         }
+        Ask::Act(_) if ctx.guard.as_ref().is_some_and(|g| g.has_key()) => return Err(crate::guard::WAS_KEY.into()),
         Ask::Act(_) if acts => {
             let grant = ctx.port.borrow().steers.upgrade().filter(|_| ctx.port.borrow().scripts.is_empty());
             let grant = grant.ok_or("only Stan presses keys, in a line of its own, for something that somebody has allowed")?;

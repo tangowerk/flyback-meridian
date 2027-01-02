@@ -5,7 +5,7 @@
 
 mod alter;
 mod copy;
-mod place;
+pub(crate) mod place;
 mod screen;
 
 use crate::{

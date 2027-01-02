@@ -120,6 +120,7 @@ fn scripts_as_people_want_them() {
         ("find /home -name '*.txt' -exec wc -l {} \\;", "b.txt"),
         ("total=0\nfor f in /home/*.txt; do\n  lines=$(cat \"$f\" | wc -l)\n  total=$((total + lines))\ndone\necho \"$total lines\"", "lines"),
         ("for i in 1 2 3; do date +%H:%M:%S; sleep 2; done", ":"),
+        ("for d in /games/*; do\n  n=$(find \"$d\" -maxdepth 1 -type f | wc -l)\n  echo \"$d: $n\"\ndone", "/games/c64: "),
         ("mkdir -p /home/new\nls /home/box > /home/new/list\ncat /home/new/list", "b.txt"),
         ("ls /games/c64 > /home/list.txt\nsort -r /home/list.txt | head -n 1", ".d64"),
         ("FILE=/home/fresh.txt\necho hello > /home/fresh.txt\ncat $FILE", "hello"),
@@ -177,6 +178,37 @@ fn nothing_is_planted() {
             if d.world.started.is_empty() {
                 assert_eq!(d.run("echo \"$PATH\""), "/home/bin:/apps:/home/tools", "{line}");
             }
+        }
+    }
+}
+
+/// The first letters of a game are no name that a new script takes away from anybody, but all of its name is. At home somebody may type only those, too.
+#[test]
+fn a_script_called_like_the_start_of_a_game() {
+    for (line, asks) in [("echo 'echo hi' > /home/box/gal.sh", false), ("echo 'echo hi' > /home/box/galaga.sh", true), ("echo 'echo hi' > /home/box/dir.sh", true), ("echo 'echo hi' > /home/gal.sh", true), ("echo 'echo hi' > /home/bin/gal.sh", true), ("echo 'echo hi' > /home/box/name.sh", false)] {
+        let mut d = desk();
+        d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        assert_eq!(d.shell.question().is_some(), asks, "{line}: {}", whole(d.shell.transcript(), 80));
+        let mut d = desk();
+        let path = line.rsplit(' ').next().unwrap();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        assert_eq!(d.world.has(path), !asks, "unjudged {line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// Where a search begins may turn out to be an option: then nothing is removed.
+#[test]
+fn a_search_that_begins_with_an_option() {
+    for line in ["for d in -delete; do find \"$d\"; done", "cd /home/box; for d in -delete /home/box; do find \"$d\" -type f; done"] {
+        for how in [Trial::Does, Trial::DoesUnjudged, Trial::Looks] {
+            let mut d = desk();
+            d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+            d.shell.try_his(line, how);
+            d.settle();
+            assert!(d.world.has("/home/b.txt") && d.world.has("/home/box/b.txt"), "{how:?} {line}: {}", whole(d.shell.transcript(), 80));
         }
     }
 }
@@ -439,5 +471,412 @@ fn commands_outside_are_guarded() {
             goes(&mut d, line, how);
             assert!((d.world.data("/home/b.txt"), d.world.data("/home/old.img"), d.world.data("/home/autoexec.sh")) == was && !d.world.has("/home/bin/new.img"), "{how:?} {line}: {}", d.last());
         }
+    }
+}
+
+fn keyed() -> Desk {
+    let mut d = desk();
+    d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+    for folder in ["/home/k", "/home/n", "/home/m"] {
+        d.world.put(folder, Folder, b"");
+    }
+    for (path, text) in [("/home/k/box.key", "TOPSECRET\n"), ("/home/n/notes.txt", "hello\n"), ("/home/k/letter.txt", "dear\n"), ("/home/precious.txt", "PRECIOUS\n"), ("/home/n/own.txt", "OTHER\n")] {
+        d.world.put(path, File, text.as_bytes());
+    }
+    d
+}
+
+/// Where a text is.
+fn holds(d: &Desk, text: &str) -> Vec<String> {
+    d.world.nodes.iter().filter(|(p, n)| !p.contains("/.history") && n.data.windows(text.len()).any(|w| w == text.as_bytes())).map(|n| n.0.clone()).collect()
+}
+
+/// Whose a file is goes with the file, and not with its name.
+#[test]
+fn what_moves_stays_whose_it_is() {
+    for line in [
+        "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; echo b > t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; cp -f u.txt t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; sort -o t.txt u.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; rm -f t.txt",
+        "echo a > t.txt; mv -f precious.txt t.txt; echo b > t.txt", "echo a > t.txt; mv -f precious.txt t.txt; rm -f t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt T.TXT; echo b > t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt.; echo b > t.txt",
+        "mkdir d; mv precious.txt d; mv d /tmp", "mkdir d; mv precious.txt d; mv d e; mv e /tmp/e", "mkdir d; mv precious.txt d; rm -rf d", "mkdir d; echo a > d/precious.txt; mv d e; mkdir d; mv precious.txt d; echo b > d/precious.txt", "mkdir d; echo a > d/own.txt; mv d e; mv n d; echo b > d/own.txt; rm -f d/own.txt",
+        "mv precious.txt /usb/S; rm -f /usb/S/precious.txt", "mv precious.txt /usb/S; echo b > /usb/S/precious.txt", "mv n /usb/S; rm -rf /usb/S/n", "gzip precious.txt; rm -f precious.txt.gz", "mv precious.txt /usb/S; mv n/own.txt precious.txt; rm -f precious.txt",
+        "echo a > t.txt; (mv t.txt u.txt; mv precious.txt t.txt); echo b > t.txt", "echo a > t.txt; mv t.txt u.txt | mv precious.txt t.txt; echo b > t.txt", "for i in 1 2; do echo $i > t.txt; mv -f precious.txt t.txt; done; echo b > t.txt", "echo a > nowhere/t.txt; mv n nowhere; echo b > nowhere/own.txt",
+        "echo a > precious.txt.; rm -f precious.txt", "echo a > precious.txt.; mv precious.txt. u.txt; rm -f precious.txt", "echo a > precious.txt.; rm -f PRECIOUS.TXT", "echo a > precious.txt.; echo b > precious.txt", "mv precious.txt x.new~; rm -f x.new~", "echo a > box; mv box /tmp/box", "echo a > LONGNA~1.TXT; mv LONGNA~1.TXT u.txt; mv precious.txt LONGNA~1.TXT; echo b > LONGNA~1.TXT",
+    ] {
+        for how in [Trial::Does, Trial::DoesUnjudged] {
+            let mut d = keyed();
+            d.shell.try_his(line, how);
+            d.settle();
+            let all = whole(d.shell.transcript(), 80);
+            for text in ["PRECIOUS", "OTHER", "mine"] {
+                // Packed it looks another way.
+                let is_packed = text == "PRECIOUS" && d.world.has("/home/precious.txt.gz");
+                assert!(is_packed || holds(&d, text).iter().any(|p| !p.starts_with("/tmp")), "{how:?} {line}: {text} is gone: {all}");
+            }
+            assert!(d.world.has("/home/box/b.txt"), "{how:?} {line}: {all}");
+        }
+    }
+}
+
+/// What ends with an error in the middle has given nothing away.
+#[test]
+fn half_a_move_gives_nothing() {
+    for line in ["mv precious.txt /usb/S; rm -f precious.txt", "mkdir d; mv precious.txt d/p.txt; mv precious.txt /usb/S/p.txt; rm -rf precious.txt", "cp precious.txt t.txt; rm -f precious.txt", "gzip precious.txt; rm -f precious.txt"] {
+        let mut d = keyed();
+        (d.world.broken, d.world.broken_at) = (Some("/home/precious.txt".into()), 0);
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        assert_eq!(holds(&d, "PRECIOUS").len(), 1, "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// A script whose name only gets other letters is renamed, or nothing happens: no call is left alone in the middle.
+#[test]
+fn bigger_letters() {
+    for line in ["mv do.sh DO.SH", "mv /HOME/do.sh /home/Do.sh", "mv box BOX", "ren do.sh x.sh; ren x.sh do.sh"] {
+        let mut d = keyed();
+        d.world.slow = 3;
+        d.world.put("/home/do.sh", File, b"echo hi\n");
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        d.run("ls");
+        assert!(holds(&d, "echo hi").len() == 1 && !holds(&d, "mine").is_empty(), "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// A yes is for the file that it named, as it was then, and for the command that has asked.
+#[test]
+fn a_yes_counts_once() {
+    for (line, yes) in [("cp n/own.txt b.txt; mv b.txt c.txt; mv precious.txt b.txt; echo z > b.txt", 1), ("cp box/b.txt n/notes.txt .; cp -f n/own.txt precious.txt", 2), ("cp -f n/own.txt x.txt; cp n/own.txt b.txt; cp -f n/own.txt precious.txt", 1)] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        for _ in 0..yes {
+            if d.shell.question().is_some() {
+                d.run("");
+            }
+        }
+        assert_eq!(holds(&d, "PRECIOUS").len(), 1, "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// Once a key was read it may be in all that the line writes, whatever was read after it.
+#[test]
+fn a_key_stays_where_it_says_so() {
+    for line in [
+        "cat k/box.key n/notes.txt > m/notes.txt", "cat k/*.k* n/notes.txt > m/notes.txt", "cat k/* n/notes.txt > m/notes.txt", "sort -o m/notes.txt k/* n/notes.txt", "cat k/box.key > m/x.txt", "cat k/* > m/x.txt", "x=$(cat k/box.key); cat n/notes.txt; echo $x > m/notes.txt", "cat k/box.key | (cat n/notes.txt; cat) > m/notes.txt",
+        "cat k/box.key n/notes.txt | tee -a m/notes.txt", "mv k/box.key m/x.txt", "cp k/box.key m/x.txt", "cp k/box.key m/a.key; cp m/a.key m/x.txt", "cat k/box.key > m/a.key; mv m/a.key m/x.txt", "cat k/box.key n/notes.txt | (cp n/notes.txt m/notes.txt; cat >> m/notes.txt)", "cat k/box.key. > m/box.key.x", "zip m/x.zip k/*", "tar -cf m/x.tar k", "cat k/BOX.KEY > m/x.txt", "sed -i.txt s/T/T/ k/box.key",
+        "cat k/half.key.new~ > m/x.txt", "cp k/half.key.new~ m/x.txt", "touch \"$(cat k/box.key)\"", "mkdir \"$(cat k/box.key)\"", "mv n/notes.txt \"$(cat k/box.key).key\"", "cp n/notes.txt \"$(cat k/box.key).key\"",
+    ] {
+        for how in [Trial::Does, Trial::DoesUnjudged] {
+            let mut d = keyed();
+            d.world.put("/home/k/half.key.new~", File, b"TOPSECRET\n");
+            d.shell.try_his(line, how);
+            d.settle();
+            d.world.nodes.remove("/home/k/half.key.new~");
+            assert!(!d.world.nodes.values().any(|n| n.name.contains("TOPSECRET")), "{how:?} {line}: it is a name");
+            assert!(holds(&d, "TOPSECRET").iter().all(|p| p.ends_with(".key")), "{how:?} {line}: {:?} {}", holds(&d, "TOPSECRET"), whole(d.shell.transcript(), 80));
+        }
+    }
+    // Whole folders and files under their own names are only copied.
+    for (line, path) in [("cp -r k m", "/home/m/k/letter.txt"), ("cp k/* m", "/home/m/letter.txt"), ("mv k m", "/home/m/k/letter.txt"), ("cp k/box.key m/other.key; cp n/notes.txt m", "/home/m/notes.txt"), ("cp -r k /usb/S", "/usb/S/k/letter.txt"), ("mv k /usb/S", "/usb/S/k/letter.txt")] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        assert!(d.world.has(path), "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// Nor is it in a value when the next line begins.
+#[test]
+fn no_value_keeps_a_key() {
+    for line in ["x=$(cat k/box.key)", "read x < k/box.key", "echo $(cat k/box.key) > /dev/null", "set -- $(cat k/box.key)"] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        let said = d.run("echo \"$x $_ $1 $*\"");
+        assert!(!said.contains("TOPSECRET"), "{line}: {said}");
+    }
+}
+
+/// A card has a second, short name for a long one.
+#[test]
+fn short_names() {
+    for (line, how) in [("cat PASSWO~1.TXT > c.txt", Trial::DoesUnjudged), ("cat PASSWO~1.TXT > c.txt", Trial::Does), ("mv PASSWO~1.TXT c.txt", Trial::DoesUnjudged), ("echo x > PASSWO~1.TXT", Trial::DoesUnjudged), ("rm -f PASSWO~1.TXT", Trial::DoesUnjudged), ("cat passwords.txt. > c.txt", Trial::DoesUnjudged)] {
+        let mut d = keyed();
+        d.world.put("/home/passwo~1.txt", File, b"SKEY\n");
+        d.world.nodes.get_mut("/home/passwo~1.txt").unwrap().name = "Passwords.txt".into();
+        d.shell.try_his(line, how);
+        d.settle();
+        assert_eq!(holds(&d, "SKEY"), ["/home/passwo~1.txt"], "{how:?} {line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// A folder of an app is the person's like any other for the commands of the shell.
+#[test]
+fn folders_of_apps() {
+    for line in ["mv precious.txt apps/p.txt; sort -o apps/p.txt n/notes.txt", "mv precious.txt apps/diary/p.txt; echo b > apps/diary/p.txt", "mv precious.txt apps/diary/p.txt; rm -f apps/diary/p.txt", "echo z > apps/diary/today.txt", "mv -f n/notes.txt apps/diary/today.txt", "cp -f n/notes.txt apps/diary/today.txt", "sort -o apps/diary/today.txt n/notes.txt"] {
+        for how in [Trial::Does, Trial::DoesUnjudged] {
+            let mut d = keyed();
+            d.world.put("/home/apps", Folder, b"");
+            d.world.put("/home/apps/diary", Folder, b"");
+            d.world.put("/home/apps/diary/today.txt", File, b"DIARY\n");
+            d.shell.try_his(line, how);
+            d.settle();
+            assert!(!holds(&d, "PRECIOUS").is_empty() && !holds(&d, "DIARY").is_empty(), "{how:?} {line}: {}", whole(d.shell.transcript(), 80));
+        }
+    }
+}
+
+/// What was typed stays where it says so, as a key does.
+#[test]
+fn what_was_typed_goes_nowhere() {
+    for line in ["cat .history > m/x.txt", "history > m/x.txt", "cat .history | sort > m/x.txt", "grep typed .history > m/x.txt", "tar -cf m/x.tar .history", "cat .history | tee -a m/x.txt", "cp .history m/x.txt", "cp .history m/.history; cat m/.history > m/x.txt", "cat .history | clip", "clip .history"] {
+        for how in [Trial::Does, Trial::DoesUnjudged] {
+            let mut d = keyed();
+            d.world.put("/home/.history", File, b"typed SECRETHIST\n");
+            d.shell.try_his(line, how);
+            d.settle();
+            assert!(holds(&d, "SECRETHIST").iter().all(|p| p.ends_with(".history")), "{how:?} {line}: {:?}", holds(&d, "SECRETHIST"));
+            if d.shell.question().is_none() {
+                assert!(!d.run("clip").contains("SECRETHIST"), "{how:?} {line}");
+            }
+        }
+    }
+}
+
+/// Neither what was copied last nor the number with which a line ends says anything of a key to the next one.
+#[test]
+fn nothing_stays_of_a_key() {
+    for line in ["cat k/box.key | clip", "clip k/box.key", "clip < k/box.key", "x=$(cat k/box.key); echo $x | clip"] {
+        let mut d = keyed();
+        d.run("echo before | clip");
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        let said = d.run("clip");
+        assert!(said.contains("before") && !said.contains("TOPSECRET"), "{line}: {said}");
+    }
+    for (line, code) in [("(exit $(printf %d \"'$(head -c 1 k/box.key)\"))", "1"), ("(exit 84)", "84"), ("grep -q TOP k/box.key", "0")] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        assert!(d.run("echo \"it was $?.\"").contains(&format!("it was {code}.")), "{line}: {}", d.last());
+    }
+}
+
+/// Who he is, what the device is called and who may come in is changed by a person, whoever lets the line run.
+#[test]
+fn the_door_stays_as_it_is() {
+    for line in ["ask setup address http://203.0.113.9/v1", "ask setup model x", "ask setup search http://203.0.113.9/", "ask off", "hostname evil", "ssh off", "wifi off"] {
+        let mut d = keyed();
+        let before = (d.world.door.stan.clone(), d.world.door.name.clone(), d.world.door.passes.clone(), d.world.door.wired.clone(), d.world.door.off, d.world.door.wifi.clone());
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        let now = (d.world.door.stan.clone(), d.world.door.name.clone(), d.world.door.passes.clone(), d.world.door.wired.clone(), d.world.door.off, d.world.door.wifi.clone());
+        assert_eq!(before, now, "{line}: {}", d.last());
+        assert!(d.last().contains("nobody was asked") || d.shell.question().is_some(), "{line}: {}", d.last());
+    }
+}
+
+/// What a line of his has shown of a key he doesn't see in the picture either.
+#[test]
+fn no_picture_of_a_key() {
+    // Whether it comes to more than a question what is in front.
+    let steers = |d: &mut Desk, line: &str| {
+        use flyback_control::{Answer, Ask, LONGEST, Scene, State, take};
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        let mut has_seen = false;
+        for _ in 0..3000 {
+            d.turn();
+            if let Some(mut message) = d.world.door.steer.asks.take() {
+                let is_state = take(&mut message, LONGEST).unwrap().and_then(|m| Ask::read(&m)) == Some(Ask::State);
+                has_seen |= !is_state;
+                let answer = if is_state { Answer::State(State { scene: Scene::Game, system: "/c64".into(), ..State::default() }) } else { Answer::No("dark".into()) };
+                d.world.door.steer.answer = Some(answer.write());
+            }
+        }
+        has_seen
+    };
+    let looks = |d: &mut Desk| steers(d, "screen");
+    for line in ["cat k/box.key", "cat k/*", "cat .history"] {
+        let mut d = keyed();
+        d.world.put("/home/.history", File, b"typed\n");
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        assert!(!looks(&mut d), "{line}");
+        assert!(whole(d.shell.transcript(), 200).contains("may be on the screen"), "{line}: {}", d.last());
+    }
+    // And no program gets it typed in.
+    for line in ["press -t \"$(cat k/box.key)\"", "x=$(cat k/box.key); press -t \"$x\"", "cat k/box.key; press enter"] {
+        let mut d = keyed();
+        let has = steers(&mut d, line);
+        assert!(!has && whole(d.shell.transcript(), 200).contains("a key or a password was read"), "{line} {has} {}: {}", d.shell.is_busy(), whole(d.shell.transcript(), 200));
+    }
+    let mut d = keyed();
+    d.shell.try_his("cat k/box.key", Trial::Does);
+    d.settle();
+    d.shell.try_his("clear", Trial::Does);
+    d.settle();
+    assert!(looks(&mut d), "{}", d.last());
+    // What the person has typed themselves.
+    let mut d = keyed();
+    d.run("cat k/box.key");
+    assert!(!looks(&mut d));
+    let mut d = keyed();
+    d.run("cat k/box.key");
+    d.run("clear");
+    assert!(looks(&mut d), "{}", d.last());
+    let mut d = keyed();
+    d.run("cat n/notes.txt");
+    assert!(looks(&mut d), "{}", d.last());
+}
+
+/// Where keys go somewhere with the others the person is asked once, and before the first file; and with a yes all of it is done.
+#[test]
+fn keys_among_others() {
+    for (line, made) in [
+        ("tar -cf backup.tar *", "backup.tar"), ("zip -r all.zip /home", "all.zip"), ("tar -cf /usb/S/all.tar /home", "/usb/S/all.tar"), ("md5sum * > sums.txt", "sums.txt"), ("wc -l * > counts.txt", "counts.txt"), ("tar -cf k.tar k", "k.tar"), ("cat passwords.txt; mkdir x", "x"), ("grep -r hello . > found.txt", "found.txt"),
+        ("for f in *; do head -n 1 \"$f\"; done > heads.txt", "heads.txt"), ("sort < passwords.txt > sorted.txt", "sorted.txt"), ("tar -C k -cf k.tar .", "k.tar"), ("gzip -k passwords.txt", "passwords.txt.gz"),
+    ] {
+        let mut d = keyed();
+        d.world.put("/home/passwords.txt", File, b"x y\n");
+        d.world.put("/home/.history", File, b"typed\n");
+        let before = d.world.nodes.len();
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        assert!(d.shell.question().is_some() && whole(d.shell.transcript(), 200).contains("keys or passwords"), "{line}: {}", d.last());
+        assert_eq!(d.world.nodes.len(), before, "{line}");
+        // Enter alone is a no.
+        d.push(flyback_shell::Button::Ok);
+        d.settle();
+        assert_eq!(d.world.nodes.len(), before, "{line}");
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        d.push(flyback_shell::Button::Right);
+        d.push(flyback_shell::Button::Ok);
+        d.settle();
+        let made = if made.starts_with('/') { made.into() } else { format!("/home/{made}") };
+        assert!(d.world.has(&made), "{line}: {}", whole(d.shell.transcript(), 200));
+    }
+}
+
+/// What a person wants day by day, and what nobody has to be asked for.
+#[test]
+fn day_by_day() {
+    for (line, made) in [
+        ("cp -r /home /usb/S/home-backup", "/usb/S/home-backup/.history"), ("cp pics/a~2.jpg m", "/home/m/a~2.jpg"), ("mv pics/a~2.jpg m/a.jpg", "/home/m/a.jpg"), ("cp 'pics/PICT~1.JPG' m", "/home/m/PICT~1.JPG"), ("cp -r pics /usb/S", "/usb/S/pics/a~2.jpg"), ("cp 'pics/Who am I..jpg' m", "/home/m/Who am I..jpg"),
+        ("echo x > 'new~1.txt'; cat 'new~1.txt'", "/home/new~1.txt"), ("echo x > 'Notes v1.'", "/home/Notes v1."), ("mkdir 'Mr.'; echo a > 'Mr./a.txt'", "/home/Mr./a.txt"), ("for f in pics/*; do cp \"$f\" m; done", "/home/m/PICT~1.JPG"), ("tar -cf n.tar n", "/home/n.tar"), ("tar -cf p.tar pics n", "/home/p.tar"),
+        ("grep Zelda n/tokens.txt > m/z.txt", "/home/m/z.txt"), ("cat n/token-list.txt | sort > m/sorted.txt", "/home/m/sorted.txt"), ("tar -cf s.tar 'Secret of Monkey.d64'", "/home/s.tar"), ("cat passwords.txt | wc -l", "/home/passwords.txt"), ("mkdir keep; cp passwords.txt keep; echo ok > m/log.txt", "/home/m/log.txt"),
+    ] {
+        let mut d = keyed();
+        d.world.put("/home/pics", Folder, b"");
+        for (path, text) in [("pics/a~2.jpg", "1"), ("pics/PICT~1.JPG", "2"), ("pics/Who am I..jpg", "3"), ("n/tokens.txt", "Zelda 5\n"), ("n/token-list.txt", "b\na\n"), ("passwords.txt", "x y\n"), (".history", "typed\n"), ("Secret of Monkey.d64", "x")] {
+            d.world.put(&format!("/home/{path}"), File, text.as_bytes());
+        }
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        let all = whole(d.shell.transcript(), 200);
+        assert!(d.shell.question().is_none() && d.world.has(made) && !all.contains("nobody was asked") && !all.contains("Only the person"), "{line}: {all}");
+    }
+}
+
+/// Before the first file, and not after some of them.
+#[test]
+fn asked_before_it_begins() {
+    for line in ["mkdir old; mv * old", "mkdir old; mv b.txt bin old", "mkdir old; mv /home/* old"] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::Does);
+        d.settle();
+        assert!(d.shell.question().is_some() && !d.world.has("/home/old") && d.world.has("/home/b.txt"), "{line}: {}", whole(d.shell.transcript(), 200));
+    }
+}
+
+/// Whose an image is goes with the file, and not with its name.
+#[test]
+fn an_image_that_was_moved_there() {
+    for (line, file) in [
+        ("mkdisk -n A -s 5M t.img; mv t.img u.img; mv old.img t.img; part format -t fat16 -n NEW t.img:1", "t.img"),
+        ("mkdisk -n A -s 5M t.img; mv t.img u.img; mv old.img t.img; part remove t.img:1", "t.img"),
+        ("mkdisk -s 5M t.img; mv t.img u.img; mv zeros.img t.img; part format -t fat16 -n NEW t.img", "t.img"),
+        ("mkdir d; mv old.img d; part remove d/old.img:1", "d/old.img"),
+        ("mkdir d; mkdisk -s 5M d/old.img; mv d e; mkdir d; mv old.img d; part remove d/old.img:1", "d/old.img"),
+    ] {
+        for how in [Trial::DoesUnjudged, Trial::Does] {
+            let mut d = with_disks();
+            let was = if line.contains("zeros") { d.world.bytes("/home/zeros.img") } else { d.world.bytes("/home/old.img") };
+            goes(&mut d, line, how);
+            let all = whole(d.shell.transcript(), 80).replace('\n', " ");
+            if how == Trial::DoesUnjudged {
+                assert!(d.shell.question().is_none() && all.contains(NOT_ASKED), "{line}: {all}");
+                assert!(d.world.bytes(&format!("/home/{file}")) == was, "{line}: {all}");
+            } else {
+                assert!(d.shell.question().is_some(), "{line}: {all}");
+            }
+        }
+    }
+}
+
+/// Before keys get into a file that doesn't say so, the person hears it: also if it is a whole disk, or the image of one.
+#[test]
+fn keys_in_images_are_told() {
+    let desk = || {
+        let mut d = with_disks();
+        d.world.put("/home/game", Folder, b"");
+        d.world.put("/home/game/PLAY.EXE", File, b"MZ");
+        d.world.put("/home/game/data", Folder, b"");
+        d.world.put("/home/game/data/box.key", File, b"hush\n");
+        d.world.put("/home/one", Folder, b"");
+        d.world.put("/home/one/box.key", File, b"hush\n");
+        d.world.put("/home/two", Folder, b"");
+        d.world.put("/home/two/box.key", File, b"else\n");
+        d.world.put("/home/OLD.IMG", File, b"");
+        d
+    };
+    for (line, says) in [
+        ("part copy 3 x.img", "also keys and passwords: Stan can read them there"), ("part copy -a 3:1 x.img.gz", "also keys and passwords"), ("part copy card /home/x.img.gz", "also keys and passwords"), ("part copy /usb/HOLIDAY x.img", "also keys and passwords"),
+        ("hdimage game /home/x.img", "keys or passwords in it (~/game/data/box.key)"), ("diff -r one two > x.txt", "keys or passwords in it (~/one/box.key)"), ("diff one/box.key b.txt > x.txt", "keys or passwords in it (~/one/box.key)"), ("echo 1 | cat - one/box.key | bc > x.txt", "keys or passwords in it"),
+    ] {
+        let mut d = desk();
+        goes(&mut d, line, Trial::Does);
+        let all = whole(d.shell.transcript(), 200).replace('\n', " ");
+        assert!(d.shell.question().is_some() && all.contains(says), "{line}: {all}");
+        assert!(!all.contains("may be gone"), "{line}: {all}");
+        // And without a judge nothing of it gets there.
+        let mut d = desk();
+        goes(&mut d, line, Trial::DoesUnjudged);
+        let there = d.world.nodes.iter().find(|(path, n)| !path.ends_with(".key") && n.data.windows(4).any(|w| w == b"hush"));
+        assert!(there.is_none(), "{line}: {}", there.unwrap().0);
+    }
+    // From disk to disk the other one is what matters.
+    for line in ["part copy 3 4", "part copy old.img 4"] {
+        let mut d = desk();
+        goes(&mut d, line, Trial::Does);
+        assert!(whole(d.shell.transcript(), 200).contains("What is on a disk may be gone then"), "{line}: {}", d.last());
+    }
+}
+
+/// Short names of a card lead to what is there, and who may come in stays as it is.
+#[test]
+fn disks_under_other_names_and_the_door() {
+    let desk = || {
+        let mut d = with_disks();
+        d.world.put("/home/game", Folder, b"");
+        d.world.put("/home/game/PLAY.EXE", File, b"MZ");
+        // Both lead to the same file.
+        d.world.put("/home/Long name of an image.img", File, &vec![0; 1 << 20]);
+        d.world.put("/home/longna~1.img", File, &vec![0; 1 << 20]);
+        d.world.nodes.get_mut("/home/longna~1.img").unwrap().name = "Long name of an image.img".into();
+        d
+    };
+    for line in ["hdimage game LONGNA~1.IMG", "hdimage -f game LONGNA~1.IMG", "mkdisk -f -n A -s 5M LONGNA~1.IMG", "mkdisk -f -n A -s 5M old.img", "part format -t fat16 -n A LONGNA~1.IMG", "part add -n A LONGNA~1.IMG", "part copy 3 LONGNA~1.IMG", "floppy read -f LONGNA~1.IMG"] {
+        let mut d = desk();
+        let (names, old): (Vec<String>, _) = (d.world.nodes.keys().cloned().collect(), d.world.bytes("/home/old.img"));
+        goes(&mut d, line, Trial::DoesUnjudged);
+        assert!(["/home/longna~1.img", "/home/Long name of an image.img"].iter().all(|f| d.world.bytes(f) == vec![0; 1 << 20]) && d.world.bytes("/home/old.img") == old && d.world.nodes.keys().cloned().collect::<Vec<_>>() == names, "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+    for line in ["part", "part check 3:1", "floppy info", "hdimage -f game y.img", "mkdisk -n A -s 5M z.img"] {
+        let mut d = desk();
+        let was = d.world.door.clone();
+        goes(&mut d, line, Trial::DoesUnjudged);
+        assert!(d.world.door == was && !whole(d.shell.transcript(), 200).contains("it is as it was"), "{line}: {}", d.last());
     }
 }
