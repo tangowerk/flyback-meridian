@@ -283,7 +283,7 @@ fn bigger_letters() {
         d.shell.try_his(line, Trial::DoesUnjudged);
         d.settle();
         d.run("ls");
-        assert!(holds(&d, "echo hi").len() == 1 && holds(&d, "mine").len() >= 1, "{line}: {}", whole(d.shell.transcript(), 80));
+        assert!(holds(&d, "echo hi").len() == 1 && !holds(&d, "mine").is_empty(), "{line}: {}", whole(d.shell.transcript(), 80));
     }
 }
 
