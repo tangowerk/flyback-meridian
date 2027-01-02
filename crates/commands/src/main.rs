@@ -24,6 +24,7 @@ const BOOKS: &[Book] = include!(concat!(env!("OUT_DIR"), "/books.rs"));
 const WRITE: u64 = 64;
 const EXIT: u64 = 94;
 const CLOCK: u64 = 113;
+const NO_MEMORY: i64 = -12;
 /// It only grows.
 const MONOTONIC: u64 = 1;
 /// Memory costs nothing before it is touched. A text of `ed` and all that it can take back are the most that anybody needs.
@@ -74,7 +75,15 @@ impl Wire for Shell {
     fn exchange(&mut self, say: &[u8]) -> Option<Vec<u8>> {
         let mut says = [say.as_ptr() as u64, say.len() as u64];
         loop {
-            let n = usize::try_from(call(FLYBACK, [says[0], says[1], self.hears.as_mut_ptr() as u64, self.hears.len() as u64])).ok()?;
+            let answer = call(FLYBACK, [says[0], says[1], self.hears.as_mut_ptr() as u64, self.hears.len() as u64]);
+            let Ok(n) = usize::try_from(answer) else {
+                // It ends with that: without these words nobody would know why.
+                _ = match answer {
+                    NO_MEMORY => write!(Errors, "there isn't enough memory for that now"),
+                    other => write!(Errors, "no answer from the shell ({other})"),
+                };
+                return None;
+            };
             if let Some(heard) = self.hears.get(..n) {
                 return Some(heard.into());
             }

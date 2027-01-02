@@ -639,6 +639,10 @@ impl State {
             // What isn't ended may still get more.
             let over = round.ended || self.hurry;
             let quiet = over || now >= round.since + PATIENCE_US;
+            // Also while somebody always has more to write: else all of that would be kept here until the end.
+            if round.cached.len() >= CACHED {
+                return Some(Order::Sync);
+            }
             if let Some((at, count)) = round.blocks.run(round.next, limit) {
                 if count < limit && !quiet && round.blocks.len() < WAITING / 2 {
                     return None;
@@ -664,7 +668,7 @@ impl State {
             }
             if !round.cached.is_empty() {
                 // A round may take several of these, but the next one begins only after its last.
-                return (over || now >= round.since + STORE_US || round.cached.len() >= CACHED).then_some(Order::Sync);
+                return (over || now >= round.since + STORE_US).then_some(Order::Sync);
             }
             // Nothing is left of it. If it isn't ended, whoever writes next begins a new one.
             self.rounds.pop_front();
