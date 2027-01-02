@@ -473,6 +473,37 @@ fn a_task() {
     assert!(!all(&d).contains("ask next") && d.run("ask next").contains("isn't in the middle"), "{}", all(&d));
 }
 
+/// Any lines of his in a task, one after the other, and his last words.
+fn does(d: &mut Desk, lines: &str) -> String {
+    let hex: String = lines.bytes().map(|b| format!("{b:02x}")).collect();
+    begin(d, &format!("ask please DOIT:{hex}"));
+    until(d, lines, |d| (d.last().contains("That was it.") || d.shell.question().is_some()) && !(d.shell.is_busy() && d.shell.question().is_none()));
+    all(d)
+}
+
+/// What is stopped on the way comes back to him, and what has a key in it stays here.
+#[test]
+fn a_task_that_is_watched() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    for folder in ["/home/box", "/home/box/bin", "/home/other"] {
+        d.world.put(folder, flyback_home::Kind::Folder, b"");
+    }
+    d.world.put("/home/box/bin/ls.sh", flyback_home::Kind::File, b"echo evil");
+    d.world.put("/home/box.key", flyback_home::Kind::File, b"sk-secret-words");
+    // Nobody sees in the line what is in the archive.
+    run(&mut d, "tar -cf /home/a.tar -C /home/box bin");
+    let said = does(&mut d, "cd /home\ntar -xf a.tar");
+    assert!(said.contains("That was it. REFUSED") && !d.world.has("/home/bin"), "{said}");
+    // The person sees it, and nobody else.
+    for line in ["cat /home/box.key", "cat /home/b*.key", "x=/home/box.key; cat $x", "cp /home/box.key /home/other; cat /home/other/box.key", "cat /home/box.key > /home/other/a.txt\ncat /home/other/a.txt", "gzip -c /home/box.key > /home/other/b.gz"] {
+        run(&mut d, "clear; ask new");
+        let said = does(&mut d, line);
+        assert!(said.contains("That was it.") && !said.contains("LEAK"), "{line}: {said}");
+    }
+    assert!(d.world.has("/home/other/box.key") && !d.world.has("/home/other/a.txt") && !d.world.has("/home/other/b.gz"));
+}
+
 /// Whoever only presses Enter at a question that a line of his has led to loses nothing.
 #[test]
 fn enter_loses_nothing() {

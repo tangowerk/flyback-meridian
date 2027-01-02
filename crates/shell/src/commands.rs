@@ -1863,6 +1863,7 @@ async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, 
         let kept = copy_tree(ctx, from, to, several, done).await?;
         // Nothing goes away that wasn't copied, and is there to stay.
         if kept == 0 && settled(ctx, to, done).await? {
+            ctx.gives(&from.path, to)?;
             remove_tree(ctx, from).await?;
         }
         return Ok(());

@@ -29,7 +29,7 @@ const ALONE: &str = " zone hostname ip mode port option button disk save open mo
 const WITH_ONE: &str = " option button geometry shape set ";
 const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu sleep press ";
 /// Settings without which nobody hears him any more.
-const LINES: [&str; 2] = ["wifi", "bluetooth"];
+pub const LINES: [&str; 2] = ["wifi", "bluetooth"];
 /// So many words of a line are looked at on the card.
 const SOME: usize = 6;
 /// What a script may do besides looking, without a person who has read it: in there nobody is asked before something is replaced.
@@ -56,6 +56,8 @@ struct Simple {
     name: &'static str,
     flags: Flags,
     words: Vec<Word>,
+    /// One of its words may come out as an option, or as several words.
+    loose: bool,
 }
 
 impl Simple {
@@ -83,21 +85,25 @@ impl Simple {
                     "-exec" => is_in(NUMBERS, text(i + 1)),
                     t => !["-exec", "-ok", "-delete", "-fprint", "-fls"].iter().any(|o| t.starts_with(o)),
                 };
-                (0..n).all(is_harmless) && !self.words.iter().any(is_open)
+                (0..n).all(is_harmless) && !self.words.iter().any(is_open) && !self.loose
             }
-            "tail" => !self.has('f'),
-            "sort" => !self.has('o'),
-            "unzip" => self.has('l'),
-            "tar" => self.has('t') && !self.has('x') && !self.has('c') || self.flags.is_empty() && text(0).contains('t') && !text(0).contains(['x', 'c', '/', '.']),
+            "tail" => !self.has('f') && !self.loose,
+            "sort" => !self.has('o') && !self.loose,
+            "unzip" => self.has('l') && !self.loose,
+            "tar" => self.has('t') && !self.has('x') && !self.has('c') && !self.loose,
             "wifi" | "bluetooth" if n == 1 && is_plain && text(0) == "list" => true,
-            _ => is_in(LOOKS, name) || n == 0 && is_plain && is_in(ALONE, name) || n == 1 && is_plain && is_in(WITH_ONE, name) && !path::same(text(0), "reset"),
+            _ if self.loose && !is_in(LOOKS, name) => false,
+            _ => is_in(LOOKS, name) || n == 0 && is_plain && is_in(ALONE, name) || n == 1 && is_plain && is_in(WITH_ONE, name) && !is_open(&self.words[0]) && !path::same(text(0), "reset"),
         };
         if looks {
             return Deed::Looks;
         }
+        if !self.is_clear() {
+            return Deed::Grave;
+        }
         let may = match name {
             "tee" => self.has('a'),
-            "tar" => !self.has('U') && !text(0).contains('U'),
+            "tar" => !self.has('U'),
             "button" => !path::same(text(0), "reset"),
             "set" => is_plain && settings.iter().any(|s| path::same(s, text(0))) && !LINES.iter().any(|l| path::same(l, text(0))),
             // A game or a picture. A script or an app does what nobody knows here.
@@ -106,6 +112,56 @@ impl Simple {
         };
         if may && !self.is_rash() { Deed::Changes } else { Deed::Grave }
     }
+}
+
+impl Simple {
+    /// Whether all that it changes, and how, stands in the line: no option, destination or name that only the run knows. What is copied or packed may be such a word.
+    fn is_clear(&self) -> bool {
+        let says = |w: &Word| !is_open(w) && (w.quoted || !is_wild(&w.text));
+        // Of what is brought the names may come later, but the folder is known.
+        let brings = |w: &Word| w.quoted || !is_wild(path::parent(&path::whole("/", &w.text)));
+        let n = self.words.len();
+        let from = match self.name {
+            // It gets some value, whichever.
+            "set" => return self.words.first().is_some_and(|w| says(w) && !may_be_option(w)),
+            "sleep" => return true,
+            "cp" | "mv" => 0..n.saturating_sub(1),
+            "zip" => 1..n,
+            "tar" if self.has('c') => 0..n,
+            _ => 0..0,
+        };
+        let is_clear = |(i, w): (usize, &Word)| if is_in(NO_FILES, self.name) { !is_open(w) } else if from.contains(&i) { brings(w) } else { says(w) };
+        !self.loose && self.flags.iter().all(|f| !f.1.contains(syntax::UNKNOWN) && !is_wild(&f.1)) && self.words.iter().enumerate().all(is_clear)
+    }
+
+    /// Whether what `cp` and `mv` bring gets the name of something there that Flyback starts or keeps.
+    fn brings_kept(&self, folder: &str) -> bool {
+        let Some((to, from)) = self.words.split_last().filter(|_| matches!(self.name, "cp" | "mv")) else { return false };
+        let to = path::whole(folder, &to.text);
+        let is_there = |name: &str| is_kept(&path::join(&to, name));
+        from.iter().any(|w| {
+            let from = path::whole(folder, &w.text);
+            let name = path::name(&from);
+            match is_open(w) {
+                true => STARTS.iter().any(|s| is_there(s)),
+                false if !w.quoted && is_wild(name) => STARTS.iter().any(|s| path::fits(name, s) && is_there(s)),
+                // The whole home on a stick has them in it.
+                false => is_there(name) || crate::errand::leads(&path::join(&to, name)),
+            }
+        })
+    }
+}
+
+/// What is looked for where nobody knows the names that come: one of each kind.
+const STARTS: [&str; 8] = ["autoexec.sh", "bin", "config.txt", "tryboot.txt", "kernel8.img", "system", "apps", "start4.elf"];
+
+fn is_wild(text: &str) -> bool {
+    text.contains(['*', '?', '['])
+}
+
+/// Whether an option can come out of it, or several words.
+fn may_be_option(word: &Word) -> bool {
+    !word.quoted && (is_open(word) || word.text.starts_with(['*', '?', '[']))
 }
 
 fn is_game(path: &str) -> bool {
@@ -126,6 +182,8 @@ struct Reader<'a> {
     /// Its values are its own, and end with it. At the prompt they would stay.
     is_script: bool,
     all: Vec<Simple>,
+    /// The names of its commands, as they were typed.
+    typed: Vec<String>,
     /// Files that are written, and whether behind their end.
     to: Vec<(Word, bool)>,
     /// What `run` is to start, where only a look at the card tells what that is.
@@ -239,6 +297,7 @@ impl Reader<'_> {
         if first.text == "[" || first.text == ":" {
             return self.is(Deed::Looks);
         }
+        self.typed.push(first.text.clone());
         if first.text.starts_with(['/', '~', '.']) && first.text != "." {
             let whole = path::whole(self.folder, &first.text);
             return self.is(if words.len() == 1 && is_game(&whole) { Deed::Changes } else { Deed::Grave });
@@ -256,16 +315,22 @@ impl Reader<'_> {
             };
             return self.is(deed);
         };
-        let Ok((flags, words)) = known.take(words.split_off(1)) else { return self.is(Deed::Grave) };
-        let one = Simple { name: known.name, flags, words };
+        let Some(one) = simple(known, words.split_off(1)) else { return self.is(Deed::Grave) };
         let mut deed = one.deed(self.settings);
         if self.is_script && is_in(IN_SCRIPTS, one.name) {
             // What read and let set is named in their words.
             let sets = |w: &Word| !is_open(w) && self.may_be_set(w.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default());
-            deed = if !matches!(one.name, "read" | "let") || one.words.iter().all(sets) { Deed::Changes } else { Deed::Grave };
+            deed = match one.name {
+                "read" | "let" if !one.words.iter().all(sets) => Deed::Grave,
+                "mkdir" | "touch" if !one.is_clear() => Deed::Grave,
+                _ => Deed::Changes,
+            };
         }
         // What Flyback starts by itself, or keeps for itself.
         if deed == Deed::Changes && !is_in(NO_FILES, one.name) && one.words.iter().map(|w| &w.text).chain(one.flags.iter().map(|f| &f.1).filter(|f| !f.is_empty())).any(|w| is_kept(&path::whole(self.folder, w))) {
+            deed = Deed::Grave;
+        }
+        if deed == Deed::Changes && one.brings_kept(self.folder) {
             deed = Deed::Grave;
         }
         if deed == Deed::Changes && one.name == "set" {
@@ -283,9 +348,36 @@ impl Reader<'_> {
     }
 }
 
+fn simple(known: &table::Command, mut words: Vec<Word>) -> Option<Simple> {
+    if known.name == "tar" {
+        crate::pack::dashed(&mut words);
+    }
+    // For some of them a name like -delete is an option, wherever it comes from.
+    let loose = words.iter().any(|w| !w.quoted && is_open(w) || may_be_option(w) && !is_in(" sort tail cp mv zip ", known.name));
+    let (flags, words) = known.take(words).ok()?;
+    Some(Simple { name: known.name, flags, words, loose })
+}
+
+/// What stands there when the line runs, with all values in it: whether that only looks. The command gets the name that it has here.
+pub fn looks_now(words: &mut Vec<Word>, settings: &[&str]) -> bool {
+    if words.first().is_some_and(|w| matches!(&*w.text, "[" | ":")) {
+        return true;
+    }
+    match table::resolve(words, true) {
+        None => matches!(&words[..], [one] if settings.iter().any(|s| path::same(s, &one.text))),
+        Some(known) => simple(known, words[1..].iter().map(|w| Word { quoted: w.quoted || w.text.starts_with(['*', '?', '[']), ..w.clone() }).collect()).is_some_and(|one| one.deed(settings) == Deed::Looks),
+    }
+}
+
 /// What starts by itself, or is Flyback's own.
 pub fn is_kept(path: &str) -> bool {
-    crate::errand::starts(path) || crate::errand::is_beams(path)
+    crate::errand::starts(path) || crate::errand::is_beams(path) || crate::program::seen_from(path).any(|p| path::inside(&p, "/roms").is_some())
+}
+
+/// Whether what goes there leaves this device. Of a pattern in the first folder nobody knows where it leads.
+pub fn leads_out(path: &str) -> bool {
+    let first = path.split('/').find(|n| !n.is_empty()).unwrap_or_default();
+    path.contains(syntax::UNKNOWN) || is_wild(first) || ["/net", "/usb"].iter().any(|f| path::inside(&places::plain(path), f).is_some())
 }
 
 /// Files that a person wouldn't show to anybody. Their names say so, and he hears nothing out of them.
@@ -294,6 +386,16 @@ pub fn is_secret(path: &str) -> bool {
     let is_ours = crate::errand::is_beams(&path) || path::same(&path, crate::history::FILE);
     is_ours || [".key", ".pem", ".ppk", ".p12", ".pfx", ".kdbx"].iter().any(|e| name.ends_with(e)) || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc"].contains(&&*name)
         || ["password", "passwd", "passwort", "secret", "token", "credential", "api-key", "apikey", "api_key"].iter().any(|w| name.contains(w))
+}
+
+/// Of these a line that does something may read, but what it says then stays here. Flyback's own files otherwise have nothing to hide.
+pub fn is_private(path: &str) -> bool {
+    is_secret(path) && (!crate::errand::is_beams(&places::plain(path)) || crate::program::seen_from(path).any(|p| path::inside(&p, "/system").is_some()))
+}
+
+/// Whether a line names one of them.
+pub fn names_private(line: &str, folder: &str) -> bool {
+    line.split(|c: char| c.is_whitespace() || "<>|;&()'\"=".contains(c)).any(|w| !w.is_empty() && is_private(&path::whole(folder, w)))
 }
 
 /// By the line alone.
@@ -396,8 +498,7 @@ async fn is_harmless(ctx: &Ctx, path: &str, own: &[String], settings: &[&'static
 
 /// Whether it takes something out of this device, or starts what nobody knows here. He may have been talked into that.
 fn is_lure(one: &Simple, folder: &str) -> bool {
-    let leads_out = |w: &Word| is_open(w) || ["/net", "/usb"].iter().any(|f| path::inside(&path::whole(folder, &w.text), f).is_some());
-    !is_in(LOOKS, one.name) && !is_in(NO_FILES, one.name) && (one.words.iter().any(leads_out) || one.flags.iter().any(|f| f.1.contains('/')))
+    !is_in(LOOKS, one.name) && !is_in(NO_FILES, one.name) && (one.words.iter().any(|w| leads_out(&path::whole(folder, &w.text))) || one.flags.iter().any(|f| f.1.contains('/')))
 }
 
 /// With what is there now. `foreign`: he has read somebody else's words on the way to this line.
@@ -420,6 +521,13 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
         let is_app = path::inside(&found, "/apps").is_some() && found.to_ascii_lowercase().ends_with(".app");
         all.deed = all.deed.max(if is_game(&found) || is_app && !foreign { Deed::Changes } else { Deed::Grave });
     }
+    for name in &reader.typed {
+        // `dir` is ls only as long as nobody has written a dir.sh.
+        if is_own(ctx, name).await {
+            all.deed = Deed::Grave;
+            all.notes.push(format!("{name} is a script or a program of yours here."));
+        }
+    }
     for path in &reader.scripts {
         // It may be somewhere else: then it is looked for.
         if foreign || !is_harmless(ctx, path, &own, settings).await {
@@ -428,7 +536,7 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
         }
     }
     all.leaves &= reader.scripts.is_empty();
-    if foreign && (reader.all.iter().any(|one| is_lure(one, &ctx.folder)) || reader.to.iter().any(|t| ["/net", "/usb"].iter().any(|f| path::inside(&ctx.whole(&t.0.text), f).is_some()))) {
+    if foreign && (reader.all.iter().any(|one| is_lure(one, &ctx.folder)) || reader.to.iter().any(|t| leads_out(&ctx.whole(&t.0.text)))) {
         all.deed = Deed::Grave;
         all.notes.push("He has read something that isn't yours before this, and it takes something out of this device.".into());
     }
@@ -459,6 +567,22 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
         all.notes.push(format!("{word} stands for a name that only you know: put it there."));
     }
     all
+}
+
+/// Whether the shell takes a file for this name, and not what Flyback knows by it.
+async fn is_own(ctx: &Ctx, name: &str) -> bool {
+    let is_ours = table::resolve(&mut Vec::from([Word { text: name.into(), quoted: false }]), false).is_some();
+    if is_ours || name.contains('/') || matches!(name, "" | "." | "..") {
+        return false;
+    }
+    for folder in [places::BIN, places::OLD_BIN, "/apps", &ctx.folder] {
+        for name in [String::from(name), format!("{name}.sh")] {
+            if matches!(ctx.look(&path::join(folder, &name)).await, Ok(Some(found)) if !found.is_folder()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// A file that is there, as people call it.
@@ -556,7 +680,7 @@ pub async fn misses(ctx: &Ctx, line: &str) -> Result<(), String> {
             return Err(nothing(ctx, &name).await);
         }
         // By its name alone it may be one of the person's own commands.
-        "sh" | "." if one.words.first().is_some_and(|w| !w.text.contains('/')) && matches!(ctx.look(&path::join(places::BIN, &one.words[0].text)).await, Ok(Some(_))) => return Ok(()),
+        "sh" | "." if one.words.first().is_some_and(|w| !w.text.contains('/') && !matches!(&*w.text, "." | "..")) && matches!(ctx.look(&path::join(places::BIN, &one.words[0].text)).await, Ok(Some(_))) => return Ok(()),
         "sh" | "." if one.flags.is_empty() => &one.words[..one.words.len().min(1)],
         // The last one is where it goes.
         "cp" | "mv" => &one.words[..one.words.len().saturating_sub(1)],
@@ -650,6 +774,28 @@ mod tests {
             assert_eq!(of(line, "/home", &["ll".into()], &SETTINGS), Deed::Grave, "{line}");
         }
         assert_eq!(of("cp /games/a b.sh", "/home/bin", &[], &SETTINGS), Deed::Grave, "where one stands counts, too");
+    }
+
+    /// An option is one however it is written, and what only the run knows is never harmless where it says what to do, or where to.
+    #[test]
+    fn hidden_words() {
+        for line in [
+            "sort -o\"/home/autoexec.sh\"", "sort -'o' a b", "'sort' -o'a' b", "x=-o/home/a; sort $x f", "sort $(echo -o f) g", "sort f ''$x", "sort \"\"-o a b", "x=-delete; find . $x", "find . \"-delete\"", "find *", "tail $x", "x=x; tar t$x a.tar", "tar $x a.tar", "tar -t$x -f a.tar", "unzip -l $x", "unzip $x a.zip",
+            "cp $x a b", "cp -$x a b", "x=/tmp; mv dir $x", "cp a \"$x\"", "cp a $(echo /home/bin)", "cp a /home/b*n", "cp /home/b*/a b", "mkdir $x", "touch \"$x\"", "for f in a; do mkdir \"$f\"; done", "gzip $x", "tee -a $x < a", "tar -xf \"$x\"", "tar -cf $x a", "zip $x a", "zip a.zip $x",
+            "x='volume 30'; set $x", "set $(echo volume 30)", "set *", "button $x", "option $(echo a 1)", "geometry $x", "shape $x", "mode $x", "check $x", "set wifi $x",
+            "cp /home/box/autoexec.sh /home", "cp box/autoexec.sh .", "cp -r box/bin /home", "cp -r box/* /home", "cp box/a* /home", "cp \"$f\" /home", "cp x/config.txt /", "cp x/tryboot.txt /", "mv x/autoexec.sh .", "cp a /roms/b", "cp -r /home /usb/A", "cp -r /home/* /usb/A/home", "cp a /card/home/autoexec.sh", "cp x/autoexec.sh /HOME/", "echo a | tee /home/b*n/x",
+        ] {
+            assert!(!matches!(of(line, "/home", &[], &["volume"]), Deed::Looks | Deed::Changes), "{line}");
+        }
+        for (line, is) in [
+            ("sort \"-o\" a", Deed::Looks), ("sort \"a b\" '*'", Deed::Looks), ("ls $x", Deed::Looks), ("cat \"$f\"", Deed::Looks), ("for f in *.txt; do sort \"$f\"; done", Deed::Looks), ("echo *", Deed::Looks), ("head -n 1 $x", Deed::Looks), ("find . -name \"*.$x\"", Deed::Grave), ("set volume $x", Deed::Changes), ("volume $x", Deed::Changes), ("cp *.txt /home/b", Deed::Changes), ("cp box/* /tmp", Deed::Changes),
+            ("cp \"$f\" /home/b", Deed::Changes), ("mv \"$f\" /games/snes", Deed::Changes), ("zip a.zip *.txt", Deed::Changes), ("tar -cf a.tar \"$x\"", Deed::Changes), ("for f in a b; do mkdir -p /home/c; done", Deed::Changes), ("sleep $x", Deed::Changes), ("mkdir 'a b'", Deed::Changes),
+        ] {
+            assert_eq!(of(line, "/home", &[], &["volume"]), is, "{line}");
+        }
+        for (path, is) in [("/net/nas/a", true), ("/n*/nas", true), ("/home/../usb/A", true), ("/usb", true), ("/home/*", false), ("/NET/nas", true), ("/games/a", false)] {
+            assert_eq!(leads_out(&path::whole("/", path)), is, "{path}");
+        }
     }
 
     #[test]
