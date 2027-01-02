@@ -204,11 +204,11 @@ fn what_is_not_understood_counts() {
         change(&mut d);
         d
     };
-    // The first 128 KB of these as their tools make them, behind that somebody's files.
-    let real = |line: &[&str]| {
-        let mut d = made(BLOCKS as u64, line);
-        let files = full(BLOCKS);
-        d[256 * 512..].copy_from_slice(&files[256 * 512..]);
+    // By hand: who checks this may not have its tool. Its first two blocks are empty, its own block begins behind them.
+    let ext4 = {
+        let mut d = full(BLOCKS);
+        d[..1024].fill(0);
+        d[1024 + 56..][..2].copy_from_slice(&[0x53, 0xEF]);
         d
     };
     let fat = |line: &[&str]| made(1_000_000, line);
@@ -237,7 +237,7 @@ fn what_is_not_understood_counts() {
         ("NTFS", Sort::None, "block by block", boot(&|d| d[..16].copy_from_slice(b"\xEB\x52\x90NTFS    \x00\x02\x08\x00\x00"))),
         ("ReFS", Sort::None, "block by block", boot(&|d| d[..8].copy_from_slice(b"\0\0\0ReFS\0"))),
         ("unknown with a BIOS's numbers", Sort::None, "block by block", boot(&|d| d[..13].copy_from_slice(b"\xEB\x3C\x90WHATEVER\x00\x02"))),
-        ("ext4", Sort::None, "block by block", real(&["mkfs.ext4", "-q", "-F", "@"])),
+        ("ext4", Sort::None, "block by block", ext4),
         ("FAT32 with few clusters", Sort::None, "block by block", fat(&["mkfs.fat", "-F", "32", "-s", "64", "@"])),
         ("FAT32 of large blocks", Sort::None, "block by block", fat(&["mkfs.fat", "-F", "32", "-S", "4096", "-s", "1", "@"])),
         ("one table of FAT32", Sort::None, "block by block", { let mut d = made(200_000, &["mkfs.fat", "-F", "32", "-s", "1", "@"]); d[40] = 0x81; d }),

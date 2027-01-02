@@ -524,6 +524,13 @@ fn nothing_gets_lost() {
         d[256 * 512..].copy_from_slice(&files[256 * 512..]);
         d
     };
+    // By hand: who checks this may not have its tool. Its first two blocks are empty, its own block begins behind them.
+    let ext4 = {
+        let mut d = full(BLOCKS);
+        d[..1024].fill(0);
+        d[1024 + 56..][..2].copy_from_slice(&[0x53, 0xEF]);
+        d
+    };
     let gpt = |change: &dyn Fn(&mut [u8])| {
         let mut d = vec![0; 64 << 20];
         for block in include_bytes!("../../platter/tests/tables/gpt.bin").chunks(520) {
@@ -551,7 +558,7 @@ fn nothing_gets_lost() {
     };
     for (name, data, leaves) in [
         ("NTFS", boot(&|d| { d[..16].copy_from_slice(b"\xEB\x52\x90NTFS    \x00\x02\x08\x00\x00"); d[40..48].copy_from_slice(&(BLOCKS as u64 - 1).to_le_bytes()); }), false),
-        ("ext4", behind(made(BLOCKS as u64, &["mkfs.ext4", "-q", "-F"], "")), false),
+        ("ext4", ext4, false),
         ("isohybrid", boot(&|d| { entry(d, 446, 0, 0, 49_000); entry(d, 462, 0xEF, 40_000, 2048); d[64 * 512 + 1..][..5].copy_from_slice(b"CD001"); }), false),
         ("blocks of 4096", behind(made(BLOCKS as u64, &["mkfs.fat", "-F", "32", "-S", "4096", "-s", "1"], "")), false),
         ("GPT without its first head", gpt(&|d| d[512] = 0), false),
