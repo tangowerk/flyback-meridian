@@ -39,7 +39,12 @@ The ending says what you want. An `.scp` keeps the flux itself, with copy protec
 
 There is a line for each track. Sectors with a wrong sum are read again, from both sides, and what stays unreadable is listed at the end: in the file are zeros there, or what could be heard.
 
-A 5.25 inch disk that is turned over to its second side has its index hole elsewhere: `floppy read -i` does without.
+"... is written." alone means that all of the disk is in the file. Else it says what isn't, and ends with an error: damaged sectors, tracks behind the last one that such a file takes (some disks have 81 or 82, or a C64's 41), sectors that no such disk has, or a second side.
+An `.scp` and a `.g64` take damage and copy protections as they are, and it says how many sectors nobody can read there.
+
+What kind of disk it is, several tracks on both sides have to say, and the first sector of a PC's disk. If they don't agree, nothing is guessed: it asks for `-t`, as in `floppy read -t 720k dos.img`.
+
+A 5.25 inch disk that is turned over to its second side has its index hole elsewhere: `floppy read -i` does without. If the other side of a disk was written that way, it says so.
 
 `floppy convert game.scp game.adf` makes one file of another, without any drive.
 
@@ -54,7 +59,10 @@ floppy erase
 
 - it asks each time, says what is on the disk now, and no script can answer it,
 - it measures first whether the drive turns as fast as such a one should, and looks at the numbers of the tracks on the disk: if they say that the drive isn't what you have set, it writes nothing. A disk with nothing on it can't tell, then it is up to you,
-- each track is read back and compared, and the first one again at the end.
+- each track is read back and compared, and the first one again at the end,
+- tracks that the file doesn't have are named before it asks and at the end. They are empty then, as all behind the last one is: nothing of the old disk stays there.
+
+Only if every sector of a whole disk was read back does it say so. `floppy erase` looks at each track, too, whether there are still sectors.
 
 A drive for 1.2 MB has a narrow head. It can write a disk for the Commodore 64 or one with 360 KB, and erases what is between the tracks, but a drive with 40 tracks may still not read it. Take a 5.25dd for these, or a disk that was never written.
 

@@ -51,7 +51,7 @@ fn main() {
     for (cylinder, head) in (0..format.cylinders).flat_map(|c| (0..format.heads).map(move |h| (c, h))) {
         let mut all = Sectors::default();
         if let Some(heard) = heard(cylinder, head) {
-            format.find(&heard, cylinder, &mut all);
+            format.find(&heard, (cylinder, head), &mut all);
         }
         for n in all.missing(&format, cylinder) {
             eprintln!("{cylinder}.{head}: sector {n} can't be read");

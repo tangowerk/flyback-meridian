@@ -65,6 +65,11 @@ impl Kind {
         if self == Self::Fine { &[20_000, 16_667] } else { &[20_000] }
     }
 
+    /// How long a turn may take, in such ticks.
+    pub fn usual(self, hz: u32) -> Vec<u32> {
+        self.turns().iter().map(|us10| (u64::from(hz) * u64::from(*us10) / 100_000) as u32).collect()
+    }
+
     /// Whether a drive of this kind turns so fast.
     pub fn is_speed(self, rpm100: u32) -> bool {
         self.turns().iter().any(|us10| (600_000_000 / us10).abs_diff(rpm100) <= 600_000_000 / us10 / 33)
@@ -214,7 +219,7 @@ impl<P: Port> Drive<P> {
     /// The sectors of a track: read again, from a little further away, as long as some are missing. `steps`: from one track to the next. `index`: whether
     /// there is a hole. How many attempts it took.
     pub async fn read(&mut self, format: &Format, (cylinder, head): (u8, u8), steps: u8, index: bool, tries: u8) -> Result<(Sectors, u8), Fault> {
-        let mut found = Sectors::default();
+        let (mut found, mut is_empty) = (Sectors::default(), true);
         let at = cylinder * steps;
         for attempt in 1..=tries.max(1) {
             if attempt > 2 {
@@ -223,12 +228,19 @@ impl<P: Port> Drive<P> {
             }
             self.go(at, head).await?;
             let heard = if index { self.hear(2, 0).await? } else { self.hear(0, 500).await? };
-            format.find(&heard, cylinder, &mut found);
+            let mut one = Sectors::default();
+            format.find(&heard, (cylinder, head), &mut one);
+            is_empty &= one.0.is_empty();
+            if one.cylinder() != Some(cylinder) {
+                // The head is somewhere else: what is there doesn't belong to this track.
+                one.0.retain(|s| s.cylinder == cylinder);
+            }
+            one.0.into_iter().for_each(|s| found.take(s));
             if found.missing(format, cylinder).is_empty() {
                 return Ok((found, attempt));
             }
             // Nothing at all was ever written here: more attempts make no sense.
-            if attempt == 2 && found.0.is_empty() {
+            if attempt == 2 && is_empty {
                 return Ok((found, attempt));
             }
         }
@@ -276,8 +288,8 @@ pub enum Pitch {
     Odd,
 }
 
-/// Where the disk is looked at for this: far enough in that one and two steps differ.
-pub const LOOKS: [u8; 2] = [4, 10];
+/// Where the disk is looked at for this: far enough in that one and two steps differ. Two that can be read are enough.
+pub const LOOKS: [u8; 5] = [4, 10, 16, 24, 32];
 
 impl Kind {
     /// Whether what the disk says can be true in such a drive, or why not. `wide`: what was found is only ever written with 48 tracks in an inch.

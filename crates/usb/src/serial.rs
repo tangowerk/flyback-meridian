@@ -115,6 +115,7 @@ impl Serial {
         first
     }
 
+    /// Pulled out, or it has failed and begins again from its reset: until `plug` nobody waits for it.
     pub fn unplug(&self) {
         let s = &mut *self.0.borrow_mut();
         (s.here, s.clears, s.told, s.sending, s.failed) = (false, None, false, false, s.open);
@@ -251,5 +252,16 @@ mod tests {
         assert_eq!((line.clears(1000 + STUCK_US), line.clears(1001 + STUCK_US)), (None, Some(false)));
         line.unplug();
         assert!(!line.is_busy());
+
+        // In the middle of writing: the driver has nothing to do for it, whatever whoever has the line does then.
+        let line = opened();
+        line.send(&[1; 100]);
+        line.next(64);
+        line.unplug();
+        assert!(line.stands() == Stands::Failed && !line.is_clearing() && line.next(64).is_none() && !line.has_room(1));
+        line.close(10);
+        assert!(!line.is_clearing() && !line.is_busy() && line.clears(10).is_none() && line.open(20).is_err());
+        // It is there again, and nothing of that is left.
+        assert!(line.plug() && line.open(30).is_ok() && line.is_clearing() && line.next(64).is_none());
     }
 }

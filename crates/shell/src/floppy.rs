@@ -19,7 +19,7 @@ use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
 use flyback_floppy::{
     Bits, Code, Device, FORMATS, Fault, Format, Kind, Place, Port, Reading, Sectors, Turn, Written,
     drive::{Drive, LOOKS, Pitch, pitch},
-    format::{AMIGA, AMIGA_HD, C1541, C1541_40, pc_disk, recognise, seam},
+    format::{AMIGA, AMIGA_HD, C1541, C1541_40, Seen, pc_disk, recognise, seam},
     g64, scp,
 };
 use flyback_home::{News, Stage, Way, places};
@@ -342,6 +342,9 @@ async fn info(ctx: &Room, wanted: &Wanted) -> Res<()> {
             let mut source = Source::of(drive, wanted.kind);
             let look = look(ctx, &mut source).await?;
             line(ctx, format!("  on it: {}", look.says()));
+            if let Some(why) = &look.doubt {
+                line(ctx, format!("  Which one it can't say: {why}."));
+            }
             if let Some(why) = wanted.kind.and_then(|k| look.denies(k)) {
                 line(ctx, format!("  But {why}."));
             }
@@ -400,15 +403,17 @@ async fn clean(ctx: &Room, wanted: &Wanted) -> Res<()> {
 /// Where tracks come from.
 enum Source {
     /// `reach`: steps that its head can make.
-    Drive { drive: Box<Unit>, index: bool, turns: u16, reach: u8 },
+    Drive { drive: Box<Unit>, index: bool, turns: u16, reach: u8, kind: Kind },
     Flux { path: String, head: scp::Head },
     Cells(Vec<u8>),
-    Plain { format: Format, data: Vec<u8> },
+    /// `marks`: what stands behind some for each sector, 1 for a good one.
+    Plain { format: Format, data: Vec<u8>, marks: Vec<u8> },
 }
 
 impl Source {
     fn of(drive: Unit, kind: Option<Kind>) -> Self {
-        Self::Drive { drive: Box::new(drive), index: true, turns: 2, reach: kind.unwrap_or(Kind::Wide).cylinders().1 }
+        let kind = kind.unwrap_or(Kind::Wide);
+        Self::Drive { drive: Box::new(drive), index: true, turns: 2, reach: kind.cylinders().1, kind }
     }
 
     async fn drive(ctx: &Room, wanted: &Wanted) -> Res<Self> {
@@ -449,8 +454,8 @@ impl Source {
         // Some have a byte for each sector behind them, that says what was wrong with it.
         let plain = if code == Code::Commodore { size - if size % 257 == 0 { size / 257 } else { 0 } } else { size };
         let format = format.or(Format::of_size(code, plain)).filter(|f| f.bytes() as u64 == plain).ok_or_else(|| no("has the size of no floppy disk that it knows"))?;
-        data.truncate(plain as usize);
-        Ok(Self::Plain { format, data })
+        let marks = data.split_off(plain as usize);
+        Ok(Self::Plain { format, data, marks })
     }
 
     /// Nothing turns any more. That it was asked is enough.
@@ -470,6 +475,49 @@ impl Source {
         }
     }
 
+    /// Whether a file has anything for this track.
+    fn has(&self, cylinder: u8, head: u8) -> bool {
+        match self {
+            Self::Drive { reach, .. } => cylinder < *reach,
+            Self::Flux { head: file, .. } => file.track(cylinder, head).is_some(),
+            Self::Cells(data) => head == 0 && g64::File::read(data).is_some_and(|f| f.track(cylinder).is_some()),
+            Self::Plain { format, .. } => cylinder < format.cylinders && head < format.heads,
+        }
+    }
+
+    /// The sectors that were damaged already when this file was made, as it says itself.
+    fn marked(&self, cylinder: u8, head: u8) -> Vec<u8> {
+        let Self::Plain { format, marks, .. } = self else { return Vec::new() };
+        let from = format.place(cylinder, head).start / usize::from(format.size);
+        (0..format.sectors(cylinder)).filter(|n| marks.get(from + usize::from(*n)).is_some_and(|m| *m > 1)).map(|n| n + format.first()).collect()
+    }
+
+    /// Tracks between the others, which are left out.
+    fn halves(&self) -> usize {
+        if let Self::Cells(data) = self { g64::File::read(data).map_or(0, |f| f.halves()) } else { 0 }
+    }
+
+    /// Whether one step leads from track to track at 96 tracks in an inch or more.
+    fn is_fine(&self) -> bool {
+        match self {
+            Self::Drive { kind, .. } => *kind != Kind::Wide,
+            Self::Flux { head, .. } => head.fine,
+            _ => false,
+        }
+    }
+
+    /// That all its tracks are there as far as it says, before anything is done with them.
+    async fn check(&self, ctx: &Ctx) -> Res<()> {
+        let Self::Flux { path, head: file } = self else { return Ok(()) };
+        for (cylinder, head) in (0..file.cylinders()).flat_map(|c| [(c, 0), (c, 1)]) {
+            pause().await;
+            let Some((from, len)) = file.track(cylinder, head) else { continue };
+            let all = file.len(&exactly(ctx, path, from, len).await?).ok_or_else(|| format!("floppy: {}: track {cylinder}.{head} is damaged", path::shown(path)))?;
+            exactly(ctx, path, from + (all as u64).saturating_sub(1), 1).await?;
+        }
+        Ok(())
+    }
+
     fn has_second_side(&self) -> bool {
         match self {
             Self::Drive { .. } => true,
@@ -486,9 +534,16 @@ impl Source {
         let ticks = scp::HZ / 5;
         Ok(match self {
             Self::Drive { reach, .. } if at >= *reach => None,
-            Self::Drive { drive, index, turns, .. } => {
+            Self::Drive { drive, index, turns, kind, .. } => {
                 drive.go(at, head).await.map_err(fault)?;
-                Some(if *index { drive.hear(*turns, 0).await } else { drive.hear(0, 220 * u32::from(*turns)).await }.map_err(fault)?)
+                Some(if *index {
+                    drive.hear(*turns, 0).await.map_err(fault)?
+                } else {
+                    // Some more, as the turns are found by what comes again.
+                    let mut heard = drive.hear(0, 210 * u32::from(*turns) + 80).await.map_err(fault)?.round(&kind.usual(drive.device.info.hz));
+                    heard.turns.truncate((*turns).into());
+                    heard
+                })
             }
             Self::Flux { path, head: file } => {
                 let Some((from, len)) = file.track(at, head) else { return Ok(None) };
@@ -498,7 +553,7 @@ impl Source {
                 Some(file.reading(&track).ok_or_else(damaged)?)
             }
             Self::Cells(data) if head == 0 => g64::File::read(data).and_then(|f| f.track(at)).and_then(|(bits, _)| one(Turn::of(&bits, ticks, 0))),
-            Self::Plain { format, data } if at < format.cylinders && head < format.heads => {
+            Self::Plain { format, data, .. } if at < format.cylinders && head < format.heads => {
                 one(format.turn(&format.lay(at, head, &data[format.place(at, head)], id(format, data)), at, ticks, scp::HZ))
             }
             _ => None,
@@ -512,8 +567,10 @@ impl Source {
         }
         let mut all = Sectors::default();
         if let Some(heard) = self.track(ctx, cylinder * steps, head).await? {
-            format.find(&heard, cylinder, &mut all);
+            format.find(&heard, (cylinder, head), &mut all);
         }
+        let marked = self.marked(cylinder, head);
+        all.0.iter_mut().filter(|s| marked.contains(&s.number)).for_each(|s| s.good = false);
         Ok((all, 1))
     }
 }
@@ -539,26 +596,37 @@ fn id(format: &Format, data: &[u8]) -> [u8; 2] {
     data.get(at..at + 2).and_then(|d| d.try_into().ok()).unwrap_or([0; 2])
 }
 
+const MIXED: &str = "its tracks are written in more than one way";
+
 /// What a look at a disk, or at a file of one, says.
 struct Look {
     pitch: Pitch,
     /// How it is written, and the cells in a turn.
     code: Option<(Code, u32)>,
     format: Option<Format>,
-    /// It has no changes at all: new, or erased.
+    /// Wherever it was looked at, it has no changes at all: new, or erased.
     empty: bool,
+    /// Why there is no `format` although sectors were found.
+    doubt: Option<String>,
+    /// There are tracks that only a disk with 80 has.
+    is_long: bool,
 }
 
 impl Look {
     fn says(&self) -> String {
         match (self.format, self.code) {
             (Some(f), _) => f.name.into(),
+            (None, Some(_)) if self.is_mixed() => "tracks of more than one kind".into(),
             (None, Some((Code::Ibm, _))) => "sectors as a PC has them, but of another disk".into(),
             (None, Some((Code::Amiga, _))) => "tracks of an Amiga".into(),
             (None, Some((Code::Commodore, _))) => "tracks of a Commodore 1541".into(),
-            (None, None) if self.empty => "nothing".into(),
+            (None, None) if self.empty => "nothing, where it looked".into(),
             (None, None) => "nothing that it knows".into(),
         }
+    }
+
+    fn is_mixed(&self) -> bool {
+        self.doubt.as_deref() == Some(MIXED)
     }
 
     /// Whether what was found is never written with 96 tracks in an inch.
@@ -566,7 +634,7 @@ impl Look {
         match (self.format, self.code) {
             (_, Some((Code::Commodore, _))) => true,
             (Some(f), _) => f.wide,
-            (None, Some((code, cells))) => code == Code::Ibm && cells == 100_000,
+            (None, Some((code, cells))) => code == Code::Ibm && cells == 100_000 && !self.is_long,
             _ => false,
         }
     }
@@ -577,55 +645,147 @@ impl Look {
 }
 
 async fn look(ctx: &Ctx, source: &mut Source) -> Res<Look> {
+    /// Behind what a drive for 40 tracks can reach.
+    const LONG: [u8; 4] = [45, 55, 65, 79];
     if let Source::Plain { format, .. } = source {
-        return Ok(Look { pitch: Pitch::Steps(1), code: Some((format.code, format.cells(0))), format: Some(*format), empty: false });
+        return Ok(Look { pitch: Pitch::Steps(1), code: Some((format.code, format.cells(0))), format: Some(*format), empty: false, doubt: None, is_long: !format.wide });
     }
-    let (mut all, mut code, mut empty) = (Vec::new(), None, true);
-    for at in LOOKS {
+    // Steps, side, and what is there.
+    let (mut all, mut empty) = (Vec::new(), true);
+    let (mut places, mut read) = (Vec::from(LOOKS.map(|at| (at, 0))), 0);
+    places.reverse();
+    while let Some((at, head)) = places.pop() {
         pause().await;
-        let Some(heard) = source.track(ctx, at, 0).await? else { continue };
-        empty &= heard.changes() < SOME;
-        if let Some((c, cells, sectors)) = recognise(&heard) {
-            code = Some((c, cells));
-            all.push((at, sectors));
+        let heard = source.track(ctx, at, head).await?;
+        empty &= heard.as_ref().is_none_or(|h| h.changes() < SOME);
+        if let Some(found) = heard.as_ref().and_then(recognise) {
+            read += u32::from(found.2.0.iter().any(|s| s.good));
+            all.push((at, head, found));
+        }
+        // Two are enough to know where the tracks are.
+        if read == 2 {
+            break;
         }
     }
-    let pitch = pitch(&all);
+    let pitch = pitch(&all.iter().map(|(at, _, found)| (*at, found.2.clone())).collect::<Vec<_>>());
     let steps = if pitch == Pitch::Steps(2) { 2 } else { 1 };
-    let first = source.track(ctx, 0, 0).await?.and_then(|heard| recognise(&heard));
-    if let Some((c, cells, _)) = &first {
-        code = Some((*c, *cells));
+    let mut more = Vec::from([(0, 0), (0, 1)]);
+    if all.is_empty() || all.iter().any(|a| a.2.0 == Code::Ibm) {
+        more.extend([(steps, 0), (steps, 1)]);
+        more.extend(all.iter().map(|a| (a.0, 1)));
     }
-    let format = match (code, &first) {
-        (Some((Code::Amiga, cells)), _) => Some(if cells == AMIGA_HD.cells { AMIGA_HD } else { AMIGA }),
-        (Some((Code::Commodore, _)), _) => {
-            // Some have five tracks more.
-            let more = source.track(ctx, 35 * steps, 0).await?.and_then(|heard| recognise(&heard));
-            Some(if more.is_some_and(|m| m.0 == Code::Commodore && m.2.cylinder() == Some(35)) { C1541_40 } else { C1541 })
+    for (at, head) in more {
+        pause().await;
+        let heard = source.track(ctx, at, head).await?;
+        empty &= heard.as_ref().is_none_or(|h| h.changes() < SOME);
+        if let Some(found) = heard.as_ref().and_then(recognise) {
+            all.push((at, head, found));
         }
-        (Some((Code::Ibm, cells)), Some((_, _, sectors))) => {
-            let second = source.track(ctx, 0, 1).await?.and_then(|heard| recognise(&heard)).is_some_and(|s| s.0 == Code::Ibm && s.2.0.iter().any(|s| s.head == 1));
-            let fits = |wide| pc_disk(cells, sectors, second, wide);
-            // With as many sectors one of 360 KB and one of 720 KB begin the same: what is behind the 42nd track says which.
-            match (fits(true), fits(false)) {
-                (Some(small), Some(large)) => {
-                    let is_small = steps == 2 || source.cylinders() <= 42 && !matches!(source, Source::Drive { .. }) || source.is_wide_drive(ctx).await?;
-                    Some(if is_small { small } else { large })
+    }
+    // The first side says what it is; the other one may have a disk of its own.
+    let first = all.iter().filter(|a| a.1 == 0).min_by_key(|a| a.0).map(|a| (a.2.0, a.2.1));
+    let mut look = Look { pitch, code: first, format: None, empty, doubt: None, is_long: false };
+    let Some((code, cells)) = first else { return Ok(look) };
+    if all.iter().any(|a| a.1 == 0 && a.2.0 != code) {
+        look.doubt = Some(MIXED.into());
+        return Ok(look);
+    }
+    match code {
+        Code::Amiga if all.iter().any(|a| a.2.0 == code && a.2.1 != cells) => look.doubt = Some("its tracks are written with different densities".into()),
+        Code::Amiga => look.format = Some(if cells == AMIGA_HD.cells { AMIGA_HD } else { AMIGA }),
+        Code::Commodore => {
+            // Some have five tracks more. One or two that are left of another disk don't make one of 40; they are named when it is read.
+            let mut more = 0;
+            for cylinder in 35..40 {
+                pause().await;
+                more += u32::from(has_sectors(source.track(ctx, cylinder * steps, 0).await?, cylinder));
+            }
+            look.format = Some(if more > 2 { C1541_40 } else { C1541 });
+        }
+        Code::Ibm => {
+            // As many sectors have a disk of 360 KB and one of 720 KB: what is far inside says which.
+            for (at, head) in LONG.into_iter().flat_map(|at| [(at, 0), (at, 1)]).filter(|_| steps == 1) {
+                pause().await;
+                if has_sectors(source.track(ctx, at, head).await?, at) {
+                    look.is_long = true;
+                    break;
                 }
-                (small, large) => small.or(large),
+            }
+            let wide = match source {
+                _ if look.is_long => Some(false),
+                _ if steps == 2 => Some(true),
+                Source::Drive { kind: Kind::Wide, .. } => Some(true),
+                Source::Drive { .. } => None,
+                _ if source.is_fine() => Some(false),
+                _ => (source.cylinders() <= 42).then_some(true),
+            };
+            let seen: Vec<Seen> = all.into_iter().filter(|a| a.2.0 == code).map(|(at, head, (_, cells, all))| Seen { cylinder: at / steps, head, cells, all }).collect();
+            match pc_disk(&seen, wide) {
+                Ok(format) => look.format = Some(format),
+                Err(why) => look.doubt = Some(why),
             }
         }
-        _ => None,
-    };
-    Ok(Look { pitch, code, format, empty })
+    }
+    Ok(look)
 }
 
-impl Source {
-    /// Whether the track 40 that a disk for 80 would have isn't there: no head goes further than any drive allows.
-    async fn is_wide_drive(&mut self, ctx: &Ctx) -> Res<bool> {
-        let found = self.track(ctx, 40, 0).await?.and_then(|heard| recognise(&heard));
-        Ok(found.is_none_or(|f| f.2.cylinder() != Some(40)))
+/// Whether there are sectors that say that they are of this track.
+fn has_sectors(heard: Option<Reading>, cylinder: u8) -> bool {
+    heard.as_ref().and_then(recognise).is_some_and(|f| f.2.0.iter().any(|s| s.cylinder == cylinder))
+}
+
+/// What can be read of a track, and its sectors: if some are missing at first, with another clock, too.
+fn known(heard: &Reading, format: Option<&Format>, (cylinder, head): (u8, u8)) -> Option<(Code, u32, Sectors)> {
+    let (code, cells, mut all) = recognise(heard)?;
+    if all.lost(format, cylinder, head) > 0 {
+        all.add(code, heard, cells, true);
     }
+    Some((code, cells, all))
+}
+
+/// What of a disk isn't in the file that is made of it.
+#[derive(Default)]
+struct Left {
+    /// Tracks with sectors behind the last one.
+    behind: Vec<String>,
+    /// What the other side has.
+    other: Option<Other>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Other {
+    Sectors,
+    /// Written with the disk turned over.
+    Turned,
+}
+
+/// Looks for it. `last`: the last track that was taken. `is_one`: only the first side was, and nobody has asked for that.
+async fn left(ctx: &Ctx, source: &mut Source, steps: u8, last: u8, heads: &[u8], is_one: bool) -> Res<Left> {
+    /// Nobody writes more than these behind the last one.
+    const MORE: u8 = 4;
+    let mut left = Left::default();
+    if let Source::Drive { turns, .. } = source {
+        *turns = 1;
+    }
+    for cylinder in last + 1..source.cylinders().div_ceil(steps).min(last + 1 + MORE) {
+        for &head in heads {
+            pause().await;
+            if has_sectors(source.track(ctx, cylinder * steps, head).await?, cylinder) {
+                left.behind.push(format!("{cylinder}.{head}"));
+            }
+        }
+    }
+    if is_one && source.has_second_side() {
+        for cylinder in [0, 4, 17, 30] {
+            pause().await;
+            let Some(heard) = source.track(ctx, cylinder * steps, 1).await? else { continue };
+            left.other = if recognise(&heard).is_some() { Some(Other::Sectors) } else { recognise(&heard.backwards()).map(|_| Other::Turned) };
+            if left.other.is_some() {
+                break;
+            }
+        }
+    }
+    Ok(left)
 }
 
 /// What becomes of a disk.
@@ -680,6 +840,9 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
         // All tracks of a .g64 are found by where they are.
         (Some(_), None) if ending == "g64" => Some(C1541),
         (_, Some(format)) if chosen.is_some() => return Err(format!("floppy: {} doesn't go into a .{ending}", format.name)),
+        (Some(code), None) if look.doubt.is_some() && (look.is_mixed() || look.code.is_some_and(|c| c.0 == code)) => {
+            return Err(format!("floppy: it can't be sure which disk this is: {}. -t says it, as in -t {}, and an .scp takes any disk", look.doubt.as_deref().unwrap_or_default(), if code == Code::Ibm { "720k" } else { "880k" }));
+        }
         _ => return Err(format!("floppy: on this disk is {}: that is no .{ending}. An .scp takes any disk", look.says())),
     };
     let steps = match (look.pitch, source.is_drive()) {
@@ -698,14 +861,14 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
         *turns = if ending == "scp" { count.into() } else { 2 };
     }
     let reach = source.cylinders().div_ceil(steps);
-    let usual = match (format, &*source) {
-        (Some(f), _) if is_plain => f.cylinders,
+    let usual = match format {
+        Some(f) if is_plain => f.cylinders,
         // Copy protections are behind the last one, and nothing is lost by a look.
-        (_, Source::Drive { .. }) => if reach > 42 { 82 } else { 40 },
         _ => reach,
     };
     let (first, last) = wanted.cylinders()?.unwrap_or((0, usual.saturating_sub(1)));
-    if last >= reach {
+    // A file that ends too early only misses the others.
+    if last >= reach && (wanted.has('c') || source.is_drive()) {
         return Err(format!("floppy: there is no track {last}: the last one is {}", reach.saturating_sub(1)));
     }
     let heads: &[u8] = match (wanted.heads()?, format) {
@@ -724,6 +887,8 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
         Some(format) => Made::Plain { format, data: Vec::with_capacity(format.bytes()), bad: Vec::new() },
         None => return Err(format!("floppy: which disk is it? -t says so. {}", how_to("floppy"))),
     };
+    // Sectors that the file has, but that nobody can read; tracks that weren't there; sectors that no such disk has.
+    let (mut weak, mut gone, mut strange) = (Vec::new(), Vec::new(), 0);
     for cylinder in first..=last {
         ctx.status(format!("{} %", u32::from(cylinder - first) * 100 / u32::from(last - first + 1)));
         for &head in heads {
@@ -732,6 +897,7 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
                 Made::Plain { format, data, bad } => {
                     let (found, attempts) = source.sectors(ctx, format, cylinder, head, steps, tries).await?;
                     let missing = found.missing(format, cylinder);
+                    strange += found.strange(format, cylinder);
                     let all = format.sectors(cylinder);
                     data.extend(found.bytes(format, cylinder));
                     let more = if attempts > 1 { format!(", {attempts} attempts") } else { String::new() };
@@ -740,10 +906,14 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
                     said
                 }
                 Made::Flux(file) => match source.track(ctx, cylinder * steps, head).await? {
-                    None => "nothing".into(),
+                    None => {
+                        gone.push((cylinder, head));
+                        "not there".into()
+                    }
                     Some(mut heard) => {
                         heard.turns.truncate(usize::from(count));
-                        let said = counted(&heard);
+                        let (said, lost) = counted(&heard, format.as_ref(), (cylinder, head));
+                        weak.push((cylinder, head, lost + source.marked(cylinder, head).len()));
                         file.add(cylinder, head, &heard);
                         if file.bytes > MOST_FLUX {
                             return Err(format!("floppy: that becomes too large for it. {}", if count > 1 { "-r 1 keeps one turn of each track" } else { "-c takes only some tracks" }));
@@ -751,23 +921,42 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
                         said
                     }
                 },
-                Made::Cells(all) => match source.track(ctx, cylinder * steps, head).await?.and_then(|heard| Some((counted(&heard), g64::turn(&heard, cylinder)?))) {
-                    Some((said, (bits, speed))) => {
+                Made::Cells(all) => match source.track(ctx, cylinder * steps, head).await?.and_then(|heard| g64::turn(&heard, cylinder)) {
+                    Some((bits, speed)) => {
+                        // What is in the file counts: one turn.
+                        let heard = Reading { hz: scp::HZ, turns: Vec::from([Turn::of(&bits, scp::HZ / 5, 0)]), index: true };
+                        let (said, lost) = counted(&heard, format.as_ref(), (cylinder, head));
+                        weak.push((cylinder, head, lost + source.marked(cylinder, head).len()));
                         all.push((cylinder, bits, speed));
                         said
                     }
-                    None => "nothing".into(),
+                    None => {
+                        gone.push((cylinder, head));
+                        "not there".into()
+                    }
                 },
             };
             line(ctx, format!("{cylinder:>2}.{head}  {said}"));
         }
     }
 
+    let is_one = heads == [0] && !wanted.has('s');
+    let mut left = if wanted.has('c') { Left::default() } else { left(ctx, source, steps, last, heads, is_one).await? };
+    if let (Some(f), false) = (format, wanted.has('c') || wanted.has('s')) {
+        // A file that ends too early.
+        gone.extend((last + 1..f.cylinders).filter(|_| !is_plain).flat_map(|c| (0..f.heads).map(move |h| (c, h))));
+        if !is_plain && heads == [0] && f.heads == 2 {
+            gone.extend((0..=last).map(|c| (c, 1)));
+            left.other = None;
+        }
+    }
+    gone.sort_unstable();
+
     let mut pen = Pen::on(ctx, &to, over, piece(&to)).await;
     let (done, bad) = match into {
         Made::Flux(file) => {
             // That says where the tracks are when somebody reads the file, so it is only right for those that lie as close.
-            let is_fine = steps == 1 && !format.is_some_and(|f| f.wide) && last >= 42;
+            let is_fine = steps == 1 && !format.is_some_and(|f| f.wide) && (source.is_fine() || last >= 42);
             let mut done = Ok(());
             for some in file.pieces(is_fine) {
                 done = pen.add(&some).await;
@@ -791,15 +980,58 @@ async fn bring(ctx: &Room, wanted: &Wanted, source: &mut Source, typed: &str) ->
     }
     done?;
     ctx.settle(&to).await?;
-    if bad.is_empty() {
-        line(ctx, format!("{} is written.", path::shown(&to)));
-            return Ok(());
+    let shown = path::shown(&to);
+    let mut notes = Vec::new();
+    weak.retain(|w| w.2 > 0);
+    if !weak.is_empty() {
+        let n = weak.iter().map(|w| w.2).sum();
+        let tracks = spans(weak.iter().map(|w| (w.0, w.1)));
+        notes.push(format!("{} in it can't be read: the disk is damaged there, or it is a copy protection. Tracks {tracks}", text::count(n, "sector")));
     }
-    ctx.code(1);
-    let mut said = Vec::from([format!("{} is written, but {} couldn't be read. What is there of them may be wrong, or is zeros:", path::shown(&to), text::count(bad.len(), "sector"))]);
-    said.extend(list(&bad).into_iter().flat_map(|l| fit::hanging(ctx, l, 7)));
-    said.into_iter().for_each(|l| line(ctx, l));
+    if !gone.is_empty() {
+        notes.push(format!("Tracks that weren't there to be taken: {}", spans(gone.into_iter())));
+    }
+    if strange > 0 {
+        notes.push(format!("{} that no such disk has {} on it, too, and not in the file", text::count(strange, "sector"), if strange == 1 { "is" } else { "are" }));
+    }
+    if !left.behind.is_empty() {
+        notes.push(format!("Behind the last track that it takes are more with sectors: {}. An .scp takes them", left.behind.join(" ")));
+    }
+    if left.other == Some(Other::Sectors) {
+        notes.push("The other side has sectors, too. An .scp of it alone is made with -s 1".into());
+    }
+    if source.halves() > 0 {
+        notes.push(format!("{} between the others {} left out", text::count(source.halves(), "track"), if source.halves() == 1 { "is" } else { "are" }));
+    }
+    if !bad.is_empty() {
+        line(ctx, format!("{shown} is written, but {} couldn't be read. What is there of them may be wrong, or is zeros:", text::count(bad.len(), "sector")));
+        list(&bad).into_iter().flat_map(|l| fit::hanging(ctx, l, 7)).for_each(|l| line(ctx, l));
+    } else if !notes.is_empty() {
+        line(ctx, format!("{shown} is written, but it isn't a whole and good disk:"));
+    } else {
+        line(ctx, format!("{shown} is written."));
+    }
+    if !bad.is_empty() || !notes.is_empty() {
+        ctx.code(1);
+    }
+    notes.into_iter().for_each(|n| line(ctx, format!("  {n}.")));
+    if left.other == Some(Other::Turned) {
+        line(ctx, "The other side has a disk of its own, which isn't in it. Turn the disk over and read that, too; -i does without the index hole.");
+    }
     Ok(())
+}
+
+/// Tracks in few words: `5.0 7-9 12.1`.
+fn spans(all: impl Iterator<Item = (u8, u8)>) -> String {
+    let all: Vec<(u8, u8)> = all.collect();
+    // For each cylinder which sides.
+    let each: Vec<(u8, u8)> = all.chunk_by(|a, b| a.0 == b.0).map(|same| (same[0].0, same.iter().fold(0, |sides, t| sides | 1 << t.1))).collect();
+    let parts = each.chunk_by(|a, b| a.0 + 1 == b.0 && a.1 == b.1).map(|row| {
+        let (from, to) = (row[0].0, row[row.len() - 1].0);
+        let side = match row[0].1 { 1 => ".0", 2 => ".1", _ => "" };
+        if from == to { format!("{from}{side}") } else { format!("{from}{side}-{to}{side}") }
+    });
+    parts.collect::<Vec<_>>().join(" ")
 }
 
 impl Source {
@@ -808,14 +1040,14 @@ impl Source {
     }
 }
 
-/// What a track has, for somebody who reads along.
-fn counted(heard: &Reading) -> String {
-    match recognise(heard) {
+/// What a track has, for somebody who reads along, and how many sectors of it can't be read.
+fn counted(heard: &Reading, format: Option<&Format>, at: (u8, u8)) -> (String, usize) {
+    match known(heard, format, at) {
         Some((_, _, all)) => {
             let good = all.0.iter().filter(|s| s.good).count();
-            format!("{} changes, {good} good sectors", heard.changes())
+            (format!("{} changes, {good} good sectors", heard.changes()), all.lost(format, at.0, at.1))
         }
-        None => format!("{} changes", heard.changes()),
+        None => (format!("{} changes", heard.changes()), Sectors::default().lost(format, at.0, at.1)),
     }
 }
 
@@ -864,19 +1096,31 @@ struct Laid {
     /// Its sectors, as far as anybody knows them.
     code: Option<(Code, u32)>,
     good: Sectors,
+    /// So many more should be there, or are damaged.
+    lost: usize,
 }
 
 impl Laid {
-    fn of(heard: Option<Reading>) -> Self {
-        let Some(heard) = heard.filter(|h| h.changes() >= SOME) else { return Self { turn: None, code: None, good: Sectors::default() } };
-        let (code, mut good) = recognise(&heard).map_or((None, Sectors::default()), |(code, cells, all)| (Some((code, cells)), all));
-        good.0.retain(|s| s.good);
-        let by = code.and_then(|(code, cells)| seam(&heard, code, cells));
-        let turn = heard.turns.into_iter().next().map(|turn| match by {
-            Some(by) => turn.turned(by),
-            None => turn,
-        });
-        Self { turn, code, good }
+    /// Of the turns that a file has of it the one with the most good sectors: only that is written.
+    fn of(heard: Option<Reading>, format: Option<&Format>, at: (u8, u8)) -> Self {
+        let lost = Sectors::default().lost(format, at.0, at.1);
+        let Some(heard) = heard.filter(|h| h.changes() >= SOME) else { return Self { turn: None, code: None, good: Sectors::default(), lost } };
+        let mut best = Self { turn: heard.turns.first().cloned(), code: None, good: Sectors::default(), lost };
+        for turn in heard.turns {
+            let one = Reading { hz: heard.hz, turns: Vec::from([turn]), index: true };
+            let Some((code, cells, mut good)) = known(&one, format, at) else { continue };
+            let lost = good.lost(format, at.0, at.1);
+            good.0.retain(|s| s.good);
+            if best.code.is_none() || (lost, best.good.0.len()) < (best.lost, good.0.len()) {
+                let by = seam(&one, code, cells);
+                let turn = one.turns.into_iter().next().map(|turn| by.map_or_else(|| turn.clone(), |by| turn.turned(by)));
+                best = Self { turn, code: Some((code, cells)), good, lost };
+            }
+            if best.lost == 0 {
+                break;
+            }
+        }
+        best
     }
 
     /// Whether what was read back is the same. `None`: nobody can say.
@@ -898,8 +1142,9 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
     let kind = wanted.kind()?;
     let mut source = Source::file(ctx, typed, None).await?;
     let name = String::from(path::name(typed));
+    source.check(ctx).await?;
     let what = look(ctx, &mut source).await?;
-    let first = Laid::of(source.track(ctx, 0, 0).await?);
+    let first = Laid::of(source.track(ctx, 0, 0).await?, None, (0, 0));
 
     let format = match &source {
         Source::Plain { format, .. } => Some(*format),
@@ -914,23 +1159,27 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
     let count = all.div_ceil(apart);
     let wide = match format {
         Some(f) => f.wide,
-        None => kind != Kind::Small && count <= 42,
+        None => kind != Kind::Small && count <= 42 && !(apart == 1 && source.is_fine()),
     };
     let steps = kind.steps(wide);
     let dense = format.map_or_else(|| first.turn.as_ref().is_some_and(|t| t.gaps.len() > DENSE), |f| f.dense);
     if kind == Kind::Wide && (dense || !wide) {
         return Err(format!("floppy: {name} has more on it than this drive can write"));
     }
+    // A file that ends too early: what such a disk has behind that is empty then, and not what was there before.
+    let count = count.max(format.map_or(0, |f| f.cylinders));
     let (from, to) = wanted.cylinders()?.unwrap_or((0, count.saturating_sub(1)));
     if to >= count || u16::from(to) * u16::from(steps) >= kind.cylinders().1.into() {
         return Err(format!("floppy: there is no track {to} in {name}, or for this drive"));
     }
-    let heads: &[u8] = match (wanted.heads()?, source.has_second_side()) {
+    let heads: &[u8] = match (wanted.heads()?, source.has_second_side() || format.is_some_and(|f| f.heads == 2)) {
         (Some(1), false) => return Err(format!("floppy: {name} has only one side")),
         (Some(0), _) | (None, false) => &[0],
         (Some(_), _) => &[1],
         (None, true) => &[0, 1],
     };
+
+    let gone: Vec<(u8, u8)> = (from..=to).flat_map(|c| heads.iter().map(move |h| (c, *h))).filter(|(c, h)| !source.has(c * apart, *h)).collect();
 
     let mut target = Source::of(open(ctx, wanted.place).await?, wanted.kind);
     let now = {
@@ -951,8 +1200,15 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
     if steps == 2 {
         line(ctx, "This drive writes narrow tracks. A drive with 40 tracks reads them best from a disk that was never written before.");
     }
+    if !gone.is_empty() {
+        line(ctx, format!("These tracks aren't in {name}, and will be empty on the disk: {}.", spans(gone.iter().copied())));
+    }
+    if source.halves() > 0 {
+        line(ctx, format!("{} between the others in {name} won't be written.", text::count(source.halves(), "track")));
+    }
     // It is cut if it is too long: what counts has to be in front of that.
-    let question = format!("Write {} to drive {}, {}? On the disk now: {}. ALL OF IT WILL BE LOST, for good.", fit::middle(&name, 40), wanted.place.word(), kind.word(), now.says());
+    let missing = if gone.is_empty() { String::new() } else { format!(" {} {} missing in it.", text::count(gone.len(), "track"), if gone.len() == 1 { "is" } else { "are" }) };
+    let question = format!("Write {} to drive {}, {}?{missing} On the disk now: {}. {} WILL BE LOST, for good.", fit::middle(&name, 40), wanted.place.word(), kind.word(), now.says(), part(wanted, (from, to), heads));
     // What was said before it comes in front of it.
     pause().await;
     if ctx.ask(question, WRITE).await != 1 {
@@ -963,16 +1219,22 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
     drive.wake().await.map_err(fault)?;
     is_ready(wanted, &mut drive, kind, dense).await?;
 
-    let (mut bad, mut row, mut unsure, mut holes) = (Vec::<String>::new(), 0, 0, 0);
+    let (mut bad, mut row, mut unsure, mut holes, mut good) = (Vec::<String>::new(), 0, 0, 0, 0);
+    let reach = kind.cylinders().1;
     let mut begun = None;
     let done: Res<()> = async {
         for cylinder in from..=to {
             ctx.status(format!("{} %", u32::from(cylinder - from) * 100 / u32::from(to - from + 1)));
             for &head in heads {
                 pause().await;
-                let laid = Laid::of(source.track(ctx, cylinder * apart, head).await?);
+                let laid = Laid::of(source.track(ctx, cylinder * apart, head).await?, format.as_ref(), (cylinder, head));
+                let is_gone = gone.contains(&(cylinder, head));
+                if !is_gone {
+                    holes += laid.lost + source.marked(cylinder, head).len();
+                }
+                good += laid.good.0.len();
                 let at = cylinder * steps;
-                if steps == 2 {
+                if steps == 2 && at + 1 < reach {
                     // What another drive has left there would be heard, too.
                     drive.go(at + 1, head).await.map_err(fault)?;
                     drive.erase().await.map_err(fault)?;
@@ -980,7 +1242,7 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
                 drive.go(at, head).await.map_err(fault)?;
                 let Some(turn) = &laid.turn else {
                     drive.erase().await.map_err(fault)?;
-                    line(ctx, format!("{cylinder:>2}.{head}  erased: nothing is there in the file"));
+                    line(ctx, format!("{cylinder:>2}.{head}  erased: {}", if is_gone { "the file doesn't have it" } else { "nothing is there in the file" }));
                     continue;
                 };
                 let Some(ticks) = drive.turn else { return Err(fault(Fault::NoIndex)) };
@@ -993,7 +1255,6 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
                     Written::Bad => "can't be written: what is read back is something else".into(),
                 }));
                 unsure += u32::from(matches!(done, Written::Counted(_)));
-                holes += format.map_or(0, |f| usize::from(f.sectors(cylinder)).saturating_sub(laid.good.0.len()));
                 if done == Written::Bad {
                     bad.push(format!("{cylinder}.{head}"));
                     row += 1;
@@ -1005,6 +1266,15 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
                     if begun.is_none() && matches!(done, Written::Good(_)) {
                         begun = Some((at, head, laid));
                     }
+                }
+            }
+        }
+        // Else tracks of the old disk were left behind the new one.
+        if !wanted.has('c') && !wanted.has('s') {
+            for at in (to + 1) * steps..reach {
+                for &head in heads {
+                    drive.go(at, head).await.map_err(fault)?;
+                    drive.erase().await.map_err(fault)?;
                 }
             }
         }
@@ -1026,18 +1296,42 @@ async fn write(ctx: &Room, wanted: &Wanted, typed: &str) -> Res<()> {
     if holes > 0 {
         line(ctx, format!("{} {} missing or damaged in {name} already, and so on the disk, too.", text::count(holes, "sector"), if holes == 1 { "is" } else { "are" }));
     }
+    if !gone.is_empty() {
+        line(ctx, format!("{} {} missing in {name}, and empty on the disk: {}.", text::count(gone.len(), "track"), if gone.len() == 1 { "is" } else { "are" }, spans(gone.iter().copied())));
+    }
+    if source.halves() > 0 {
+        line(ctx, format!("{} between the others in {name} {} not on it.", text::count(source.halves(), "track"), if source.halves() == 1 { "is" } else { "are" }));
+    }
+    let is_whole = holes == 0 && gone.is_empty() && source.halves() == 0;
+    if !is_whole {
+        ctx.code(1);
+    }
+    let what = if wanted.has('c') || wanted.has('s') { format!("What you chose of {name}") } else { name };
     line(ctx, match unsure {
-        0 if holes > 0 => format!("{name} is on the disk, and all others were read back."),
-        0 => format!("{name} is on the disk, and every sector was read back."),
-        n => format!("{name} is on the disk. Of {} nobody can say whether they are good.", text::count(n as usize, "track")),
+        0 if good == 0 => format!("{what} is on the disk, but there is no sector in it."),
+        0 if is_whole => format!("{what} is on the disk, and every sector was read back."),
+        0 => format!("{what} is on the disk, and all others were read back."),
+        n => format!("{what} is on the disk. Of {} nobody can say whether they are good.", text::count(n as usize, "track")),
     });
     Ok(())
+}
+
+/// What is lost.
+fn part(wanted: &Wanted, (from, to): (u8, u8), heads: &[u8]) -> String {
+    let side = match heads { [0] => " OF SIDE 0", [_] => " OF SIDE 1", _ => "" };
+    match (wanted.has('c'), side) {
+        (false, "") => "ALL OF IT".into(),
+        (false, side) => format!("ALL{side}"),
+        (true, side) if from == to => format!("TRACK {from}{side}"),
+        (true, side) => format!("TRACKS {from} TO {to}{side}"),
+    }
 }
 
 async fn erase(ctx: &Room, wanted: &Wanted) -> Res<()> {
     only_a_person(ctx, "erase")?;
     let kind = wanted.kind()?;
-    let (from, to) = wanted.cylinders()?.unwrap_or((0, kind.cylinders().0 - 1));
+    // Some disks have more tracks than usual.
+    let (from, to) = wanted.cylinders()?.unwrap_or((0, kind.cylinders().1 - 1));
     if to >= kind.cylinders().1 {
         return Err(format!("floppy: this drive goes to track {}", kind.cylinders().1 - 1));
     }
@@ -1053,8 +1347,7 @@ async fn erase(ctx: &Room, wanted: &Wanted) -> Res<()> {
     let now = look(ctx, &mut target).await?;
     let Source::Drive { mut drive, .. } = target else { return Ok(()) };
     let dense = now.format.is_some_and(|f| f.dense);
-    let part = if from == 0 && to + 1 >= kind.cylinders().0 && heads.len() == 2 { "ALL OF IT".into() } else { format!("WHAT IS ON TRACKS {from} TO {to}") };
-    let question = format!("Erase the disk in drive {}, {}? On it now: {}. {part} WILL BE LOST, for good.", wanted.place.word(), kind.word(), now.says());
+    let question = format!("Erase the disk in drive {}, {}? On it now: {}. {} WILL BE LOST, for good.", wanted.place.word(), kind.word(), now.says(), part(wanted, (from, to), heads));
     // What was said before it comes in front of it.
     pause().await;
     if ctx.ask(question, ERASE).await != 1 {
@@ -1063,18 +1356,34 @@ async fn erase(ctx: &Room, wanted: &Wanted) -> Res<()> {
     }
     drive.wake().await.map_err(fault)?;
     is_ready(wanted, &mut drive, kind, dense).await?;
+    let mut still = Vec::new();
     let done: Result<(), Fault> = async {
         for cylinder in from..=to {
             ctx.status(format!("{} %", u32::from(cylinder - from) * 100 / u32::from(to - from + 1)));
             for &head in heads {
                 drive.go(cylinder, head).await?;
+                pause().await;
                 drive.erase().await?;
+                // Without changes there is none, and noise has no sectors.
+                if recognise(&drive.hear(1, 0).await?).is_some() {
+                    still.push((cylinder, head));
+                    if still.len() == MOST_BAD as usize && usize::from(cylinder - from) < MOST_BAD as usize {
+                        return Ok(());
+                    }
+                }
             }
         }
         Ok(())
     }.await;
     let _ = drive.rest().await;
     done.map_err(|why| format!("{}. Only a part of the disk is erased", fault(why)))?;
-    line(ctx, "The disk is erased. It has no sectors now: a computer has to format it, or floppy write does.");
+    if !still.is_empty() {
+        return Err(format!("floppy: the disk isn't erased: there are still sectors on {}", spans(still.into_iter())));
+    }
+    line(ctx, match (wanted.has('c'), heads) {
+        (false, [0, 1]) => "The disk is erased. It has no sectors now: a computer has to format it, or floppy write does.".into(),
+        (false, heads) => format!("Side {} is erased. The other one is as it was.", heads[0]),
+        (true, heads) => format!("Erased: {}. All else is as it was.", spans((from..=to).flat_map(|c| heads.iter().map(move |h| (c, *h))))),
+    });
     Ok(())
 }

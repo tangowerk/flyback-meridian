@@ -74,6 +74,11 @@ impl Format {
         if self.code == Code::Commodore { gcr::ZONES[gcr::zone(cylinder)].1 } else { self.cells }
     }
 
+    /// Whether a disk of this kind has such a sector there.
+    fn has(&self, s: &Sector, cylinder: u8) -> bool {
+        s.cylinder == cylinder && s.size == self.size && cylinder < self.cylinders && (self.first()..self.first() + self.sectors(cylinder)).contains(&s.number)
+    }
+
     /// The number of the first sector.
     pub fn first(&self) -> u8 {
         u8::from(self.code == Code::Ibm)
@@ -96,11 +101,12 @@ impl Format {
         from * size..(from + usize::from(self.sectors(cylinder))) * size
     }
 
-    /// What of a track's sectors can be read from this, added to what is known already. Sectors of other cylinders aren't taken: they say where the head
-    /// really is.
-    pub fn find(&self, reading: &Reading, cylinder: u8, found: &mut Sectors) {
+    /// What of a track's sectors can be read from this, added to what is known already. Sectors of other cylinders don't count as this track's: they say
+    /// where the head really is. Those of the other side aren't taken: a drive that doesn't change sides would give the first one twice.
+    pub fn find(&self, reading: &Reading, (cylinder, head): (u8, u8), found: &mut Sectors) {
         for firm in [false, true] {
             found.add(self.code, reading, self.cells(cylinder), firm);
+            found.keep(self.code, head);
             if found.missing(self, cylinder).is_empty() {
                 break;
             }
@@ -133,6 +139,8 @@ pub struct Sector {
     pub cylinder: u8,
     pub head: u8,
     pub number: u8,
+    /// So many bytes its header promises. The data are empty if none were found behind it.
+    pub size: u16,
     pub data: Vec<u8>,
     /// Its sums are right.
     pub good: bool,
@@ -161,7 +169,7 @@ impl Sectors {
     /// A good one stays, whatever comes later.
     pub fn take(&mut self, new: Sector) {
         match self.0.iter().position(|s| (s.cylinder, s.head, s.number) == (new.cylinder, new.head, new.number)) {
-            Some(at) if !self.0[at].good => self.0[at] = new,
+            Some(at) if !self.0[at].good && (new.good || !new.data.is_empty()) => self.0[at] = new,
             None if self.0.len() < MOST => self.0.push(new),
             _ => (),
         }
@@ -169,6 +177,24 @@ impl Sectors {
 
     pub fn get(&self, cylinder: u8, number: u8) -> Option<&Sector> {
         self.0.iter().filter(|s| s.cylinder == cylinder && s.number == number).max_by_key(|s| s.good)
+    }
+
+    /// Only what says that it is on this side. Commodore's headers don't say it.
+    pub fn keep(&mut self, code: Code, head: u8) {
+        self.0.retain(|s| code == Code::Commodore || s.head == head);
+    }
+
+    /// Those that no such disk has there: with other numbers, of another size, or of another track.
+    pub fn strange(&self, format: &Format, cylinder: u8) -> usize {
+        self.0.iter().filter(|s| !format.has(s, cylinder)).count()
+    }
+
+    /// How many can't be read: what this kind of disk has there and isn't good, and whatever else has a header and no good data.
+    pub fn lost(&self, format: Option<&Format>, cylinder: u8, head: u8) -> usize {
+        let Some(f) = format.filter(|f| cylinder < f.cylinders && head < f.heads) else { return self.0.iter().filter(|s| !s.good).count() };
+        let mut own = self.clone();
+        own.keep(f.code, head);
+        own.missing(f, cylinder).len() + self.0.iter().filter(|s| !s.good && !(f.has(s, cylinder) && (f.code == Code::Commodore || s.head == head))).count()
     }
 
     /// The numbers that aren't there, or only damaged.
@@ -205,7 +231,7 @@ pub fn seam(reading: &Reading, code: Code, cells: u32) -> Option<u32> {
     let turn = one.turn()?;
     let bits = one.cells(((u64::from(turn) << 8) / u64::from(cells.max(1))) as u32, false);
     let len = *bits.marks.get(1)?;
-    let mut spans: Vec<_> = find(code, &bits).into_iter().map(|s| s.span).filter(|s| s.start < len).collect();
+    let mut spans: Vec<_> = find(code, &bits).into_iter().filter(|s| !s.data.is_empty()).map(|s| s.span).filter(|s| s.start < len).collect();
     spans.sort_by_key(|s| s.start);
     let (first, last) = (spans.first()?, spans.last()?);
     if first.start >= ROOM && last.end + ROOM <= len {
@@ -225,7 +251,10 @@ fn find(code: Code, bits: &Bits) -> Vec<Sector> {
     }
 }
 
-/// What kind of track this is: the code that finds the most good sectors, and how many cells it has in a turn.
+/// So many headers without good data behind any of them are a track all the same.
+const HEADERS: usize = 3;
+
+/// What kind of track this is: the code that finds the most good sectors, or else headers, and how many cells it has in a turn.
 pub fn recognise(reading: &Reading) -> Option<(Code, u32, Sectors)> {
     let tries = [(Code::Ibm, 100_000), (Code::Ibm, 166_666), (Code::Ibm, 200_000), (Code::Amiga, 100_000), (Code::Amiga, 200_000)];
     let zones = gcr::ZONES.iter().map(|z| (Code::Commodore, z.1));
@@ -234,10 +263,10 @@ pub fn recognise(reading: &Reading) -> Option<(Code, u32, Sectors)> {
         all.add(code, reading, cells, false);
         (code, cells, all)
     });
-    let good = |all: &Sectors| all.0.iter().filter(|s| s.good).count();
-    let best = found.fold(None::<(usize, _)>, |best, new| {
-        let n = good(&new.2);
-        if n > best.as_ref().map_or(0, |b| b.0) { Some((n, new)) } else { best }
+    let count = |all: &Sectors| (all.0.iter().filter(|s| s.good).count(), all.0.len());
+    let best = found.fold(None::<(_, _)>, |best, new| {
+        let n = count(&new.2);
+        if (n.0 > 0 || n.1 >= HEADERS) && best.as_ref().is_none_or(|b| n > b.0) { Some((n, new)) } else { best }
     });
     best.map(|(_, (code, cells, all))| match (code, all.cylinder()) {
         // The clock follows that of another zone, too.
@@ -254,9 +283,71 @@ fn counted(reading: &Reading, cells: u32) -> u32 {
     [100_000, 166_666, 200_000].into_iter().min_by_key(|c: &u32| c.abs_diff(n as u32)).unwrap_or(cells)
 }
 
-/// The disk of a PC that has such a first cylinder. `second`: what its other side has, `wide`: a second look said that it has 48 tracks in an inch.
-pub fn pc_disk(cells: u32, first: &Sectors, second: bool, wide: bool) -> Option<Format> {
-    let most = first.0.iter().filter(|s| s.good && s.cylinder == 0 && s.data.len() == 512).map(|s| s.number).max()?;
-    let fits = |f: &&Format| f.code == Code::Ibm && f.cells == cells && f.sectors == most && f.wide == wide && (f.heads == 2) == second;
-    FORMATS.iter().find(fits).copied()
+/// A track that was looked at: where the head was, in tracks of the disk, and what it found.
+pub struct Seen {
+    pub cylinder: u8,
+    pub head: u8,
+    pub cells: u32,
+    pub all: Sectors,
+}
+
+/// What the first sector of a PC's or an Atari's disk says of it: tracks, sides, sectors. `None`: nothing that could be true.
+fn boot(data: &[u8]) -> Option<(u16, u16, u16)> {
+    let word = |at: usize| data.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let (size, all, sectors, heads) = (word(11)?, word(19)?, word(24)?, word(26)?);
+    if size != 512 || !(1..=36).contains(&sectors) || !(1..=2).contains(&heads) || all % (sectors * heads) != 0 {
+        return None;
+    }
+    Some((all / (sectors * heads), heads, sectors)).filter(|b| (30..=90).contains(&b.0))
+}
+
+/// The disk of a PC that has such tracks, or why nobody can be sure: whoever guesses too few sectors or tracks loses the others without a word. Headers count,
+/// whether the data behind them are good or not. `wide`: whether it has 48 tracks in an inch, if that is known.
+pub fn pc_disk(seen: &[Seen], wide: Option<bool>) -> Result<Format, String> {
+    let is_dense = |s: &&Seen| s.cells > 150_000;
+    let dense: Vec<&Seen> = seen.iter().filter(is_dense).collect();
+    let cells = match dense.first() {
+        None => 100_000,
+        Some(first) if dense.len() == seen.len() && dense.iter().all(|s| s.cells == first.cells) => first.cells,
+        _ => return Err("its tracks are written with different densities".into()),
+    };
+    // The numbers of each track.
+    let numbers: Vec<Vec<u8>> = seen.iter().map(|s| {
+        let mut all: Vec<u8> = s.all.0.iter().filter(|x| (x.cylinder, x.head, x.size) == (s.cylinder, s.head, 512)).map(|x| x.number).collect();
+        all.sort_unstable();
+        all
+    }).filter(|all| !all.is_empty()).collect();
+    let most = numbers.iter().filter_map(|n| n.last().copied()).max().ok_or("its sectors aren't those of a PC")?;
+    let says = seen.iter().filter(|s| (s.cylinder, s.head) == (0, 0)).find_map(|s| boot(&s.all.0.iter().find(|x| x.good && x.number == 1)?.data));
+    let with = numbers.iter().filter(|n| n.last() == Some(&most)).count();
+    // All from 1 on, and fewer than others have.
+    let less = numbers.iter().filter(|n| n.last() < Some(&most) && n.iter().copied().eq(1..=n.len() as u8)).count();
+    if with == 1 && less > 1 {
+        return Err("its tracks have different numbers of sectors".into());
+    }
+    let second = seen.iter().filter(|s| s.head == 1 && !s.all.0.is_empty());
+    let two = second.clone().any(|s| s.all.0.iter().any(|x| x.head == 1));
+    if !two && second.count() > 0 {
+        return Err("both sides say that they are the first one".into());
+    }
+    let heads = 1 + u8::from(two);
+    let fits = |f: &&Format| f.code == Code::Ibm && (f.cells, f.sectors, f.heads) == (cells, most, heads) && wide.is_none_or(|w| f.wide == w);
+    let all: Vec<Format> = FORMATS.iter().filter(fits).copied().collect();
+    let sides = if two { "two sides" } else { "one side" };
+    if let Some((tracks, h, n)) = says {
+        let same = |f: &&Format| (f.cylinders.into(), f.heads.into(), f.sectors.into()) == (tracks, h, n);
+        return all.iter().find(same).copied().ok_or_else(|| {
+            let found = match wide {
+                Some(wide) => alloc::format!("{} tracks, ", if wide { 40 } else { 80 }),
+                None => String::new(),
+            };
+            alloc::format!("its first sector says {tracks} tracks, {h} side{}, {n} sectors, but found were {found}{sides}, {most} sectors", if h == 1 { "" } else { "s" })
+        });
+    }
+    match &all[..] {
+        [] => Err(alloc::format!("{most} sectors in a track and {sides} are none of those that it knows")),
+        _ if with < 2 => Err("too few of its tracks can be read".into()),
+        [one] => Ok(*one),
+        _ => Err("nothing on it says whether it has 40 or 80 tracks".into()),
+    }
 }

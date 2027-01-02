@@ -169,7 +169,7 @@ fn there_and_back() {
             let (name, data) = (ending(format), image(format));
             put(&mut d, &format!("/home/a.{name}"), &data);
             let asked = go(&mut d, &format!("floppy write a.{name}"));
-            assert!(asked.contains("WILL BE LOST") && asked.contains(format.name) && asked.contains("On the disk now: nothing.") && cable.sim.borrow().writes == 0, "{asked}");
+            assert!(asked.contains("WILL BE LOST") && asked.contains(format.name) && asked.contains("On the disk now: nothing, where it looked.") && cable.sim.borrow().writes == 0, "{asked}");
             let said = yes(&mut d);
             assert!(said.ends_with(&format!("a.{name} is on the disk, and every sector was read back.")), "{} {}: {said}", kind.word(), format.name);
             let said = go(&mut d, &format!("floppy read b.{name}"));
@@ -318,7 +318,7 @@ fn a_disk_that_nobody_knows() {
     assert!(said.contains(" 5.0  erased") && said.contains("Of 43 tracks nobody can say"), "{said}");
     assert!(go(&mut d, "floppy erase").contains("ALL OF IT WILL BE LOST"));
     yes(&mut d);
-    assert!(go(&mut d, "floppy").ends_with("on it: nothing"), "{}", d.last());
+    assert!(go(&mut d, "floppy").ends_with("on it: nothing, where it looked"), "{}", d.last());
 }
 
 /// What was damaged in the file is damaged on the disk, and nobody is told that all is well.
@@ -350,4 +350,241 @@ fn what_goes_wrong_while_it_writes() {
     cable.sim.borrow_mut().trouble.gone_after = Some(given + 2_000_000);
     assert!(yes(&mut d).ends_with("the Greaseweazle is gone. The disk in drive a isn't good now"), "{}", d.last());
     assert!(go(&mut d, "floppy").contains("no Greaseweazle is plugged in"));
+}
+
+fn of(word: &str) -> Format {
+    Format::of_word(word).unwrap()
+}
+
+/// Nothing is there any more in this part of a turn, in hundredths.
+fn silence(cable: &Cable, place: (u8, u8), from: u32, to: u32) {
+    cable.sim.borrow_mut().disk.get_mut(&place).unwrap().retain(|at| !(from * (HZ / 500)..to * (HZ / 500)).contains(at));
+}
+
+/// As another computer wrote it, more tracks than such a disk has.
+fn add(cable: &Cable, format: &Format, cylinder: u8, head: u8) {
+    let more = Format { cylinders: 84, ..*format };
+    let data = vec![cylinder; more.place(cylinder, head).len()];
+    let turn = more.turn(&more.lay(cylinder, head, &data, *b"AB"), cylinder, HZ / 5, HZ);
+    cable.sim.borrow_mut().put((cylinder * if format.wide { 2 } else { 1 }, head), &turn);
+}
+
+/// Says that it isn't all, with this word about it, and leaves an error.
+fn is_not_all(d: &mut Desk, line: &str, says: &[&str]) {
+    let said = go(d, &format!("{line}; echo code $?"));
+    assert!(said.ends_with("code 1") && !said.contains("is written.\ncode"), "{line}: {said}");
+    for word in says {
+        assert!(said.contains(word), "{line}, {word}: {said}");
+    }
+}
+
+/// The last sector of the first track is damaged: the disk has 9 sectors and all its tracks even so.
+#[test]
+fn a_damaged_first_track_loses_no_others() {
+    for (kind, word) in [(Type::Small, "720k"), (Type::Wide, "360k"), (Type::Fine, "360k")] {
+        for from in [90, 86] {
+            let (format, (mut d, cable)) = (of(word), desk(kind));
+            let data = image(&format);
+            insert(&cable, &format, &data);
+            silence(&cable, (0, 0), from, 97);
+            is_not_all(&mut d, "floppy read x.img", &[&format!("On it: {}", format.name), "but 1 sector couldn't be read", "0.0  9"]);
+            let got = d.world.bytes("/home/x.img");
+            assert!(got.len() == data.len() && got[9 * 512..] == data[9 * 512..] && got[..8 * 512] == data[..8 * 512], "{word} in {kind:?}");
+        }
+    }
+}
+
+/// The ninth sector is gone everywhere but in what the first one says: it asks, and -t answers.
+#[test]
+fn what_doesnt_agree_is_asked() {
+    let (format, (mut d, cable)) = (of("720k"), desk(Type::Small));
+    let mut data = image(&format);
+    for (at, n) in [(11, 512u16), (19, 1440), (24, 9), (26, 2)] {
+        data[at..at + 2].copy_from_slice(&n.to_le_bytes());
+    }
+    insert(&cable, &format, &data);
+    for place in (0..80).flat_map(|c| [(c, 0), (c, 1)]) {
+        silence(&cable, place, 86, 97);
+    }
+    let said = go(&mut d, "floppy read x.img");
+    assert!(said.contains("can't be sure which disk") && said.contains("9 sectors, but found were") && said.contains("-t says it") && !d.world.has("/home/x.img"), "{said}");
+    assert!(go(&mut d, "floppy").contains("Which one it can't say"), "{}", d.last());
+    is_not_all(&mut d, "floppy read -t 720k x.img", &["but 160 sectors couldn't be read"]);
+    assert_eq!(d.world.bytes("/home/x.img").len(), 737_280);
+    // Chosen too small: what is left out is said.
+    insert(&cable, &format, &data);
+    is_not_all(&mut d, "floppy read -t 360k y.img", &["Behind the last track", "40.0 40.1"]);
+    // Half an Amiga's, half a PC's.
+    for cylinder in 0..3 {
+        cable.sim.borrow_mut().disk.remove(&(cylinder, 0));
+        add(&cable, &AMIGA, cylinder, 0);
+    }
+    for name in ["z.img", "z.adf"] {
+        let said = go(&mut d, &format!("floppy read {name}"));
+        assert!(said.contains("written in more than one way. -t says it"), "{said}");
+    }
+}
+
+/// Tracks that a file doesn't have: said before it asks and at the end, and nothing of the old disk is left there.
+#[test]
+fn a_file_without_all_tracks() {
+    let (mut d, cable) = desk(Type::Small);
+    let data = image(&AMIGA);
+    for cylinder in 0..82 {
+        add(&cable, &AMIGA, cylinder, 0);
+        add(&cable, &AMIGA, cylinder, 1);
+    }
+    let mut file = scp::File::default();
+    for (c, h) in (0..70).flat_map(|c| [(c, 0), (c, 1)]).filter(|t| ![(5, 0), (9, 0), (9, 1)].contains(t)) {
+        let turn = AMIGA.turn(&AMIGA.lay(c, h, &data[AMIGA.place(c, h)], *b"AB"), c, scp::HZ / 5, scp::HZ);
+        file.add(c, h, &Reading { hz: scp::HZ, turns: vec![turn], index: true });
+    }
+    put(&mut d, "/home/part.scp", &file.pieces(true).flatten().collect::<Vec<_>>());
+    let said = go(&mut d, "floppy write part.scp; echo code $?");
+    assert!(said.contains("aren't in part.scp, and will be empty on the disk: 5.0 9 70-79.") && said.contains("23 tracks are missing in it.") && said.contains("LOST"), "{said}");
+    let said = yes(&mut d);
+    assert!(said.contains("23 tracks are missing in part.scp, and empty on the disk: 5.0 9 70-79.") && !said.contains("every sector") && said.ends_with("code 1"), "{said}");
+    let is_empty = |c, h| cable.sim.borrow().disk.get(&(c, h)).is_none_or(Vec::is_empty);
+    assert!([(5, 0), (9, 1), (70, 0), (79, 1), (80, 0), (81, 1)].iter().all(|t| is_empty(t.0, t.1)) && !is_empty(5, 1) && !is_empty(69, 1));
+    is_not_all(&mut d, "floppy convert part.scp part2.scp", &["weren't there to be taken: 5.0 9 70-79"]);
+    is_not_all(&mut d, "floppy convert part.scp part.adf", &["but 253 sectors couldn't be read"]);
+    // The same with the cells of a C64's.
+    let (mut d, _) = desk(Type::Wide);
+    put(&mut d, "/home/a.d64", &image(&C1541));
+    go(&mut d, "floppy convert a.d64 a.g64");
+    let mut cells = d.world.bytes("/home/a.g64");
+    cells[12 + 4 * 2 * 3..][..4].fill(0);
+    put(&mut d, "/home/b.g64", &cells);
+    assert!(go(&mut d, "floppy write b.g64; echo code $?").contains("will be empty on the disk: 3.0."), "{}", d.last());
+    let said = yes(&mut d);
+    assert!(said.contains("1 track is missing in b.g64, and empty on the disk: 3.0.") && said.ends_with("code 1"), "{said}");
+    // And one with a track between two others.
+    let mut cells = d.world.bytes("/home/a.g64");
+    cells.copy_within(12..16, 16);
+    put(&mut d, "/home/c.g64", &cells);
+    is_not_all(&mut d, "floppy convert c.g64 c.d64", &["1 track between the others is left out"]);
+    assert!(go(&mut d, "floppy write c.g64").contains("1 track between the others in c.g64 won't be written"), "{}", d.last());
+}
+
+#[test]
+fn more_tracks_than_usual() {
+    let (mut d, cable) = desk(Type::Small);
+    insert(&cable, &AMIGA, &image(&AMIGA));
+    for (c, h) in [(80, 0), (80, 1), (81, 0)] {
+        add(&cable, &AMIGA, c, h);
+    }
+    is_not_all(&mut d, "floppy read a.adf", &["Behind the last track that it takes are more with sectors: 80.0 80.1 81.0."]);
+    assert!(d.world.bytes("/home/a.adf") == image(&AMIGA));
+    assert!(go(&mut d, "floppy read a.scp").ends_with("a.scp is written."), "{}", d.last());
+    is_not_all(&mut d, "floppy convert -f a.scp a.adf", &["80.0 80.1 81.0"]);
+    // An .adf over it: the old tracks don't stay behind.
+    go(&mut d, "floppy write a.adf");
+    assert!(yes(&mut d).ends_with("every sector was read back."), "{}", d.last());
+    assert!(go(&mut d, "floppy read b.adf").ends_with("b.adf is written."), "{}", d.last());
+
+    // A C64's with 40, whose 36th is damaged, and one with only one more than usual.
+    let (mut d, cable) = desk(Type::Wide);
+    insert(&cable, &C1541_40, &image(&C1541_40));
+    cable.sim.borrow_mut().disk.remove(&(70, 0));
+    is_not_all(&mut d, "floppy read a.d64", &["40 tracks", "but 17 sectors couldn't be read", "35.0"]);
+    assert_eq!(d.world.bytes("/home/a.d64").len(), 768 * 257);
+    cable.sim.borrow_mut().disk.clear();
+    insert(&cable, &C1541, &image(&C1541));
+    add(&cable, &C1541, 35, 0);
+    is_not_all(&mut d, "floppy read b.d64", &["more with sectors: 35.0"]);
+    // 42 go into a .g64.
+    for c in 36..42 {
+        add(&cable, &C1541, c, 0);
+    }
+    assert!(go(&mut d, "floppy read c.g64").ends_with("c.g64 is written.") && d.last().contains("41.0  "), "{}", d.last());
+}
+
+/// A disk with a side of its own on the other one, as people made them with scissors.
+#[test]
+fn turned_over() {
+    let (mut d, cable) = desk(Type::Wide);
+    let data = image(&C1541);
+    insert(&cable, &C1541, &data);
+    let other: Vec<_> = cable.sim.borrow().disk.iter().map(|((c, _), all)| ((*c, 1), all.iter().rev().map(|at| HZ / 5 - 1 - at).collect())).collect();
+    cable.sim.borrow_mut().disk.extend(other);
+    for name in ["a.d64", "a.g64", "a.scp"] {
+        let said = go(&mut d, &format!("floppy read {name}; echo code $?"));
+        assert!(said.contains(&format!("{name} is written.\nThe other side has a disk of its own, which isn't in it.")) && said.ends_with("code 0"), "{said}");
+    }
+    // Turned over: no index hole, and each kind of file holds turns all the same.
+    cable.sim.borrow_mut().disk.retain(|t, _| t.1 == 0);
+    cable.sim.borrow_mut().trouble.no_hole = true;
+    for name in ["b.d64", "b.g64", "b.scp"] {
+        assert!(go(&mut d, &format!("floppy read -i {name}")).ends_with(&format!("{name} is written.")), "{}", d.last());
+    }
+    for name in ["b.g64", "b.scp"] {
+        assert!(go(&mut d, &format!("floppy convert -f {name} c.d64")).ends_with("c.d64 is written."), "{}", d.last());
+        assert!(d.world.bytes("/home/c.d64") == data, "{name}");
+    }
+    // A side that is written like the first one.
+    cable.sim.borrow_mut().trouble.no_hole = false;
+    let other: Vec<_> = cable.sim.borrow().disk.iter().map(|((c, _), all)| ((*c, 1), all.clone())).collect();
+    cable.sim.borrow_mut().disk.extend(other);
+    is_not_all(&mut d, "floppy read e.d64", &["The other side has sectors, too."]);
+}
+
+/// Flux and cells take everything, also what nobody can read: that is said.
+#[test]
+fn damage_goes_into_every_file_with_a_word() {
+    let (mut d, cable) = desk(Type::Small);
+    insert(&cable, &AMIGA, &image(&AMIGA));
+    // The header of the fourth sector, and nothing else.
+    cable.sim.borrow_mut().disk.get_mut(&(7, 1)).unwrap().retain(|at| !((960 + 3 * 8704 + 70) * 144..(960 + 3 * 8704 + 90) * 144).contains(at));
+    is_not_all(&mut d, "floppy read a.adf", &["On it: Amiga 880 KB", "but 1 sector couldn't be read", "7.1  3"]);
+    is_not_all(&mut d, "floppy read a.scp", &["1 sector in it can't be read", "Tracks 7.1"]);
+    go(&mut d, "floppy write a.scp; echo code $?");
+    let said = yes(&mut d);
+    assert!(said.contains("1 sector is missing or damaged in a.scp already") && said.ends_with("all others were read back.\ncode 1"), "{said}");
+
+    // What a .d64 says of itself.
+    let (mut d, _) = desk(Type::Wide);
+    let mut data = image(&C1541);
+    data.extend([1; 683]);
+    data[174_848 + 21 + 4] = 5;
+    put(&mut d, "/home/a.d64", &data);
+    is_not_all(&mut d, "floppy convert a.d64 b.g64", &["1 sector in it can't be read", "Tracks 1.0"]);
+    is_not_all(&mut d, "floppy convert a.d64 b.d64", &["1.0  4"]);
+    assert!(d.world.bytes("/home/b.d64") == data);
+    go(&mut d, "floppy write a.d64; echo code $?");
+    assert!(yes(&mut d).contains("1 sector is missing or damaged in a.d64 already") && d.last().ends_with("code 1"), "{}", d.last());
+}
+
+/// Of two turns in a file only one is written: the one that is good.
+#[test]
+fn the_better_turn_is_written() {
+    let (mut d, _) = desk(Type::Small);
+    let data = image(&AMIGA);
+    let mut file = scp::File::default();
+    for (c, h) in (0..80).flat_map(|c| [(c, 0), (c, 1)]) {
+        let good = AMIGA.turn(&AMIGA.lay(c, h, &data[AMIGA.place(c, h)], *b"AB"), c, scp::HZ / 5, scp::HZ);
+        let mut bad = good.clone();
+        bad.gaps.iter_mut().skip(9000).take(9).for_each(|g| *g += 60);
+        file.add(c, h, &Reading { hz: scp::HZ, turns: vec![bad, good], index: true });
+    }
+    put(&mut d, "/home/a.scp", &file.pieces(true).flatten().collect::<Vec<_>>());
+    go(&mut d, "floppy write a.scp");
+    assert!(yes(&mut d).ends_with("every sector was read back."), "{}", d.last());
+}
+
+/// Erased is what has no sectors any more, and only that is called so.
+#[test]
+fn what_is_erased() {
+    let (mut d, cable) = desk(Type::Small);
+    insert(&cable, &AMIGA, &image(&AMIGA));
+    add(&cable, &AMIGA, 81, 1);
+    assert!(go(&mut d, "floppy erase -s 1 -c 3-4").contains("TRACKS 3 TO 4 OF SIDE 1 WILL BE LOST"), "{}", d.last());
+    assert!(yes(&mut d).ends_with("Erased: 3.1-4.1. All else is as it was."), "{}", d.last());
+    assert!(go(&mut d, "floppy write -s 0 -c 3 a.adf").contains("a.adf"));
+    assert!(go(&mut d, "floppy erase").contains("ALL OF IT WILL BE LOST"), "{}", d.last());
+    assert!(yes(&mut d).contains("The disk is erased."), "{}", d.last());
+    assert!(cable.sim.borrow().disk.values().all(Vec::is_empty), "also behind the last track");
+    insert(&cable, &AMIGA, &image(&AMIGA));
+    cable.sim.borrow_mut().trouble.deaf = true;
+    go(&mut d, "floppy erase; echo code $?");
+    assert!(yes(&mut d).contains("the disk isn't erased: there are still sectors on") && d.last().ends_with("code 1"), "{}", d.last());
 }

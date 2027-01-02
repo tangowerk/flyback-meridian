@@ -38,6 +38,11 @@ impl<'a> File<'a> {
         (at >= HEAD && len > 0).then(|| (Bits::of(data.into()), cells))
     }
 
+    /// Tracks between the others: nobody here writes or reads them.
+    pub fn halves(&self) -> usize {
+        (0..usize::from(self.0[9]).min(TRACKS)).filter(|half| half % 2 == 1 && word(self.0, HEAD + 4 * half).is_some_and(|at| at >= HEAD)).count()
+    }
+
     pub fn cylinders(&self) -> u8 {
         (0..TRACKS as u8 / 2).filter(|c| self.track(*c).is_some()).max().map_or(0, |c| c + 1)
     }
