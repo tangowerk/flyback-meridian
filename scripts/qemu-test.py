@@ -10835,9 +10835,10 @@ def test_newest():
     boots("the third one", functools.partial(step, (60, "third", "/c64/states/last"), ()))
     for blocks in 1, 2, 3:
         boots(f"cut after {blocks} blocks of the settings", functools.partial(cut_settings, (60, "third"), blocks))
-    boots("cut in a state", functools.partial(cut_state, (60, "third")))
+    # Three of the four are all that an older kernel writes, so they count.
+    boots("cut in a state", functools.partial(cut_state, (5, "third")))
     # The files that were cut are written next, and are whole again.
-    boots("after the cuts", functools.partial(step, (60, "third"), ((70, "fourth"),)))
+    boots("after the cuts", functools.partial(step, (5, "third"), ((70, "fourth"),)))
     boots("the fourth one", functools.partial(step, (70, "fourth"), ()))
     check_card(NEWEST_CARD, cut=True, behind=True)
 

@@ -360,12 +360,28 @@ impl Settings {
 
     /// The newer one of what is in the two files.
     pub fn newer(files: [&[u8]; 2]) -> Option<Self> {
-        let newer = |most: usize| match files.map(|data| Self::read(&data[..data.len().min(most)])) {
-            [Some(a), Some(b)] => Some(if a.number.wrapping_sub(b.number) as i32 > 0 { a } else { b }),
+        let up_to = |data: &[u8], parts: usize| Self::read(&data[..data.len().min(parts * PART)]);
+        let newer = |files: [Option<(Self, bool)>; 2]| match files {
+            [Some(a), Some(b)] => Some(if Self::is_newer(Some(&a.0), Some(&b.0)) { a } else { b }),
             [a, b] => a.or(b),
         };
-        // An older kernel writes only the first two or three parts, and the next one doesn't fit to them any more.
-        newer(FILE_LEN).or_else(|| newer(3 * PART)).or_else(|| newer(2 * PART))
+        // An older kernel writes only the first three parts, and the fourth doesn't fit to them any more. They count beside a whole file, too: else what was
+        // set with such a kernel would be forgotten. If the power went before the fourth one, the three are what was set last as well.
+        let found = newer(files.map(|data| Self::read(data).map(|s| (s, true)).or_else(|| up_to(data, 3).map(|s| (s, false)))));
+        let Some((mut s, is_whole)) = found else {
+            // One that is older still knows two.
+            return newer(files.map(|data| up_to(data, 2).map(|s| (s, true)))).map(|(s, _)| s);
+        };
+        if !is_whole {
+            // The places of pictures from the newest fourth part that there is, unless the three say something else.
+            let of = |data: &[u8]| -> Option<u32> { checked(data.get(3 * PART..)?, MORE)?.next()?.strip_prefix("number ")?.parse().ok() };
+            let [a, b] = files.map(of);
+            let from = if a.is_some_and(|a| b.is_none_or(|b| a.wrapping_sub(b) as i32 > 0)) { files[0] } else { files[1] };
+            let said = s.made_places;
+            checked(from.get(3 * PART..).unwrap_or(&[]), MORE).into_iter().flatten().for_each(|line| _ = s.read_place(line));
+            s.made_places.iter_mut().zip(said).for_each(|(place, said)| *place = said.or(*place));
+        }
+        Some(s)
     }
 
     /// `None` if the file was cut off or isn't one of ours. Lines that a later version added are left out.
@@ -565,6 +581,14 @@ mod tests {
         let mut mixed = file;
         mixed[..3 * PART].copy_from_slice(&Settings { number: 7, ..s }.write()[..3 * PART]);
         assert_eq!((Settings::read(&mixed), Settings::newer([&mixed, &[]]).map(|s| s.number)), (None, Some(7)));
+        // Also beside a whole one that is older, and not beside one that is newer. What only the fourth part says stays.
+        let whole = |number| Settings { number, volume: 80, ..s }.write();
+        for (other, number, volume) in [(6, 7, 35), (8, 8, 80)] {
+            for files in [[&mixed, &whole(other)], [&whole(other), &mixed]] {
+                let found = Settings::newer(files.map(|f| &f[..])).unwrap();
+                assert_eq!((found.number, found.volume, found.made_places), (number, volume, s.made_places));
+            }
+        }
         assert_eq!(Settings::read(&Settings::default().write()), Some(Settings::default()));
         // As written before the third part: the place of a system's picture is in the first one.
         let part = |text: String| format!("{text}sum {:08x}\n", sum(text.as_bytes())) + &"\n".repeat(PART - text.len() - 13);
