@@ -501,7 +501,8 @@ pub fn leads_out(path: &str) -> bool {
 /// Files that a person wouldn't show to anybody. Their names say so, and he hears nothing out of them.
 pub fn is_secret(path: &str) -> bool {
     let path = places::plain(path);
-    let name = path::name(&path).to_ascii_lowercase();
+    // Half of it is as good.
+    let name = path::name(crate::guard::finished(&path)).to_ascii_lowercase();
     let is_ours = crate::errand::is_beams(&path) || path::same(&path, crate::history::FILE);
     is_ours || [".key", ".pem", ".ppk", ".p12", ".pfx", ".kdbx"].iter().any(|e| name.ends_with(e)) || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc"].contains(&&*name)
         || ["password", "passwd", "passwort", "secret", "token", "credential", "api-key", "apikey", "api_key"].iter().any(|w| name.contains(w))

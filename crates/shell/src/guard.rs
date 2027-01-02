@@ -99,7 +99,7 @@ fn overlaps(a: &str, b: &str) -> bool {
 }
 
 /// What a file will be called once it is whole.
-fn finished(path: &str) -> &str {
+pub fn finished(path: &str) -> &str {
     path.rfind(".new").filter(|_| safe::is_new(path::name(path))).map_or(path, |at| &path[..at])
 }
 

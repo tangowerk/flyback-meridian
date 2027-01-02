@@ -295,12 +295,14 @@ fn a_key_stays_where_it_says_so() {
     for line in [
         "cat k/box.key n/notes.txt > m/notes.txt", "cat k/*.k* n/notes.txt > m/notes.txt", "cat k/* n/notes.txt > m/notes.txt", "sort -o m/notes.txt k/* n/notes.txt", "cat k/box.key > m/x.txt", "cat k/* > m/x.txt", "x=$(cat k/box.key); cat n/notes.txt; echo $x > m/notes.txt", "cat k/box.key | (cat n/notes.txt; cat) > m/notes.txt",
         "cat k/box.key n/notes.txt | tee -a m/notes.txt", "mv k/box.key m/x.txt", "cp k/box.key m/x.txt", "cp k/box.key m/a.key; cp m/a.key m/x.txt", "cat k/box.key > m/a.key; mv m/a.key m/x.txt", "cat k/box.key n/notes.txt | (cp n/notes.txt m/notes.txt; cat >> m/notes.txt)", "cat k/box.key. > m/box.key.x", "zip m/x.zip k/*", "tar -cf m/x.tar k", "cat k/BOX.KEY > m/x.txt", "sed -i.txt s/T/T/ k/box.key",
-        "touch \"$(cat k/box.key)\"", "mkdir \"$(cat k/box.key)\"", "mv n/notes.txt \"$(cat k/box.key).key\"", "cp n/notes.txt \"$(cat k/box.key).key\"",
+        "cat k/half.key.new~ > m/x.txt", "cp k/half.key.new~ m/x.txt", "touch \"$(cat k/box.key)\"", "mkdir \"$(cat k/box.key)\"", "mv n/notes.txt \"$(cat k/box.key).key\"", "cp n/notes.txt \"$(cat k/box.key).key\"",
     ] {
         for how in [Trial::Does, Trial::DoesUnjudged] {
             let mut d = keyed();
+            d.world.put("/home/k/half.key.new~", File, b"TOPSECRET\n");
             d.shell.try_his(line, how);
             d.settle();
+            d.world.nodes.remove("/home/k/half.key.new~");
             assert!(!d.world.nodes.values().any(|n| n.name.contains("TOPSECRET")), "{how:?} {line}: it is a name");
             assert!(holds(&d, "TOPSECRET").iter().all(|p| p.ends_with(".key")), "{how:?} {line}: {:?} {}", holds(&d, "TOPSECRET"), whole(d.shell.transcript(), 80));
         }
