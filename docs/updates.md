@@ -47,6 +47,7 @@ macOS there is none yet. There `scp` still brings games and apps; a new version 
 
 *System*, *Previous kernel* in the menu *Flyback* starts the one before. Kernels from before 2026-12-31 keep the settings in the root of the card and the keys in `/ssh`; newer ones have both in `/system`. The first start of a newer one that stays copies them there,
 and until version 0.2.0 it keeps the old places up to date, too. So an older one, started on trial or put back by hand, still knows its settings, who may come in and what is paired, and whoever was thrown out stays out.
+Since version 0.4.0 the settings also stand as lines in [`/home/autoexec.sh`](shell.md#what-the-menu-writes-there). Version 0.3.0 runs this file, too, but doesn't change these lines: what you set there is undone by them at the next start. Change the lines yourself, or switch the file off with `set autoexec off`.
 The other way round only the settings come along: keys, pairings and permissions that the older kernel was given are gone when the newer one is back. Scripts have moved from `/programs` to `/home/bin`, where an older one
 doesn't look by itself: there they start with their path.
 
