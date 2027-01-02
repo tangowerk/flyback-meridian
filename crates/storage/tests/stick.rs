@@ -1019,3 +1019,25 @@ fn it_stops_only_when_somebody_asks() {
     park(&mut rig);
     assert!(rig.device.units[0].stopped);
 }
+
+/// An image that goes onto a disk, by somebody who always has more: what is stored is free again meanwhile, and not only at the end.
+#[test]
+fn a_long_round_is_stored_in_between() {
+    let image = Image::new(vec![7; 48 << 20]);
+    let mut rig = Rig::of(&image);
+    (0..100_000).for_each(|_| rig.turn());
+    let disk = rig.line.drive.disks()[0].clone().unwrap();
+    let (mut held, mut most) = (Vec::new(), 0);
+    for (i, at) in (0..disk.about.blocks).step_by(128).enumerate() {
+        rig.until(|_| disk.has_room().unwrap().then_some(())).unwrap();
+        let data: Rc<[u8]> = vec![i as u8; 128 * 512].into();
+        held.push(Rc::downgrade(&data));
+        disk.write_many(at, 128, &data, 0).unwrap();
+        most = most.max(held.iter().filter(|d| d.strong_count() > 0).count());
+    }
+    rig.stored(&disk).unwrap();
+    rig.device.units[0].cut(|_| false);
+    assert!(image.0.borrow().chunks(128 * 512).enumerate().all(|(i, some)| some.iter().all(|b| *b == i as u8)));
+    // 8 MB in its cache, 2 MB that wait, and a little.
+    assert!(most <= 12 << 4, "{} KB are held", most * 64);
+}
