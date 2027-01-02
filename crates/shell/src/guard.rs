@@ -439,20 +439,23 @@ impl Guard {
         self.keeps_key(to, copies)
     }
 
-    /// Before something of the person's goes from there.
-    fn vacates(&self, world: &mut dyn World, path: &str) -> Answer<()> {
+    /// Before something of the person's goes from there: whether nobody else may have that name then. Only when it is gone, as until then the same call comes again.
+    fn vacates(&self, world: &mut dyn World, path: &str) -> Answer<bool> {
         if self.is_all_mine(path) || deed::is_vacant(&self.vacant.borrow(), path) {
-            return Ready(Ok(()));
+            return Ready(Ok(false));
         }
         let is_folder = matches!(ready!(self.entry(world, path)), Ok(e) if e.kind == Kind::Folder);
-        if is_folder || deed::is_runnable(path) || !path::name(path).contains('.') {
-            let mut vacant = self.vacant.borrow_mut();
-            if vacant.len() >= MOST_VACANT {
-                return Ready(self.no(MORE));
-            }
-            vacant.push(path.into());
+        let counts = is_folder || deed::is_runnable(path) || !path::name(path).contains('.');
+        if counts && self.vacant.borrow().len() >= MOST_VACANT {
+            return Ready(self.no(MORE));
         }
-        Ready(Ok(()))
+        Ready(Ok(counts))
+    }
+
+    fn is_vacated(&self, path: &str, counts: bool, done: &Result<(), Fault>) {
+        if counts && !matches!(done, Err(Fault::Exists | Fault::NotFound)) {
+            self.vacant.borrow_mut().push(path.into());
+        }
     }
 }
 
@@ -629,8 +632,9 @@ impl World for Guarded<'_> {
                     return Ready(guard.no(GONE));
                 }
             }
-            ready!(guard.vacates(self.world, path))?;
+            let counts = ready!(guard.vacates(self.world, path))?;
             let done = ready!(self.world.remove(path));
+            guard.is_vacated(path, counts, &done);
             if done.is_ok() {
                 guard.forget(path);
                 guard.given.borrow_mut().retain(|g| *g != key(path));
@@ -646,8 +650,10 @@ impl World for Guarded<'_> {
             guard.goes(from, to, copies)?;
             guard.comes(to)?;
             ready!(guard.brings(self.world, from, to))?;
-            ready!(guard.vacates(self.world, from))?;
+            // Only its letters get bigger or smaller.
+            let counts = ready!(guard.vacates(self.world, from))? && bare(from) != bare(to);
             let done = ready!(self.world.rename(from, to));
+            guard.is_vacated(from, counts, &done);
             match &done {
                 Ok(()) => guard.moved(from, to),
                 Err(why) => guard.is_unsure(from, to, why),
@@ -662,8 +668,10 @@ impl World for Guarded<'_> {
             guard.goes(from, to, copies)?;
             ready!(guard.begins(self.world, to, 0))?;
             ready!(guard.brings(self.world, from, to))?;
-            ready!(guard.vacates(self.world, from))?;
+            // Only its letters get bigger or smaller.
+            let counts = ready!(guard.vacates(self.world, from))? && bare(from) != bare(to);
             let done = ready!(self.world.replace(from, to));
+            guard.is_vacated(from, counts, &done);
             match &done {
                 Ok(()) => {
                     guard.moved(from, to);

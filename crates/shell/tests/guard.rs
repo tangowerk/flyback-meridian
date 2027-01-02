@@ -273,6 +273,20 @@ fn half_a_move_gives_nothing() {
     }
 }
 
+/// A script whose name only gets other letters is renamed, or nothing happens: no call is left alone in the middle.
+#[test]
+fn bigger_letters() {
+    for line in ["mv do.sh DO.SH", "mv /HOME/do.sh /home/Do.sh", "mv box BOX", "ren do.sh x.sh; ren x.sh do.sh"] {
+        let mut d = keyed();
+        d.world.slow = 3;
+        d.world.put("/home/do.sh", File, b"echo hi\n");
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        d.run("ls");
+        assert!(holds(&d, "echo hi").len() == 1 && holds(&d, "mine").len() >= 1, "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
 /// A yes is for the file that it named, as it was then, and for the command that has asked.
 #[test]
 fn a_yes_counts_once() {
