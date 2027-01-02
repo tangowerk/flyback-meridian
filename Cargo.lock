@@ -570,6 +570,7 @@ dependencies = [
  "flyback-heap",
  "flyback-home",
  "flyback-package",
+ "flyback-platter",
  "flyback-process",
  "flyback-proto",
  "flyback-spectrum",

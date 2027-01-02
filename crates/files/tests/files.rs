@@ -486,6 +486,16 @@ fn a_file_is_changed_in_its_place() {
     card.writes.take();
     assert_eq!(wait(card, || f.patch("/long", 1024, &[1; 2048])), Ok(()));
     assert_eq!(card.writes.take().len(), 4);
+    // Its time has stayed, and only nothing gives it another one, each time, whatever the clock says.
+    let mut before = wait(card, || f.find("/long")).unwrap();
+    for time in [TIME, TIME, 0, 0, TIME + 5000] {
+        f.set_time(time, Zone::Utc);
+        assert_eq!(wait(card, || f.patch("/long", 0, &[])), Ok(()));
+        let now = wait(card, || f.find("/long")).unwrap();
+        assert!(now.stamp != before.stamp && (now.cluster, now.entry.size) == (before.cluster, before.entry.size), "{time}");
+        before = now;
+    }
+    assert_eq!(before.stamp, TIME + 5000);
 }
 
 #[test]

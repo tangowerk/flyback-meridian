@@ -137,6 +137,8 @@ pub enum Ask {
     Input,
     /// The disks, for `part`.
     Platters,
+    /// Into the image that `Favour::Alters` has given it.
+    Patch { path: String, from: u64, data: Raw },
     /// Blocks of one of them.
     Platter(u32, BlockDeed),
     /// To the screen and the keys: a message of `flyback_control`. The answer is one, too.
@@ -246,13 +248,13 @@ enums! {
     Ask {
         0 Job(a); 1 List(a); 2 Entry(a); 3 Read { path, from, len }; 4 Write { path, from, data }; 5 MakeFolder(a); 6 Remove(a); 7 Rename(a, b); 8 Replace(a, b); 9 Settle(a); 10 Guest;
         11 Link; 12 Open(a); 13 Stage(a); 14 Turn { line, out, most }; 15 SendTo { line, to, data }; 16 Finish(a); 17 Close(a); 18 Favour(a); 19 Input; 20 Steer(a);
-        21 Platters; 22 Platter(a, b);
+        21 Platters; 22 Platter(a, b); 23 Patch { path, from, data };
     }
     Reply {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a); 13 Platters(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); 8 Weigh(a); 9 Search(a); 10 Page(a); 11 Takes(a, b); }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); 8 Weigh(a); 9 Search(a); 10 Page(a); 11 Takes(a, b); 12 Alters(a, b); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     How { 0 Anew; 1 Held; 2 Perhaps; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }

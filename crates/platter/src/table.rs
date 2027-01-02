@@ -58,7 +58,7 @@ pub struct Table {
     pub extended: Option<(u64, u64)>,
     pub(crate) first: Block,
     pub(crate) rigid: Option<Rigid>,
-    /// See `Medium::is_image`.
+    /// That of an old PC, see `Medium::is_image`.
     pub(crate) is_image: bool,
 }
 
@@ -99,6 +99,8 @@ impl Table {
             return Ok(table);
         }
         table.look();
+        // The image of a stick stays as sticks are.
+        table.is_image &= table.sort == Sort::Mbr && (table.parts.is_empty() || table.parts.iter().any(|p| !p.from.is_multiple_of(ALIGN)));
         Ok(table)
     }
 

@@ -1,4 +1,4 @@
-//! `part screen`: all disks below each other, and what can be done with the one that is chosen.
+//! `part screen`: all disks below each other, with the images that somebody has opened, and what can be done with the one that is chosen.
 
 use super::{about, alter::{Act, alter}, copy::{How, Tell, copy}, place::{Place, Seen, survey}, short, said, show, sort};
 use crate::{
@@ -8,8 +8,7 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::String, vec::Vec};
-use flyback_platter::{check, table::CUT};
-use flyback_storage::format::Kind;
+use flyback_platter::{Sort, change::Form, check, table::CUT};
 use flyback_tty::Key;
 
 #[derive(Clone, Copy)]
@@ -34,8 +33,17 @@ struct App {
     ctx: Ctx,
     board: Board,
     all: Vec<Seen>,
+    /// Files that were opened.
+    images: Vec<String>,
     picks: Vec<At>,
     view: View,
+}
+
+const AMIGA: &str = "An Amiga with Kickstart 1.3 starts from OFS. FFS is faster, and newer ones have it.";
+const PC: &str = "Every DOS reads FAT16, Windows 95 and later FAT32.";
+
+fn table_is_empty(d: &Seen) -> bool {
+    d.table.as_ref().is_ok_and(|t| t.sort == Sort::Empty)
 }
 
 /// How much of it is taken, in letters.
@@ -62,13 +70,17 @@ impl App {
             if gap {
                 rows.push(Row::default());
             }
-            let mut spans = Vec::from([(YELLOW, format!(" {:<7}", d.word)), (BRIGHT, format!("{:>5}  {}", text::size(d.blocks * 512), d.name)), (DIM, format!("  {kind}"))]);
+            let mut spans = Vec::from([(YELLOW, format!(" {:<7}", d.title())), (BRIGHT, format!("{:>5}  {}", text::size(d.blocks * 512), d.name)), (DIM, format!("  {kind}"))]);
             if !d.locked.is_empty() && wide {
                 spans.push((DIM, ", locked".into()));
             }
             row(&mut rows, &mut self.picks, At(i, None), spans);
             for (n, s) in d.spots.iter().enumerate() {
-                let (ink, word) = if s.part.is_some() { (CYAN, s.word.as_str()) } else { (DIM, "-") };
+                let (ink, word) = match &s.part {
+                    Some(p) if d.is_image && p.number > 0 => (CYAN, &s.word[s.word.rfind(':').unwrap_or(0)..]),
+                    Some(_) => (CYAN, if d.is_image { d.title() } else { &s.word }),
+                    None => (DIM, "-"),
+                };
                 let mut spans = Vec::from([(ink, format!("  {word:<6}")), (NORMAL, format!("{:>5}  ", text::size(s.len * 512)))]);
                 if wide {
                     let fill = s.volume.as_ref().and_then(|v| Some((v.bytes.checked_sub(v.free?)?, v.bytes)));
@@ -80,7 +92,7 @@ impl App {
             gap = true;
         }
         if rows.is_empty() {
-            rows.push(Row::new(DIM, " There is no disk here."));
+            rows.push(Row::new(DIM, " There is no disk here. O opens an image."));
         }
         self.view.renew(rows);
     }
@@ -91,12 +103,19 @@ impl App {
         self.view.draw(&mut self.board, 2, height);
         let n = self.all.len();
         self.board.title("Disks", &text::count(n, "disk"));
-        self.board.keys(&[("Enter", "what to do"), ("C", "check"), ("R", "look again"), ("Q", "leave")]);
+        self.board.keys(&[("Enter", "what to do"), ("C", "check"), ("O", "open an image"), ("R", "look again"), ("Q", "leave")]);
         self.board.show();
     }
 
     async fn renew(&mut self) {
         self.all = survey(&self.ctx).await;
+        for name in core::mem::take(&mut self.images) {
+            // One that is gone isn't shown any more.
+            if let Ok(seen) = Seen::image(&self.ctx, &name).await {
+                self.all.push(seen);
+                self.images.push(name);
+            }
+        }
         self.rows();
     }
 
@@ -120,6 +139,9 @@ impl App {
         let Some(At(disk, spot)) = self.view.at.and_then(|i| self.picks.get(i).copied()) else { return Ok(()) };
         let d = &self.all[disk];
         let (disk_word, may) = (d.word.clone(), d.locked.is_empty());
+        let (is_image, sort) = (d.is_image, d.table.as_ref().map_or(Sort::Empty, |t| t.sort));
+        // As in `alter`: then all of it is made new.
+        let is_blank = is_image && may && spot.is_none_or(|n| d.spots[n].part.as_ref().is_some_and(|p| p.number == 0)) && (sort == Sort::None || table_is_empty(d));
         let table = d.table.as_ref().ok();
         let is_cut = table.is_some_and(|t| t.parts.iter().any(|p| p.kind == CUT));
         let (may_divide, whole) = (may && table.is_some_and(|t| t.may_change().is_ok()), spot.is_none());
@@ -128,16 +150,19 @@ impl App {
         let number = place.and_then(|s| s.part.as_ref()).map(|p| p.number);
         let gap = place.filter(|s| s.part.is_none()).map(|s| (s.from, s.len));
         let is_known = place.is_some_and(|s| s.volume.as_ref().is_some_and(|v| v.shape.is_some()));
+        let has_name = is_known || is_image && place.is_some_and(|s| s.volume.as_ref().is_some_and(|v| v.kind.starts_with("Amiga ")));
         let can_size = place.is_some_and(|s| s.volume.as_ref().is_some_and(|v| matches!(v.kind, "FAT32" | "exFAT")));
         let now = place.map_or(0, |s| s.len);
-        let of_table = may_divide && number.is_some_and(|n| (1..=4).contains(&n));
+        let of_table = may_divide && number.is_some_and(|n| n > 0 && (n <= 4 || sort == Sort::Rigid));
         let all = [
             (gap.is_none(), What::Show, "Show all of it"),
             (is_known, What::Check, "Check it"),
             (gap.is_none() && !is_cut, What::Save, "Copy it into a file"),
-            (gap.is_none() && may && !is_cut && (whole || of_table), What::Write, "Write a copy to it"),
+            (gap.is_none() && may && !is_cut && !is_image && (whole || of_table), What::Write, "Write a copy to it"),
             (gap.is_some() && may_divide, What::Add, "Make a partition here"),
-            (is_known && may, What::Name, "Another name"),
+            (is_blank && sort == Sort::Empty, What::Add, "Make a partition on it"),
+            (is_blank, What::Format, "Make all of it new"),
+            (has_name && may, What::Name, "Another name"),
             (of_table && can_size, What::Size, "Another size"),
             (of_table, What::Format, "Format it"),
             (of_table, What::Remove, "Remove it"),
@@ -151,6 +176,7 @@ impl App {
         let names: Vec<&str> = all.iter().map(|a| a.1).collect();
         let title = if gap.is_some() { format!("Free, {}", text::size(now * 512)) } else { word.clone() };
         let Some(i) = self.board.choose(&title, &why, &names).await else { return Ok(()) };
+        let now = if is_blank { d.blocks } else { now };
         let size = || text::size(now * 512);
         let act = match all[i].0 {
             What::Show => {
@@ -168,14 +194,14 @@ impl App {
                 return self.copy(&from, &word).await;
             }
             What::Add => {
-                let Some((kind, name)) = self.fresh("New partition").await else { return Ok(()) };
+                let Some((form, name)) = self.fresh("New partition", is_image, sort).await else { return Ok(()) };
                 let Some(size) = self.board.ask("How large:", &size(), false).await else { return Ok(()) };
                 let whole = size == text::size(now * 512);
-                Act::Add { kind, name, size: (!whole).then_some(size), from: gap.map(|g| g.0) }
+                Act::Add { form: Some(form), name, size: (!whole).then_some(size), from: gap.map(|g| g.0) }
             }
             What::Format => {
-                let Some((kind, name)) = self.fresh("Format").await else { return Ok(()) };
-                Act::Format { kind, name }
+                let Some((form, name)) = self.fresh("Format", is_image, sort).await else { return Ok(()) };
+                Act::Format { form: Some(form), name }
             }
             What::Name => {
                 let Some(name) = self.board.ask("Its new name:", "", false).await else { return Ok(()) };
@@ -214,10 +240,39 @@ impl App {
     }
 
     /// What is to be in a new one, and its name.
-    async fn fresh(&mut self, title: &str) -> Option<(Kind, String)> {
-        let i = self.board.choose(title, "FAT32 is read by everything, with files of up to 4 GB. exFAT takes larger ones.", &["FAT32", "exFAT"]).await?;
+    async fn fresh(&mut self, title: &str, is_image: bool, sort: Sort) -> Option<(Form, String)> {
+        let forms: &[Form] = match sort {
+            _ if !is_image => &[Form::Fat32, Form::Exfat],
+            Sort::Rigid => &[Form::Ofs, Form::Ffs],
+            Sort::Mbr => &[Form::Fat16, Form::Fat32],
+            _ => &[Form::Ofs, Form::Ffs, Form::Fat16, Form::Fat32],
+        };
+        let words = match sort {
+            _ if !is_image => "FAT32 is read by everything, with files of up to 4 GB. exFAT takes larger ones.",
+            Sort::Rigid => AMIGA,
+            Sort::Mbr => PC,
+            _ => &format!("{AMIGA} {PC}"),
+        };
+        let names: Vec<&str> = forms.iter().map(|f| f.name()).collect();
+        let i = self.board.choose(title, words, &names).await?;
         let name = self.board.ask("Its name:", "", false).await?;
-        Some((if i == 0 { Kind::Fat32 } else { Kind::Exfat }, name))
+        Some((forms[i], name))
+    }
+
+    async fn open(&mut self) -> Res<()> {
+        let Some(name) = self.board.ask("Which image:", "", false).await else { return Ok(()) };
+        self.show(&name).await
+    }
+
+    /// The cursor goes there.
+    async fn show(&mut self, name: &str) -> Res<()> {
+        let word = Seen::image(&self.ctx, name).await?.word;
+        if !self.images.contains(&word) {
+            self.images.push(word.clone());
+        }
+        self.renew().await;
+        self.view.at = self.picks.iter().position(|p| p.1.is_none() && self.all[p.0].word == word).or(self.view.at);
+        Ok(())
     }
 
     /// A text to read, until somebody has enough of it.
@@ -261,6 +316,7 @@ impl App {
             Hand::Key(Key::Char('q' | 'Q') | Key::F(10), _) => return Ok(false),
             hand if is_escape(hand) => return Ok(false),
             Hand::Key(Key::Char('r' | 'R'), _) => self.renew().await,
+            Hand::Key(Key::Char('o' | 'O'), _) => self.open().await?,
             Hand::Key(Key::Enter, _) => {
                 self.act().await?;
             }
@@ -282,8 +338,12 @@ impl App {
         Ok(true)
     }
 
-    async fn run(&mut self) {
+    async fn run(&mut self, image: Option<&str>) {
         self.renew().await;
+        if let Some(name) = image && let Err(why) = self.show(name).await {
+            self.draw();
+            self.board.tell(&why).await;
+        }
         loop {
             self.draw();
             let hand = self.board.wait().await;
@@ -299,10 +359,10 @@ impl App {
     }
 }
 
-pub async fn screen(ctx: &Ctx) -> Res<()> {
+pub async fn screen(ctx: &Ctx, image: Option<&str>) -> Res<()> {
     let board = Board::open_between(ctx, "part")?;
-    let mut app = App { ctx: ctx.clone(), board, all: Vec::new(), picks: Vec::new(), view: View::default() };
-    app.run().await;
+    let mut app = App { ctx: ctx.clone(), board, all: Vec::new(), images: Vec::new(), picks: Vec::new(), view: View::default() };
+    app.run(image).await;
     app.board.leave();
     Ok(())
 }

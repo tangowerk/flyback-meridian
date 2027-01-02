@@ -20,6 +20,7 @@ flyback-tune = { path = "../tune", features = ["make"] }
 
 [dev-dependencies]
 flyback-package = { path = "../app" }
+flyback-platter = { path = "../platter" }
 flyback-heap = { path = "../heap" }
 flyback-process = { path = "../process" }
 flyback-proto = { path = "../proto" }

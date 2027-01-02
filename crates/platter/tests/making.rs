@@ -181,7 +181,7 @@ fn disks_of_a_pc() {
     }
     keep(&d, "dos-two.img");
     assert!(add(&d, 0, None, &new(Form::Ofs, "x")).unwrap_err().contains("a PC's"));
-    assert!(new(Form::Fat16, "x").fits(&d, 63, 1000).is_err());
+    assert!(new(Form::Fat16, "x").fits(&t, 63, 1000).is_err());
 }
 
 /// The screen of our PC after a while, started from this image.

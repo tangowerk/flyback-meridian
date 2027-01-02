@@ -54,6 +54,8 @@ pub enum Favour {
     Page(String),
     /// A disk is to be changed, with words that say how. The shell asks a person, twice, and then its blocks may be written until it is given back.
     Takes(u32, String),
+    /// The same with an image, a file: once, and not at all as long as nothing is on it.
+    Alters(String, String),
     /// Whether what a command is for is there. Otherwise: what is called like it.
     Check(String),
 }

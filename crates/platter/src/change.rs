@@ -87,10 +87,10 @@ impl From<&New> for New {
 
 impl New {
     /// What the table calls it.
-    fn kind(&self, m: &impl Medium, from: u64, len: u64) -> u8 {
+    fn kind(&self, table: &Table, from: u64, len: u64) -> u8 {
         match self.form {
             Form::Fat16 => dos::kind16(from, len),
-            Form::Fat32 => if m.is_image() && dos::is_near(from + len) { 0x0B } else { 0x0C },
+            Form::Fat32 => if table.is_image && dos::is_near(from + len) { 0x0B } else { 0x0C },
             Form::Exfat => 0x07,
             Form::Ofs | Form::Ffs => 0,
         }
@@ -101,7 +101,7 @@ impl New {
     }
 
     /// Blocks that have to be empty, and what is written then. Not for an Amiga.
-    fn blocks(&self, m: &impl Medium, from: u64, len: u64) -> Res<(u32, Vec<(u32, Vec<u8>)>)> {
+    fn blocks(&self, table: &Table, from: u64, len: u64) -> Res<(u32, Vec<(u32, Vec<u8>)>)> {
         let (Ok(from), Ok(len)) = (u32::try_from(from), u32::try_from(len)) else { return Err("an MBR only knows the first 2 TB".into()) };
         let kind = match self.form {
             Form::Fat16 => return dos::fat16(from, len, &self.label, self.serial),
@@ -109,7 +109,7 @@ impl New {
             _ => Kind::Fat32,
         };
         let mut fresh = format::fresh(from, len, &Plan { kind, system: false, label: self.label.clone(), serial: self.serial })?;
-        if kind == Kind::Fat32 && m.is_image() {
+        if kind == Kind::Fat32 && table.is_image {
             // Both copies of its first block say how the BIOS counts.
             fresh.blocks.iter_mut().filter(|b| b.0 == 0 || b.0 == 6).for_each(|b| put(&mut b.1, 24, &dos::COUNTS));
         }
@@ -117,8 +117,8 @@ impl New {
     }
 
     /// Whether it can have this place.
-    pub fn fits(&self, m: &impl Medium, from: u64, len: u64) -> Res<()> {
-        if self.form.is_amiga() { amiga::fits(len) } else { self.blocks(m, from, len).map(drop) }
+    pub fn fits(&self, table: &Table, from: u64, len: u64) -> Res<()> {
+        if self.form.is_amiga() { amiga::fits(len) } else { self.blocks(table, from, len).map(drop) }
     }
 }
 
@@ -148,18 +148,18 @@ pub async fn add(m: &impl Medium, place: (u64, u64), new: impl Into<New>, step: 
     }
     let number = table.free().ok_or("its table has room for four partitions, and there are four")?;
     // In an image a PC starts from the first one.
-    let starts = m.is_image() && !table.parts.iter().any(|p| p.starts);
-    let new = Part { number, from, len, kind: what.kind(m, from, len), starts, ..Part::default() };
+    let starts = table.is_image && !table.parts.iter().any(|p| p.starts);
+    let new = Part { number, from, len, kind: what.kind(&table, from, len), starts, ..Part::default() };
     let with = table.with(number, Some(&new))?;
-    fill(m, &new, &what, step).await?;
+    fill(m, &table, &new, &what, step).await?;
     m.write(0, with.to_vec()).await?;
     m.store().await?;
     Ok(number)
 }
 
 /// The file system itself, all of it stored.
-async fn fill(m: &impl Medium, part: &Part, new: &New, step: Step<'_>) -> Res<()> {
-    let (head, blocks) = new.blocks(m, part.from, part.len)?;
+async fn fill(m: &impl Medium, table: &Table, part: &Part, new: &New, step: Step<'_>) -> Res<()> {
+    let (head, blocks) = new.blocks(table, part.from, part.len)?;
     let all = head as u64;
     zeros(m, part.from, all, step, all).await?;
     for (at, data) in blocks {
@@ -195,13 +195,13 @@ pub async fn format(m: &impl Medium, number: u32, new: impl Into<New>, step: Ste
         rigid.say(m, number, what.dos_kind()).await?;
         return amiga::fresh(m, old.from, old.len, what.dos_kind(), &what.label, what.now, step).await;
     }
-    let new = Part { kind: what.kind(m, old.from, old.len), ..old };
+    let new = Part { kind: what.kind(&table, old.from, old.len), ..old };
     let with = table.with(number, Some(&new))?;
     // Whether it is large enough has to be known before.
-    what.fits(m, new.from, new.len)?;
+    what.fits(&table, new.from, new.len)?;
     m.write(0, table.with(number, None)?.to_vec()).await?;
     m.store().await?;
-    fill(m, &new, &what, step).await?;
+    fill(m, &table, &new, &what, step).await?;
     m.write(0, with.to_vec()).await?;
     m.store().await
 }

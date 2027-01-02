@@ -66,8 +66,41 @@ const FIRST: Settings = [0, 0, 1, 0, 0];
 
 /// Something that would be destroyed here isn't touched.
 fn not_usable(first: &[u8]) -> Option<&'static str> {
-    let table = first.chunks(hard::SECTOR).take(16).any(|s| s.starts_with(b"RDSK"));
-    table.then_some("has a table of partitions, only images of a single one can be used")
+    partition(first, u64::MAX).err()
+}
+
+/// Where the Amiga's disk is in an image that begins like this, and its length, in bytes: all of it, or the partition from which it starts. The controller's ROM
+/// knows only one, with blocks as `driver.py` says.
+fn partition(first: &[u8], size: u64) -> Result<(u64, u64), &'static str> {
+    const TABLE: u64 = 16;
+    let block = |at: u64| first.get(usize::try_from(at).ok()?.checked_mul(hard::SECTOR)?..)?.get(..hard::SECTOR);
+    let Some(table) = (0..TABLE).filter_map(block).find(|b| b.starts_with(b"RDSK")) else { return Ok((0, size)) };
+    let long = |b: &[u8], i: usize| b.get(i * 4..i * 4 + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let (mut next, mut found) = (long(table, 7), None);
+    // A list that leads back to itself ends, too.
+    for _ in 0..32 {
+        let Some(b) = block(next as u64).filter(|b| b.starts_with(b"PART")) else { break };
+        let starts = long(b, 5) & 1 != 0;
+        if starts || found.is_none() {
+            found = Some(b);
+        }
+        if starts {
+            break;
+        }
+        next = long(b, 4);
+    }
+    let b = found.ok_or("has a table without partitions")?;
+    if b[192..195] != *b"DOS" {
+        return Err("has a file system that its Kickstart doesn't know");
+    }
+    let (cylinder, low, high) = (long(b, 35) as u64 * long(b, 37) as u64, long(b, 41) as u64, long(b, 42) as u64);
+    let blocks = (high + 1).saturating_sub(low).saturating_mul(cylinder);
+    let usual = long(b, 33) == 128 && long(b, 36) == 1 && long(b, 38) == 2 && blocks.is_multiple_of(32);
+    if !usual {
+        return Err("has a partition whose blocks aren't the usual ones");
+    }
+    let (from, len) = (low.saturating_mul(cylinder).saturating_mul(512), blocks.saturating_mul(512));
+    if blocks == 0 || from.checked_add(len).is_none_or(|end| end > size) { Err("has a partition that is larger than it is") } else { Ok((from, len)) }
 }
 
 fn config(s: &Settings) -> Config {
@@ -121,6 +154,8 @@ pub struct Amiga {
     way: [i32; 2],
     counters: [u8; 2],
     hard: Option<Box<hard::Image>>,
+    /// Where the machine's disk begins in it, as soon as that is known.
+    start: Option<u64>,
     /// Just switched on, without its hard disk: for one that can't go on with a state.
     fresh: Option<Arc<Amiga>>,
     /// That was so.
@@ -205,6 +240,7 @@ impl Amiga {
             way: [0; 2],
             counters: [0; 2],
             hard: None,
+            start: None,
             fresh: None,
             anew: None,
             now: 0,
@@ -310,13 +346,37 @@ impl Amiga {
         (0..2).for_each(|drive| self.put_in(drive));
     }
 
-    /// The beginning of the hard disk is here: the machine can be switched on.
-    fn begin(&mut self) {
-        let Some(image) = &self.hard else { return };
-        self.core.board.hard = image.size.filter(|_| image.broken.is_none()).map(|size| Box::new(Controller::new(size)));
-        if image.first().is_some_and(|first| first.starts_with(b"DOS")) {
+    /// Looks where the disk is in its image. False: nobody knows yet.
+    fn find_start(&mut self) -> bool {
+        let Some(image) = self.hard.as_mut().filter(|_| self.start.is_none()) else { return true };
+        let size = image.size.unwrap_or(0);
+        if let Some(first) = image.beginning() {
+            self.start = Some(partition(first, size).map_or(0, |p| p.0));
+        }
+        self.start.is_some() || image.broken.is_some()
+    }
+
+    /// The beginning of the hard disk is here: the machine can be switched on. False: more of it is needed for that.
+    fn begin(&mut self) -> bool {
+        let Some(image) = &mut self.hard else { return true };
+        let size = image.size.unwrap_or(0);
+        let (from, len) = image.first().and_then(|first| partition(first, size).ok()).unwrap_or((0, size));
+        let controller = Controller::new(len);
+        let mut has_system = false;
+        if image.broken.is_none() {
+            let mut sector = |at: u64| image.serve(hard::Asked::Read { from: from + at * 512, len: 512 });
+            let Some(first) = sector(0) else { return false };
+            if first.is_ok_and(|b| b.starts_with(b"DOS")) {
+                // In the middle. As long as no file is there nothing can start from it, and the disk with the system stays in the drive.
+                let Some(root) = sector((controller.sectors as u64 + 1) / 2) else { return false };
+                has_system = !root.is_ok_and(|b| b[..4] == [0, 0, 0, 2] && b[24..312].iter().all(|b| *b == 0));
+            }
+        }
+        if has_system {
             (0..2).for_each(|drive| self.take_out(drive));
         }
+        self.core.board.hard = self.hard.as_ref().is_some_and(|i| i.broken.is_none()).then(|| Box::new(controller));
+        true
     }
 
     /// One picture, or what of it can be done. False: it isn't complete, the hard disk is needed.
@@ -333,7 +393,12 @@ impl Amiga {
             if !image.is_ready() {
                 return false;
             }
-            self.begin();
+            if !self.begin() {
+                return false;
+            }
+        }
+        if !self.find_start() {
+            return false;
         }
         if !self.halfway {
             self.take_input(input);
@@ -351,9 +416,10 @@ impl Amiga {
         self.halfway = true;
         loop {
             if let Some(asked) = self.core.board.asked() {
+                let start = self.start.unwrap_or(0);
                 let Some(answer) = self.hard.as_mut().and_then(|image| image.serve(match &asked {
-                    Asked::Read { from, len } => hard::Asked::Read { from: *from, len: *len },
-                    Asked::Write { from, data } => hard::Asked::Write { from: *from, data },
+                    Asked::Read { from, len } => hard::Asked::Read { from: start + from, len: *len },
+                    Asked::Write { from, data } => hard::Asked::Write { from: start + from, data },
                 })) else { return false };
                 self.core.board.answer(answer.as_deref().ok());
                 self.started = START;

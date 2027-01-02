@@ -63,10 +63,10 @@ pub async fn part(ctx: &Ctx, flags: Flags, words: Vec<crate::parse::Word>) -> Re
             Ok(say_all(fit::hanging(ctx, done, 0)))
         }
         ("add" | "format" | "remove" | "finish", [disk]) | ("name" | "resize", [disk, _]) | ("resize", [disk]) => {
-            let (kind, name) = (alter::kind(value('t')), || String::from(value('n').unwrap_or("FLYBACK")));
+            let (form, name) = (value('t').map(alter::form).transpose(), || String::from(value('n').unwrap_or("FLYBACK")));
             let act = match verb {
-                "add" => Act::Add { kind: kind?, name: name(), size: value('s').map(String::from), from: None },
-                "format" => Act::Format { kind: kind?, name: name() },
+                "add" => Act::Add { form: form?, name: name(), size: value('s').map(String::from), from: None },
+                "format" => Act::Format { form: form?, name: name() },
                 "remove" => Act::Remove,
                 "finish" => Act::Finish,
                 "name" => Act::Name(rest[1].into()),
@@ -78,7 +78,7 @@ pub async fn part(ctx: &Ctx, flags: Flags, words: Vec<crate::parse::Word>) -> Re
         ("add" | "finish", _) => Err(format!("{verb}: which disk? part alone shows them. {}", how_to("part"))),
         ("format" | "remove" | "name" | "resize", _) => Err(format!("{verb}: which partition, like 1:2? part alone shows them. {}", how_to("part"))),
         ("copy", _) => Err(format!("copy what, and where to? part copy 1 /net/nas/stick.img.gz. {}", how_to("part"))),
-        ("screen", []) => screen::screen(ctx).await.map(|()| none()),
+        ("screen", [] | [_]) => screen::screen(ctx, rest.first().copied()).await.map(|()| none()),
         ("show" | "check", _) => Err(format!("{verb} what? part alone shows what there is: a disk is 1, its first partition 1:1. {}", how_to("part"))),
         _ => Err(format!("too many words. {}", how_to("part"))),
     }
@@ -123,6 +123,7 @@ fn sort(s: Sort) -> &'static str {
         Sort::None => "no table",
         Sort::Mbr => "MBR",
         Sort::Gpt => "GPT",
+        Sort::Rigid => "RDB",
         Sort::Empty => "empty",
     }
 }
@@ -185,7 +186,7 @@ async fn show(ctx: &Ctx, what: &str) -> Res<Vec<String>> {
     };
     let places = |from: u64, len: u64| row("blocks", format!("{from} to {}", (from + len).saturating_sub(1)));
     // Images of other computers have tables of their own.
-    if place.is_image() && place.part.is_none() {
+    if place.is_image() && place.table.sort != Sort::Rigid && place.part.as_ref().is_none_or(|p| p.number == 0) {
         let found = image::look(&place.source, place.bytes).await.map_err(|why| format!("{}: {why}", place.name))?;
         if copy::is_packed(&place.name) {
             lines.extend(row("image", format!("{}, {}", place.name, whole(place.bytes))));

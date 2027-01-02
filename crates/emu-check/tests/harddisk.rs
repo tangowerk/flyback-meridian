@@ -266,13 +266,9 @@ fn it_stands_still_without_sound() {
 
 #[test]
 fn what_cannot_be_used_is_told() {
-    let table = {
-        let mut card = Card::new(&[0]);
-        card.image[2 * SECTOR..][..4].copy_from_slice(b"RDSK");
-        card
-    };
+    let table = Card { image: divided(false), ..Card::new(&[0]) };
     let small = Card { image: vec![0; 1000], ..Card::new(&[0]) };
-    for (mut card, why) in [(table, "partitions"), (small, "too small")] {
+    for (mut card, why) in [(table, "without partitions"), (small, "too small")] {
         let before = card.image.clone();
         let mut e = start();
         for _ in 0..200 {
@@ -295,6 +291,87 @@ fn what_cannot_be_used_is_told() {
         }
         assert!(matches!(e.progress(), Progress::Failed(text) if text.contains("no card")), "{after}: {:?}", e.progress());
         assert!(register(&mut e, "cpu/d3") != 0, "{after}");
+    }
+}
+
+/// As `part` makes it: a table, and three partitions if it is to have some. The second is as large as the disk of the program.
+fn divided(has_parts: bool) -> Vec<u8> {
+    use flyback_platter::{Medium, Res, Table, change::{self, Form, New}};
+    struct File(std::cell::RefCell<Vec<u8>>);
+    impl Medium for File {
+        fn blocks(&self) -> u64 {
+            (self.0.borrow().len() / SECTOR) as u64
+        }
+        async fn read(&self, at: u64, count: u32) -> Res<Vec<u8>> {
+            Ok(self.0.borrow()[at as usize * SECTOR..][..count as usize * SECTOR].to_vec())
+        }
+        async fn write(&self, at: u64, data: Vec<u8>) -> Res<()> {
+            self.0.borrow_mut()[at as usize * SECTOR..][..data.len()].copy_from_slice(&data);
+            Ok(())
+        }
+        async fn store(&self) -> Res<()> {
+            Ok(())
+        }
+    }
+    let file = File(vec![0; 20_000 * SECTOR].into());
+    let work = async {
+        Table::blank(&file, true, 0)?.store(&file).await?;
+        for (form, label, len) in [(Form::Ffs, "First", 1024), (Form::Ofs, "Work", 8384), (Form::Ofs, "Rest", 4096)].into_iter().filter(|_| has_parts) {
+            let gap = Table::of(&file).await?.gaps()[0];
+            change::add(&file, (gap.0, len), &New { form, label: label.into(), serial: 0, now: 0 }, &mut |_, _| ()).await?;
+        }
+        Res::Ok(())
+    };
+    let mut work = std::pin::pin!(work);
+    let Poll::Ready(done) = work.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) else { panic!("it waits") };
+    done.unwrap();
+    file.0.take()
+}
+
+/// The machine has the partition from which it starts, and nothing else of the image is touched. Also after a state.
+#[test]
+fn a_partition_is_its_disk() {
+    let mut image = divided(true);
+    // The one in the middle starts, not the first.
+    let of_block = |image: &mut Vec<u8>, at: usize, starts: u8| {
+        let b = &mut image[at * SECTOR..][..SECTOR];
+        assert_eq!(b[..4], *b"PART");
+        b[23] = starts;
+    };
+    of_block(&mut image, 1, 0);
+    of_block(&mut image, 2, 1);
+    let from = (128 + 1024) * SECTOR;
+    let mut wanted = image.clone();
+    let sum = after_hard_disk_user(&mut wanted[from..][..8384 * SECTOR]);
+    let mut card = Card { image, ..Card::new(&[0, 3, 1]) };
+    let mut e = start();
+    let mut seen = Vec::new();
+    for i in 0..300 {
+        e.run_frame(&Input::default(), &mut Vec::new());
+        card.step(&mut e);
+        if i == 250 {
+            seen = e.save_state();
+        }
+    }
+    e.load_state(&seen).unwrap();
+    assert_eq!(finish(&mut e, &mut card).0, sum);
+    assert!(card.image == wanted && e.disk(0) == Some(0));
+}
+
+/// A disk with the system stays in the drive as long as nothing is on the hard disk.
+#[test]
+fn what_starts() {
+    for (has_file, drive) in [(false, Some(0)), (true, None)] {
+        let mut image = divided(true);
+        // An entry of its root folder.
+        image[(128 + (1024 + 1) / 2) * SECTOR + 30] = has_file as u8;
+        let mut card = Card { image, ..Card::new(&[0]) };
+        let mut e = start();
+        for _ in 0..50 {
+            e.run_frame(&Input::default(), &mut Vec::new());
+            card.step(&mut e);
+        }
+        assert_eq!(e.disk(0), drive);
     }
 }
 

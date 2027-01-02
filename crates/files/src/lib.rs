@@ -265,6 +265,7 @@ impl<D: Device + 'static> Files<D> {
     }
 
     /// Into a file that is there, whose length stays: a hard disk. Block by block in its place: a power cut leaves some old, some new.
+    /// The time of the file stays, by which a state of a machine knows it. Nothing (`data`) gives it another one: whoever knew it doesn't any more.
     pub fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Patch(p, f, d) if p == path && *f == from && **d == *data), || Request::Patch(path.into(), from, data.into()))
     }

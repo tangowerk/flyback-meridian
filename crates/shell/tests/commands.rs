@@ -1042,7 +1042,7 @@ fn empty_disks() {
         assert_eq!(d.run(line), says);
     }
     assert!(d.world.data("/home/Work.HDF") == "\0".repeat(2 << 20) && d.world.data("/home/b.hdf").len() == 585 * 512);
-    for line in ["mkdisk c.hdf", "mkdisk -s 200k c.hdf", "mkdisk -s 3000M c.hdf", "mkdisk -n Work c.hdf", "mkdisk c.txt", "mkdisk", "mkdisk -s 1M c.hdf x"] {
+    for line in ["mkdisk c.hdf", "mkdisk -s 200k c.hdf", "mkdisk -s 3000M c.hdf", "mkdisk -n Work c.hdf", "mkdisk -t ofs -s 1M c.hdf", "mkdisk -t ofs a.adf", "mkdisk c.txt", "mkdisk", "mkdisk -s 1M c.hdf x"] {
         assert!(d.run(line).starts_with("mkdisk: "), "{line}");
     }
     // Ctrl+C takes away what there is of it.

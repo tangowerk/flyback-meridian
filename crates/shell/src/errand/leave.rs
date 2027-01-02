@@ -415,6 +415,7 @@ impl Leave {
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             // They come from a stranger: what only looks like a line never gets there.
             ("part", Favour::Takes(..)) => true,
+            ("part", Favour::Alters(path, _)) => self.may_touch(path) && !is_beams(path) && !reach::is_short(path),
             ("ask", Favour::See(line) | Favour::Check(line) | Favour::Weigh(line)) => crate::ask::is_line(line),
             ("ask", Favour::Search(words) | Favour::Page(words)) => self.searches && crate::ask::is_query(words),
             ("ask", Favour::Offer(plan)) => plan.lines.len() <= crate::ask::MOST_OFFERED && plan.lines.iter().all(|l| crate::ask::is_line(l)) && plan.file.as_ref().is_none_or(|(path, text)| crate::ask::is_file(path, text)),

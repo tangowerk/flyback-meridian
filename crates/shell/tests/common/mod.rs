@@ -81,6 +81,9 @@ pub struct Fake {
     pub disks: Option<Disks>,
     /// Disks with all their blocks, and whether somebody has one for himself.
     pub platters: Vec<(Platter, Vec<u8>, bool)>,
+    /// The file that a game has open, and where somebody has written into files.
+    pub in_game: Option<String>,
+    pub patched: Vec<(String, u64)>,
     pub options: Vec<Choice>,
     pub for_all: Vec<Choice>,
     pub machines: (Vec<&'static str>, Option<usize>),
@@ -446,6 +449,8 @@ impl Fake {
             door: Door { ready: true, address: Some("192.0.2.17".into()), name: "beam".into(), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
             platters: Vec::new(),
+            in_game: None,
+            patched: Vec::new(),
             options: Vec::new(),
             for_all: Vec::new(),
             machines: (Vec::new(), None),
@@ -771,6 +776,17 @@ impl World for Fake {
             return Poll::Ready(Err(Fault::NotEmpty));
         }
         self.nodes.remove(&key(path));
+        Poll::Ready(Ok(()))
+    }
+
+    fn patch(&mut self, path: &str, from: u64, new: &[u8]) -> Answer<()> {
+        slowly!(self, "patch {path} {from} {}", new.len());
+        if self.in_game.as_deref() == Some(path) {
+            return Poll::Ready(Err(Fault::Other("a game has it open: end that first".into())));
+        }
+        self.patched.push((path.into(), from));
+        let node = self.nodes.get_mut(&key(path)).ok_or(Fault::NotFound)?;
+        node.data.get_mut(from as usize..from as usize + new.len()).ok_or(Fault::Full)?.copy_from_slice(new);
         Poll::Ready(Ok(()))
     }
 

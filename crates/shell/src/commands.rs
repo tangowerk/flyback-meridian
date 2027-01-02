@@ -2173,16 +2173,22 @@ async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
     args.at_most(1)?;
     let Some(file) = args.words.first() else { return Err(format!("mkdisk: which name? {}", args.usage())) };
     let (to, name, size) = (ctx.whole(&file.text), args.value('n').map(String::from), args.value('s'));
+    // A hard disk: what `part` does with it then.
+    let mut formats: Option<table::Flags> = None;
     // The whole of it, or only its size: then it is full of zeros.
     let (size, mut data) = if [".hdf", ".img"].iter().any(|e| to.to_lowercase().ends_with(e)) {
-        if name.is_some() {
-            return Err(format!("mkdisk: {} gets its name where it is formatted", path::name(&to)));
+        if name.is_none() && args.has('t') {
+            return Err(format!("mkdisk: which name, as it gets a file system? {}", args.usage()));
         }
+        formats = name.map(|name| {
+            let form = args.value('t').map(|t| ('t', String::from(t)));
+            form.into_iter().chain([('n', name)]).collect()
+        });
         let size = size.and_then(disk_size).ok_or_else(|| format!("mkdisk: how large, -s 256k to 2000M? {}", args.usage()))?;
         (size, Vec::new())
     } else {
-        if size.is_some() {
-            return Err(format!("mkdisk: {} has one size only", path::name(&to)));
+        if size.is_some() || args.has('t') {
+            return Err(format!("mkdisk: {} has one {} only", path::name(&to), if size.is_some() { "size" } else { "file system" }));
         }
         let p = to.clone();
         let data = ctx.now(move |w| w.blank_disk(&p, name.as_deref())).await.ok_or_else(|| format!("mkdisk: d64, adf, hdf or img? {}", args.usage()))?;
@@ -2217,6 +2223,14 @@ async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
         writer.give_up().await;
     }
     result.map_err(|f| says(&to, &f))?;
+    if let Some(flags) = formats {
+        let words = ["format", &to].map(|w| Word { text: w.into(), quoted: true });
+        let said = Box::pin(crate::errand::here::run(ctx, "part", flags, words.into(), None)).await;
+        if said.is_err() {
+            _ = ctx.world(move |w| w.remove(&to)).await;
+        }
+        return said;
+    }
     Ok(if ctx.sure { none() } else { say(format!("{}, {}", path::name(&to), text::size(size))) })
 }
 

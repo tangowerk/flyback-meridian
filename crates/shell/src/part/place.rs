@@ -1,6 +1,6 @@
 //! How people name a disk, a partition or an image, and how its blocks are read and written.
 
-use crate::{path, work::{Ctx, Res}};
+use crate::{errand::{self, Favour}, path, work::{Ctx, Res}};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use flyback_home::{BlockDeed, Platter};
 use flyback_platter::{Areas, Medium, Part, Sort, Table, Volume, volume::volume};
@@ -19,15 +19,16 @@ pub struct Source {
     pub ctx: Ctx,
     kind: Kind,
     blocks: u64,
+    bytes: u64,
 }
 
 impl Source {
     pub fn disk(ctx: &Ctx, d: &Platter) -> Self {
-        Self { ctx: ctx.clone(), kind: Kind::Disk(d.number), blocks: d.blocks }
+        Self { ctx: ctx.clone(), kind: Kind::Disk(d.number), blocks: d.blocks, bytes: d.blocks * 512 }
     }
 
     async fn deed(&self, deed: BlockDeed) -> Res<Vec<u8>> {
-        let Kind::Disk(number) = self.kind else { return Err("an image is only read here".into()) };
+        let Kind::Disk(number) = self.kind else { return Err("that is for disks".into()) };
         self.ctx.world(move |w| w.platter(number, &deed)).await.map_err(|why| why.to_string())
     }
 
@@ -37,13 +38,37 @@ impl Source {
 
     /// It is somebody else's again, and what is on it is looked at anew.
     pub async fn give_back(&self) -> Res<()> {
-        self.deed(BlockDeed::GiveBack).await.map(drop)
+        match &self.kind {
+            Kind::Disk(_) => self.deed(BlockDeed::GiveBack).await.map(drop),
+            Kind::Image(path) => {
+                self.store().await?;
+                self.patch(path, 0, Vec::new()).await
+            }
+        }
+    }
+
+    async fn patch(&self, path: &str, from: u64, data: Vec<u8>) -> Res<()> {
+        let path = String::from(path);
+        self.ctx.world(move |w| w.patch(&path, from, &data)).await.map_err(|why| why.to_string())
+    }
+
+    /// Asks the person, and then it may be written.
+    pub async fn ask(&self, what: String) -> Res<()> {
+        let favour = match &self.kind {
+            Kind::Disk(number) => Favour::Takes(*number, what),
+            Kind::Image(path) => Favour::Alters(path.clone(), what),
+        };
+        errand::favour(&self.ctx, favour).await
     }
 }
 
 impl Medium for Source {
     fn blocks(&self) -> u64 {
         self.blocks
+    }
+
+    fn is_image(&self) -> bool {
+        matches!(self.kind, Kind::Image(_))
     }
 
     async fn read(&self, at: u64, count: u32) -> Res<Vec<u8>> {
@@ -64,11 +89,21 @@ impl Medium for Source {
     }
 
     async fn write(&self, at: u64, data: Vec<u8>) -> Res<()> {
-        self.deed(BlockDeed::Write { at, data }).await.map(drop)
+        /// So much at once goes into a file: a game beside it has the card in between.
+        const PIECE: usize = 16 << 10;
+        let Kind::Image(path) = &self.kind else { return self.deed(BlockDeed::Write { at, data }).await.map(drop) };
+        // Some end in the middle of a block.
+        let left = self.bytes.saturating_sub(at * 512).min(data.len() as u64) as usize;
+        for (piece, i) in data[..left].chunks(PIECE).zip(0..) {
+            self.patch(path, at * 512 + i * PIECE as u64, piece.to_vec()).await?;
+        }
+        Ok(())
     }
 
     async fn store(&self) -> Res<()> {
-        self.deed(BlockDeed::Store).await.map(drop)
+        let Kind::Image(path) = &self.kind else { return self.deed(BlockDeed::Store).await.map(drop) };
+        let path = path.clone();
+        self.ctx.world(move |w| w.settle(&path)).await.map_err(|why| why.to_string())
     }
 }
 
@@ -119,6 +154,11 @@ impl Place {
         if let Kind::Disk(n) = self.source.kind { n } else { 0 }
     }
 
+    /// The image is for an Amiga, whose disks are called like this.
+    pub fn is_amiga(&self) -> bool {
+        self.table.sort == Sort::Rigid || self.name.to_ascii_lowercase().ends_with(".hdf")
+    }
+
     /// What of it is used. `all`: each block counts.
     pub async fn areas(&self, all: bool) -> Res<Areas> {
         let part = self.part.as_ref().filter(|p| p.number > 0);
@@ -164,11 +204,11 @@ impl Place {
             return Err(wrong("that is a folder, and no image of a disk".into()));
         }
         let size = found.entry.size;
-        let source = Source { ctx: ctx.clone(), kind: Kind::Image(found.path.clone()), blocks: size.div_ceil(512) };
+        let source = Source { ctx: ctx.clone(), kind: Kind::Image(found.path.clone()), blocks: size.div_ceil(512), bytes: size };
         if size < 512 {
             return Err(wrong("that is too small for an image of a disk".into()));
         }
-        let d = Platter { number: 0, name: String::new(), blocks: source.blocks, volumes: Vec::new(), locked: "images are only read here".into() };
+        let d = Platter { number: 0, name: String::new(), blocks: source.blocks, volumes: Vec::new(), locked: if super::copy::is_packed(&found.path) { "it is packed, and only read: gunzip makes an image of it".into() } else { String::new() } };
         let mut place = Self::on(source, path::shown(&found.path), &d, number).await.map_err(wrong)?;
         place.bytes = size;
         Ok(place)
@@ -193,7 +233,7 @@ impl Place {
     }
 
     pub fn is_image(&self) -> bool {
-        matches!(self.source.kind, Kind::Image(_))
+        self.source.is_image()
     }
 
     /// The file system that is meant: that of the partition, or the only one of the disk. And where it begins.
@@ -233,28 +273,48 @@ pub struct Seen {
     pub name: String,
     pub blocks: u64,
     pub locked: String,
+    pub is_image: bool,
     pub table: Res<Table>,
     pub spots: Vec<Spot>,
+}
+
+impl Seen {
+    async fn of(source: &Source, d: &Platter, word: String) -> Self {
+        let table = Table::of(source).await;
+        let mut spots = Vec::new();
+        if let Ok(t) = &table {
+            for p in &t.parts {
+                let v = volume(source, p.from, p.len, false).await.unwrap_or_else(|why| Volume { why, ..Volume::default() });
+                let folder = if d.number == 0 && t.parts.len() == 1 && !source.is_image() { "/".to_string() } else { folder(d, p.from) };
+                spots.push(Spot::new(&word, p.clone(), v, folder));
+            }
+            if t.sort != Sort::None && t.doubt.is_none() {
+                spots.extend(t.gaps().into_iter().map(|(from, len)| Spot { word: word.clone(), from, len, part: None, volume: None, folder: String::new() }));
+            }
+            spots.sort_by_key(|s| s.from);
+        }
+        Self { word, name: d.name.clone(), blocks: d.blocks, locked: d.locked.clone(), is_image: source.is_image(), table, spots }
+    }
+
+    pub async fn image(ctx: &Ctx, typed: &str) -> Res<Self> {
+        let place = Place::find(ctx, typed).await?;
+        if !place.is_image() || place.part.is_some() && place.table.sort != Sort::None {
+            return Err(format!("{typed}: an image is meant here, all of it"));
+        }
+        let d = Platter { number: 0, name: "image".into(), blocks: place.source.blocks, volumes: Vec::new(), locked: place.locked.clone() };
+        Ok(Self::of(&place.source, &d, place.name).await)
+    }
+
+    /// For a list: of an image only its name.
+    pub fn title(&self) -> &str {
+        if self.is_image { path::name(&self.word) } else { &self.word }
+    }
 }
 
 pub async fn survey(ctx: &Ctx) -> Vec<Seen> {
     let mut all = Vec::new();
     for d in ctx.now(|w| w.platters()).await {
-        let source = Source::disk(ctx, &d);
-        let table = Table::of(&source).await;
-        let mut spots = Vec::new();
-        if let Ok(t) = &table {
-            for p in &t.parts {
-                let v = volume(&source, p.from, p.len, false).await.unwrap_or_else(|why| Volume { why, ..Volume::default() });
-                let folder = if d.number == 0 && t.parts.len() == 1 { "/".to_string() } else { folder(&d, p.from) };
-                spots.push(Spot::new(&word(&d), p.clone(), v, folder));
-            }
-            if t.sort != Sort::None && t.doubt.is_none() {
-                spots.extend(t.gaps().into_iter().map(|(from, len)| Spot { word: word(&d), from, len, part: None, volume: None, folder: String::new() }));
-            }
-            spots.sort_by_key(|s| s.from);
-        }
-        all.push(Seen { word: word(&d), name: d.name, blocks: d.blocks, locked: d.locked, table, spots });
+        all.push(Seen::of(&Source::disk(ctx, &d), &d, word(&d)).await);
     }
     all
 }

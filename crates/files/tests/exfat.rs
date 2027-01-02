@@ -516,6 +516,15 @@ fn a_file_of_five_gigabytes() {
     files = image.files();
     let found = wait(card, || files.find("/other")).unwrap();
     assert_eq!(found.entry.size, size);
+    // Only nothing gives it another time.
+    for time in [TIME, TIME, 0, 0] {
+        let before = wait(card, || files.find("/other")).unwrap();
+        files.set_time(time, Zone::Central);
+        wait(card, || files.patch("/other", 0, &[])).unwrap();
+        let now = wait(card, || files.find("/other")).unwrap();
+        assert!(now.stamp != before.stamp && (now.cluster, now.entry.size) == (before.cluster, size), "{time}");
+    }
+    files.set_time(TIME, Zone::Central);
     let mut buffer = vec![1; 1000];
     let mut check = |files: &mut Files<Card>, from: u64, want: &[u8]| {
         assert_eq!(wait(card, || files.read("/other", from, &mut buffer)).unwrap(), want.len(), "{from}");

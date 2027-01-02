@@ -334,6 +334,23 @@ impl<D: Device> Core<D> {
         Ok((shape.block(cluster) + within as u32, there.min(want)))
     }
 
+    /// The time of whatever is written while this is held: now, or the next one that differs from `before` on the card, which counts in steps of two seconds.
+    pub fn later(&self, before: u64) -> impl Drop + '_ {
+        struct Back<'a>(&'a core::cell::Cell<u64>, u64);
+        impl Drop for Back<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        /// The first time that the card knows, in 1980. Nobody knows the time if it is before.
+        const FIRST: u64 = 315_532_800;
+        let now = self.time.get();
+        if now < FIRST || now / 2 == before / 2 {
+            self.time.set(before.max(FIRST) + 2);
+        }
+        Back(&self.time, now)
+    }
+
     async fn patch(&self, shape: &Shape, path: &str, from: u64, data: &Rc<[u8]>) -> Result<(), D::Error> {
         let mut open = self.open(shape, path).await?;
         let (folder, file) = name::split(path).ok_or(Fault::IsAFolder)?;
@@ -345,6 +362,10 @@ impl<D: Device> Core<D> {
         }
         if from.saturating_add(data.len() as u64) > open.item.size as u64 {
             return Err(Fault::Full.into());
+        }
+        if data.is_empty() {
+            let _later = self.later(open.item.time);
+            return self.change(open.item.place, open.item.flags, open.item.cluster, open.item.size).await;
         }
         let mut done = 0;
         while done < data.len() {

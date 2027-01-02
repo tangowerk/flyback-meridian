@@ -214,6 +214,14 @@ impl Image {
         self.piece(0).map(|p| &p.data[..])
     }
 
+    /// The same, and if it isn't it will be.
+    pub fn beginning(&mut self) -> Option<&[u8]> {
+        if self.piece(0).is_none() && self.broken.is_none() {
+            self.needed = Some(0);
+        }
+        self.first()
+    }
+
     /// Something that would be destroyed here isn't touched.
     fn look(&mut self, first: &[u8]) {
         let small = self.size.is_none_or(|s| s < SMALLEST).then_some("is too small for a hard disk");

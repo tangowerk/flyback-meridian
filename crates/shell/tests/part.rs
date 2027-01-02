@@ -116,6 +116,104 @@ fn images() {
     assert!(d.run("part show none.img").contains("table     empty"), "{}", d.last());
 }
 
+/// Says yes, where it is asked once.
+fn go_on(d: &mut Desk, line: &str) -> String {
+    let question = d.run(line);
+    d.press(0x4F);
+    d.press(0x28);
+    d.settle();
+    question
+}
+
+#[test]
+fn images_for_an_amiga() {
+    let mut d = desk(80);
+    let before = d.world.platters.clone();
+    // As Flyback's Amiga takes it, from a script, too.
+    assert_eq!(d.run("mkdisk -s 2M -n Work work.hdf"), "work.hdf is Work now, with OFS");
+    let all = d.run("part show work.hdf");
+    for line in ["image     ~/work.hdf, 2.0M (2097152 bytes)", "holds     Amiga OFS", "name      Work", "clusters  4096 of 512"] {
+        assert!(all.lines().any(|l| l == line), "{line}: {all}");
+    }
+    assert!(d.world.patched[0] == ("/home/work.hdf".into(), 0), "first of all it gets another time");
+    d.world.patched.clear();
+    assert!(go_on(&mut d, "part name work.hdf Games").starts_with("work.hdf, 2.0M. ~/work.hdf is called Games then. All that is on it stays."), "{}", d.last());
+    assert!(d.last().ends_with("~/work.hdf is Games now") && d.run("part show work.hdf").contains("name      Games"), "{}", d.last());
+    // The harmless button is chosen.
+    d.world.patched.clear();
+    d.run("part format -n New work.hdf");
+    d.press(0x28);
+    assert!(d.last().ends_with("Nothing was changed.") && d.world.patched.is_empty(), "{}", d.last());
+
+    // Several partitions, one after the other.
+    d.run("mkdisk -s 8M big.hdf");
+    assert_eq!(d.run("part add -n Workbench -s 3M big.hdf"), "Workbench is there, with OFS");
+    assert!(go_on(&mut d, "part add -t ffs -n Games big.hdf").contains("The others stay as they are."), "{}", d.last());
+    assert!(d.last().ends_with("Games is there, with FFS"), "{}", d.last());
+    let all = d.run("part show big.hdf");
+    for line in ["table     RDB", "  1          128  3.0M  Amiga OFS  2.9M free  Workbench  DH0", "  2         6272  4.9M  Amiga FFS  4.9M free  Games  DH1"] {
+        assert!(all.lines().any(|l| l == line), "{line}: {all}");
+    }
+    assert!(d.run("part show big.hdf:2").contains("name      Games"), "{}", d.last());
+    go_on(&mut d, "part remove big.hdf:1");
+    assert!(d.last().ends_with("~/big.hdf:1 is gone") && !d.run("part show big.hdf").contains("Workbench"), "{}", d.last());
+
+    for (line, says) in [
+        ("part resize big.hdf:1 1M", "only FAT32 and exFAT"), ("part format -t fat16 -n X big.hdf:1", "an Amiga's"), ("part add -n X big.hdf:1", "a whole disk is meant"), ("part format -n a:b work.hdf", "without : or /"),
+        ("mkdisk -s 256k -n a/b c.hdf", "without : or /"), ("part format -t ofs -n X 3:1", "for images"), ("part format big.hdf:7", "no partition 7"), ("mkdisk -s 300k -t fat16 -n X c.img", "too small"),
+    ] {
+        assert!(d.run(line).contains(says), "{line}: {}", d.last());
+    }
+    assert!(!d.world.has("/home/c.hdf") && !d.world.has("/home/c.img"), "what can't be formatted doesn't stay");
+    d.world.put("/home/a.adf", Kind::File, &[0; 901_120]);
+    assert!(d.run("part format -n X a.adf").contains("mkdisk -n"), "{}", d.last());
+    // Not while a game has it, and not on a share.
+    d.world.in_game = Some("/home/big.hdf".into());
+    go_on(&mut d, "part remove big.hdf:1");
+    assert!(d.last().contains("a game has it open"), "{}", d.last());
+    d.world.put("/net", Kind::Folder, b"");
+    d.world.put("/net/nas", Kind::Folder, b"");
+    d.world.put("/net/nas/a.hdf", Kind::File, &[0; 1 << 20]);
+    assert!(d.run("part format -n X /net/nas/a.hdf").contains("only read here"), "{}", d.last());
+    assert!(before == d.world.platters);
+}
+
+#[test]
+fn images_for_a_pc() {
+    let mut d = desk(80);
+    assert_eq!(d.run("mkdisk -s 20M -n GAMES dos.img"), "dos.img is GAMES now, with FAT16");
+    let all = d.run("part show dos.img");
+    for line in ["table     MBR", "  1           63   19M  FAT16  19M free  GAMES"] {
+        assert!(all.lines().any(|l| l == line), "{line}: {all}");
+    }
+    assert!(d.run("part show dos.img:1").contains("type      04, FAT16, a PC starts from it"), "{}", d.last());
+    assert_eq!(d.run("part check dos.img"), "~/dos.img: all is in order, 0 files and 0 folders");
+    // One with FAT32 gets another size, as on a disk.
+    d.run("mkdisk -s 150M win.img");
+    assert_eq!(d.run("part add -t fat32 -n WIN -s 70M win.img"), "WIN is there, with FAT32");
+    assert!(go_on(&mut d, "part resize win.img").contains("goes from 69M to 149M"), "{}", d.last());
+    assert!(d.last().ends_with("~/win.img:1 has 149M now, and all is in order"), "{}", d.last());
+    // Nobody is there who could be asked.
+    assert!(d.run("echo 'part remove win.img:1' > a.sh; sh a.sh < /dev/null; part show win.img").contains("WIN"), "{}", d.last());
+    // The image of a stick stays as sticks are: 4 MB, and the numbers of blocks.
+    let stick = d.world.platters[1].1.clone();
+    d.world.put("/home/stick.img", Kind::File, &stick);
+    go_on(&mut d, "part remove stick.img:1");
+    assert!(d.run("part show stick.img").contains("  -         8192   36M  free"), "{}", d.last());
+    // What is opened on the whole screen.
+    d.run("part screen dos.img");
+    let seen = screen(&d).join("\n");
+    assert!(seen.contains(" dos.img  20M  image  MBR") && seen.contains("  :1      19M"), "{seen}");
+    picture(&d, "image-80");
+    d.press(0x51);
+    d.press(0x28);
+    picture(&d, "image-menu-80");
+    let seen = screen(&d).join("\n");
+    assert!(seen.contains("Format it") && !seen.contains("Write a copy"), "{seen}");
+    d.press(0x29);
+    d.press(0x29);
+}
+
 /// A third disk, empty, as large as the second or with so many blocks.
 fn with_empty(d: &mut Desk, blocks: u64) {
     d.world.platters.push((Platter { number: 5, name: "Empty one".into(), blocks, volumes: vec![], locked: String::new() }, vec![0xA5; blocks as usize * 512], false));
@@ -227,7 +325,7 @@ fn partitions_change() {
     let before = d.world.platters.clone();
     for (line, says) in [
         ("part add card", "started from it"), ("part remove card:1", "started from it"), ("part remove 3", "which partition? 3:1"), ("part add 3 -s 90M", "the largest free place has 24M"), ("part add 3", "64 MB are needed"), ("part add 3:1", "a whole disk"), ("part resize 3:1 2G", "only room for 39M"),
-        ("part resize 3:1 x", "how large"), ("part resize 3:2 2M", "more than there is"), ("part resize 3:2 +0M", "steps"), ("part name 3:1 a/b", "up to 11 letters"), ("part copy 3 /nowhere/a.img", "/nowhere: there is no such folder"), ("part finish 3", "no change was cut off"), ("part format -t ntfs 3:1", "fat32 or exfat"), ("part remove", "which partition"), ("part add -n x/ 3", "up to 11"),
+        ("part resize 3:1 x", "how large"), ("part resize 3:2 2M", "too small"), ("part resize 3:2 +0M", "steps"), ("part name 3:1 a/b", "up to 11 letters"), ("part copy 3 /nowhere/a.img", "/nowhere: there is no such folder"), ("part finish 3", "no change was cut off"), ("part format -t ntfs 3:1", "fat32 or exfat"), ("part remove", "which partition"), ("part add -n x/ 3", "up to 11"),
     ] {
         assert!(d.run(line).contains(says), "{line}: {}", d.last());
     }

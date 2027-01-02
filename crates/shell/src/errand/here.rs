@@ -87,7 +87,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     })?;
     let talks = command == "ask" && (job.words.is_empty() || job.about.as_ref().is_some_and(|a| a.talks));
     let mut errand = Errand {
-        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed, disk: None,
+        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed, disk: None, image: None,
     };
     match errand.step().await? {
         Step::Began(begun) => {
@@ -223,6 +223,8 @@ struct Errand {
     handed: Option<Handed>,
     /// The disk that it may write.
     disk: Option<u32>,
+    /// The image that it may write.
+    image: Option<String>,
 }
 
 impl Drop for Errand {
@@ -569,6 +571,7 @@ impl Errand {
                 granted(if yes { Box::pin(favour(&ctx, Favour::Launch(path))).await } else { Ok(()) })
             }
             Ask::Favour(Favour::Takes(number, what)) => granted(Box::pin(self.takes(number, &what)).await),
+            Ask::Favour(Favour::Alters(path, what)) => granted(Box::pin(self.alters(path, &what)).await),
             Ask::Platters if self.leave.has_disks() => Reply::Platters(ctx.now(|w| w.platters()).await),
             // What they say goes back to it.
             Ask::Favour(Favour::See(line)) => Reply::Favour(Box::pin(crate::stan::see(&ctx, &line)).await),
@@ -673,6 +676,39 @@ impl Errand {
     }
 
     /// Nobody changes a disk before a person has read which one, and has typed its name. All of that is the shell's own: the program only says what it means to do.
+    /// Asks whether an image may be changed.
+    async fn alters(&mut self, path: String, what: &str) -> Res<()> {
+        /// Whoever has anything on a disk has something here.
+        const BEGINNING: usize = 64 << 10;
+        let ctx = self.ctx.clone();
+        if crate::path::inside(&path, "/net").is_some() {
+            return Err("an image on a share is only read here: cp brings it to the card".into());
+        }
+        is_free(&ctx, &path).map_err(|why| why.to_string())?;
+        let Some(file) = ctx.look(&path).await?.filter(|f| !f.is_folder()) else { return Err("it isn't there any more".into()) };
+        let (mut beginning, most) = (Vec::new(), BEGINNING.min(file.entry.size as usize));
+        while beginning.len() < most {
+            let some = ctx.read(&path, beginning.len() as u64, most - beginning.len()).await?;
+            if some.is_empty() {
+                break;
+            }
+            beginning.extend(some);
+        }
+        if beginning.iter().any(|b| *b != 0) {
+            if !ctx.screen || ctx.sure {
+                return Err(format!("{}: something is on it, and only a person can change that, not a script", self.name));
+            }
+            let words = format!("{}, {}. {}", crate::path::name(&path), text::size(file.entry.size), flyback_classic::text::clean(what));
+            if self.asks("Change an image", &words, &["Not now", "Go on"]).await != Some(1) {
+                return Err("Nothing was changed.".into());
+            }
+        }
+        let p = path.clone();
+        ctx.world(move |w| w.patch(&p, 0, &[])).await.map_err(|why| why.to_string())?;
+        self.image = Some(path);
+        Ok(())
+    }
+
     async fn takes(&mut self, number: u32, what: &str) -> Res<()> {
         let ctx = self.ctx.clone();
         if !ctx.screen || ctx.sure {
@@ -826,6 +862,14 @@ impl Errand {
                 }
                 asks(ctx, Ok(()), Reply::Bytes, move |w| w.platter(number, &deed).map_ok(Raw))
             }
+            Ask::Patch { path, from, data } if self.image.as_deref() == Some(&*path) => {
+                // Nothing: it is done with it. `World::patch` has another use for that.
+                if data.0.is_empty() {
+                    self.image = None;
+                    return Ok(done(Ok(()), async { Ok(()) }));
+                }
+                asks(ctx, Ok(()), Reply::Done, move |w| w.patch(&path, from, &data.0))
+            }
             Ask::Steer(message) if leave.steers() => {
                 let (ctx, acts) = (ctx.clone(), self.name == "press");
                 Box::pin(async move { Reply::Bytes(crate::steer::passes(&ctx, acts, message.0).await.map(Raw).map_err(Fault::Other)) })
@@ -946,7 +990,7 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             shown
         }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Search(_) | Favour::Page(_) | Favour::Weigh(_) | Favour::Offer(_) | Favour::Takes(..) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Search(_) | Favour::Page(_) | Favour::Weigh(_) | Favour::Offer(_) | Favour::Takes(..) | Favour::Alters(..) => Ok(()),
     }
 }
 

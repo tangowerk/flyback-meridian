@@ -378,6 +378,11 @@ impl<D: Device> Core<D> {
         }
         let c = open.item.contents;
         let end = from.checked_add(data.len() as u64).filter(|end| *end <= c.size).ok_or(Fault::Full)?;
+        if data.is_empty() {
+            let _later = self.later(open.item.local);
+            self.ex_change(&open.item, c, false).await?;
+            return Ok(Done::Nothing);
+        }
         self.ex_zeros(s, &mut open, from).await?;
         self.ex_over(s, &mut open, from, data, data.len()).await?;
         if end > c.valid {

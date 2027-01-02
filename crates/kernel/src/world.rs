@@ -745,6 +745,18 @@ impl World for Turn<'_> {
         }
     }
 
+    fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
+        let there = &*ready!(self.there(path))?;
+        if !matches!(self.place(there), Place::Card) {
+            return Poll::Ready(Err(Fault::ReadOnly));
+        }
+        let whose = if data.is_empty() { Some(self.shelf.whose(&ready!(self.shelf.find(self.user, there))?, there)) } else { None };
+        if self.play.holds(there, whose) {
+            return Poll::Ready(Err(Fault::Other("a game has it open: end that first".into())));
+        }
+        self.change(there, |t, p| t.patch(p, from, data))
+    }
+
     fn remove(&mut self, path: &str) -> Answer<()> {
         match self.place(path) {
             Place::Card => {

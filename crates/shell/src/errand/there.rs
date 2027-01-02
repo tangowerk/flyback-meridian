@@ -121,6 +121,10 @@ impl World for Remote<'_> {
         self.done(Ask::Write { path: path.into(), from, data: Raw(data.into()) })
     }
 
+    fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
+        self.done(Ask::Patch { path: path.into(), from, data: Raw(data.into()) })
+    }
+
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         self.done(Ask::MakeFolder(path.into()))
     }

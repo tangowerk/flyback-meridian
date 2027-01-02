@@ -313,6 +313,11 @@ pub trait World {
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize>;
     /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended.
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()>;
+    /// Into a file that is there, whose length stays: the image of a disk. It begins with nothing (`data`): from then on states of a game with this
+    /// image don't fit any more. Not while a game has it open.
+    fn patch(&mut self, _path: &str, _from: u64, _data: &[u8]) -> Answer<()> {
+        Poll::Ready(Err(Fault::ReadOnly))
+    }
     fn make_folder(&mut self, path: &str) -> Answer<()>;
     /// A file, or an empty folder.
     fn remove(&mut self, path: &str) -> Answer<()>;
