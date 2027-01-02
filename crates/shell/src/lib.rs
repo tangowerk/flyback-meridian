@@ -63,6 +63,7 @@ use flyback_app::typing as keys;
 mod less;
 mod links;
 mod joshua;
+mod manual;
 mod marks;
 mod meant;
 mod menus;

@@ -781,9 +781,10 @@ const DEVICE: &[Command] = &[
         .options("!-h -P -r")
         .more(&["Games keep their states, disks and shares are stored and ended. The screen says when the plug may be pulled, then it goes dark.", "If something can't be stored it asks first. The Pi has no switch: to have it back, pull the plug and put it in again."]),
     row("help", "help [command|group|all]", "what there is, and how it is used").examples("help cp\nhelp files"),
-    row("man", "man [-k word] [command]", "the same page by page, as others call it").how(NO_FILES)
-        .options("-k word  commands that have to do with it")
-        .examples("man cp\nman -k folder"),
+    row("man", "man [-k] [page [title] | command | word ...]", "the manual, page by page").how(NO_FILES)
+        .options("-k word  commands and pages that have to do with it")
+        .examples("man disks\nman -k sound")
+        .more(&["man alone lists all pages. With a title, or a word of one, it shows only that part: man amiga-500 hard disk."]),
 ];
 
 const TEXTS: &[Command] = &[

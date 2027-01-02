@@ -387,6 +387,23 @@ def stan(me, log):
     assert "not-this-one" not in me.says("history")
     # And it opens the door.
     assert me.says("ask how full is my card") == "We had 170 kilobytes on a disk and said thank you.\n  df\n  ls -l /home\nIf it gets tight, throw out old states, not me.\n"
+    # While he thinks it says for how long, on whatever terminal, and nothing of that stays.
+    for term, columns in (("xterm", 80), ("vt100", 40)):
+        a = Terminal(me, columns, 24, term)
+        a.until(r"^/$")
+        a.type("clear\r")
+        a.until(r"\A/\Z")
+        a.type("ask how do you ponder\r")
+        a.until(r"^Stan thinks  3 s$")
+        a.until(r"^We had(.*\n)*.*not me\.$")
+        assert "Stan thinks" not in a.screen(), a.screen()
+        a.type("\x03")
+        time.sleep(0.5)
+        a.type("exit\r")
+        assert a.ends() == 0
+    r = me.run("ask how do you ponder")
+    assert r.returncode == 0 and b"thinks" not in r.stdout + r.stderr, r
+    assert "thinks" not in me.says("cat /home/.stan")
     r = me.run("ask hostile")
     assert b"\x1b" not in r.stdout + r.stderr and b"rm -rf" not in r.stdout, r
     assert not any(piece in me.says("cat /home/.stan; history; clip") for piece in pieces)

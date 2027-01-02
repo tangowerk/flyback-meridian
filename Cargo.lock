@@ -493,6 +493,7 @@ dependencies = [
  "flyback-games",
  "flyback-grow",
  "flyback-home",
+ "flyback-manual",
  "flyback-menu",
  "flyback-net",
  "flyback-package",
@@ -656,6 +657,10 @@ dependencies = [
  "flyback-jit",
  "flyback-keep",
 ]
+
+[[package]]
+name = "flyback-manual"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-mcp"
@@ -833,6 +838,7 @@ version = "0.4.0"
 dependencies = [
  "flyback-control",
  "flyback-home",
+ "flyback-manual",
  "flyback-menu",
  "flyback-package",
  "flyback-proto",
@@ -895,6 +901,7 @@ dependencies = [
  "flyback-games",
  "flyback-gpu",
  "flyback-home",
+ "flyback-manual",
  "flyback-menu",
  "flyback-modem",
  "flyback-package",

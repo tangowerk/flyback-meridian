@@ -17,6 +17,7 @@ sha2 = { version = "0.11", default-features = false }
 sunset = { path = "../../vendor/sunset", features = ["alloc"] }
 
 [dev-dependencies]
+flyback-manual = { path = "../manual" }
 # The world of the shell's tests.
 flyback-package = { path = "../app" }
 flyback-menu = { path = "../menu" }

@@ -158,7 +158,20 @@ pub struct Fake {
 const OWN: &[u8] = b"Flyback's own";
 pub const COMMANDS: &str = "/apps/commands.app";
 /// A manual.
-const BOOKS: &[there::Book] = &[("disks", "# Disks\n\nF9 and then Disks changes the disk.\n"), ("usb-disks", "# USB disks\n\nThey are in /usb.\n")];
+const BOOKS: &[there::Book] = &[
+    there::Book { name: "disks", title: "Disks", part: "Games", about: "change disks in a game", text: "F9 and then Disks changes the disk.\n" },
+    there::Book { name: "usb-disks", title: "USB disks", part: "Storage and network", about: "sticks", text: "They are in /usb.\n" },
+];
+/// Or all of the real one: for who wants to read that.
+pub static ALL_OF_IT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn books() -> &'static [there::Book] {
+    static ALL: std::sync::LazyLock<Vec<there::Book>> = std::sync::LazyLock::new(|| {
+        let keep = |s: String| &*String::leak(s);
+        flyback_manual::pages(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).into_iter().map(|p| there::Book { name: keep(p.name), title: keep(p.title), part: keep(p.part), about: keep(p.about), text: keep(p.text) }).collect()
+    });
+    if ALL_OF_IT.load(std::sync::atomic::Ordering::Relaxed) { &ALL } else { BOOKS }
+}
 
 pub type Meddler = Box<dyn FnMut(&mut Vec<u8>)>;
 
@@ -200,7 +213,7 @@ impl there::Wire for Pipe {
 impl Own {
     fn start() -> Self {
         let ((says, said), (hears, heard)) = (channel(), channel());
-        let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(move || there::run(&mut Pipe(says, heard, 0.into()), BOOKS)).unwrap();
+        let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(move || there::run(&mut Pipe(says, heard, 0.into()), books())).unwrap();
         Self { says: said, hears: Some(hears), thread: Some(thread) }
     }
 

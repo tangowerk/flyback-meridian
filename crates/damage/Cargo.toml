@@ -26,6 +26,7 @@ flyback-floppy = { path = "../floppy" }
 flyback-games = { path = "../games" }
 flyback-grow = { path = "../grow" }
 flyback-home = { path = "../home" }
+flyback-manual = { path = "../manual" }
 flyback-menu = { path = "../menu" }
 flyback-net = { path = "../net" }
 flyback-pictures = { path = "../pictures" }

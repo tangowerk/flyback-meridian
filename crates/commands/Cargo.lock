@@ -143,6 +143,7 @@ name = "flyback-commands"
 version = "0.4.0"
 dependencies = [
  "flyback-heap",
+ "flyback-manual",
  "flyback-process",
  "flyback-shell",
 ]
@@ -187,6 +188,10 @@ dependencies = [
  "flyback-process",
  "flyback-synth",
 ]
+
+[[package]]
+name = "flyback-manual"
+version = "0.4.0"
 
 [[package]]
 name = "flyback-memory"

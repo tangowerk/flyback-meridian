@@ -4,7 +4,7 @@ A 486 with 16 MB, VGA, a Sound Blaster 16 and one hard disk.
 
 ### What it needs
 
-**A DOS.** Put the image of a hard disk with DOS into `/roms/pc`: 32 to 500 MB, FAT16. [FreeDOS](https://www.freedos.org) is free. Install it in an emulator on your PC.
+**A DOS.** Put the image of a hard disk with DOS into `/roms/pc`: 32 to 500 MB, FAT16. [FreeDOS](https://www.freedos.org) is free. Install it in an emulator on your PC: [A hard disk for DOS](a-hard-disk-for-dos).
 
 ### Make a game ready
 

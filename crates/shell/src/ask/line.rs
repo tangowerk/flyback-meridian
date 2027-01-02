@@ -18,8 +18,34 @@ const MOST: usize = 256 << 10;
 /// Of a search.
 const HITS: usize = 8;
 
+/// Without a word for so long it says how long it has been.
+const LONG: u64 = 3;
+/// One that thinks aloud although nobody wants that gets so many times the room, once.
+const ROOMIER: usize = 5;
+
+/// What he is at while nobody hears anything, and since when.
+#[derive(Clone, Copy)]
+pub struct Waits {
+    pub what: &'static str,
+    pub since: u64,
+}
+
+impl Waits {
+    /// The line that stands there until he speaks. `None`: it does already. `said`: the seconds in it.
+    fn line(&self, now: u64, said: &mut Option<u64>) -> Option<String> {
+        let seconds = now.saturating_sub(self.since) / 1_000_000;
+        let seconds = if seconds < LONG { 0 } else { seconds };
+        if said.replace(seconds) == Some(seconds) {
+            return None;
+        }
+        Some(if seconds == 0 { self.what.into() } else { format!("{}  {seconds} s", self.what) })
+    }
+}
+
 pub enum Heard {
     All,
+    /// It had no more room: the last line may end in the middle.
+    Cut,
     /// Somebody has pressed Escape.
     Left,
 }
@@ -37,16 +63,18 @@ fn left(ctx: &Ctx) -> bool {
     ctx.port.borrow().escape == Some(true)
 }
 
-/// Puts a question. What is said comes as it is said. `tokens`: words of it, by and large. `picture`: goes along, until a model says that it takes none.
-pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], picture: &mut Option<String>, tokens: usize, mut says: impl FnMut(&str)) -> Res<Heard> {
+/// Puts a question. What is said comes as it is said, and `says` tells whether the person sees something of it now. `tokens`: words of it, by and large. `picture`: goes
+/// along, until a model says that it takes none.
+pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], picture: &mut Option<String>, mut tokens: usize, waits: Waits, mut says: impl FnMut(&str) -> bool) -> Res<Heard> {
     let talk: Vec<(&str, &str)> = talk.iter().map(|(who, words)| (*who, words.as_str())).collect();
     let mut model = about.model.clone();
     if model.is_empty() {
         model = models(ctx, about).await?.into_iter().next().unwrap_or_default();
     }
-    let mut plain = false;
+    let (mut plain, mut is_roomy) = (false, false);
+    let (mut stands, mut is_seen) = (None, false);
     loop {
-        ctx.status("Stan thinks".into());
+        let mut has_spoken = false;
         let body = question(&model, &talk, picture.as_deref(), tokens, plain);
         let mut cable = open(ctx, about, TO_TALK).await?;
         cable.send(format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
@@ -54,6 +82,10 @@ pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], picture: &mu
         loop {
             if left(ctx) {
                 return Ok(Heard::Left);
+            }
+            let now = ctx.port.borrow().now;
+            if !is_seen && let Some(line) = waits.line(now, &mut stands) {
+                ctx.status(line);
             }
             let came = cable.turn().await?;
             http.feed(&came, &mut body).map_err(|why| cable.says(why))?;
@@ -66,10 +98,16 @@ pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], picture: &mu
                 }
                 if !words.is_empty() {
                     cable.patience = THEN_US;
-                    says(&core::mem::take(&mut words));
+                    has_spoken |= !words.trim().is_empty();
+                    is_seen |= says(&core::mem::take(&mut words));
                 }
                 if answer.is_done {
-                    return Ok(Heard::All);
+                    // All of it went into thoughts.
+                    if answer.is_cut && !has_spoken && !is_roomy {
+                        (tokens, is_roomy) = (tokens * ROOMIER, true);
+                        break;
+                    }
+                    return Ok(if answer.is_cut { Heard::Cut } else { Heard::All });
                 }
                 if is_over {
                     return Err(cable.says("it hung up in the middle of it"));
@@ -155,5 +193,17 @@ pub async fn models(ctx: &Ctx, about: &About) -> Res<Vec<String>> {
         },
         Some(status) => Err(cable.says(&refused(status, &body))),
         None => Err(cable.says("it hung up without an answer")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_lives() {
+        let (waits, mut said) = (Waits { what: "Stan thinks", since: 5_000_000 }, None);
+        let all: Vec<String> = (50..95).filter_map(|n| waits.line(n * 100_000, &mut said)).collect();
+        assert_eq!(all, ["Stan thinks", "Stan thinks  3 s", "Stan thinks  4 s"]);
     }
 }

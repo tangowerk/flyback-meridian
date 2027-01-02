@@ -78,6 +78,15 @@ Giana Sisters, the C64 one.
 What changes nothing he looks at himself, without a question: names of files and games, room, settings, the help. A dim line says what it was. Flyback decides what only looks: `ls`, `find`, `df`, `cat`, `grep` and the like, and never anything that writes, starts something or goes into the network.
 He gets at most 6,000 bytes of what such a command says, and nothing out of files whose names say that they are secret (`*.key`, `*password*`, `id_ed25519` ...), nor out of `/system`.
 
+How something is done he looks up, too: the help of a command and the [manual](shell.md) that `man` shows. A dim line says what he reads (`Stan reads: man amiga-500, help mkdisk`). Flyback sees to it that he does:
+
+- What the manual has about your question he gets in any case, if it clearly has something. The question may be in German, the manual is in English.
+- A command of more than one step that he hasn't used in this talk, such as `mkdisk`, `unzip` or `format`, doesn't run before he has read how it is used.
+- If he says that something can't be done and hasn't looked, he has to look first.
+- After an error he gets the help of that command.
+
+As long as he thinks, a dim line says what he is doing and, after 3 seconds, for how long. It goes when he speaks. Some models think for minutes; Escape stops them.
+
 He isn't good at numbers, so Flyback counts for him: how many names there are, how many percent are free and on which disk games and states are, and what of the picture's place you have chosen yourself. A list of what you have is written by Flyback, up to 60 names.
 
 ### What he does at once

@@ -15,6 +15,7 @@ pub use web::is_query;
 pub use offer::{MOST as MOST_OFFERED, blank, is_file, is_line};
 
 use crate::{
+    manual::Book,
     commands::{none, say, say_all},
     deed,
     errand::{self, Favour, GOES, Plan, favour, talk::About},
@@ -30,16 +31,13 @@ use crate::{
 use alloc::{format, string::String, vec::Vec};
 use flyback_home::{Ink, TAKEN};
 use kept::Kept;
-use line::Heard;
+use line::{Heard, Waits};
 use offer::Known;
 use paper::{Paper, Piece, Pieces};
 use words::Text;
 
 /// As the talk keeps it.
 const NEXT: &str = "ask next";
-
-/// A chapter of the manual: what it is called, and its text.
-pub type Book = (&'static str, &'static str);
 
 /// Letters of a question.
 const QUESTION: usize = 4000;
@@ -55,7 +53,7 @@ const MENDS: usize = 2;
 /// So many names he shows at once.
 const LISTED: usize = 60;
 /// Left alone he guesses. Asked for it he knows what he doesn't know.
-const FIRST: &str = "Don't answer yet. What do you have to look at before you answer this? What is on this device you look up yourself, and never ask the person for it or send them to look: for a game, a song, a file or a folder that is meant write SEE and a command that only looks, like SEE find /games -name \"*turrican*\" (one word of the name between stars is surest) or SEE ls /net/nas or SEE df, for the picture on the tube SEE geometry, for what stands on the screen now or what a program wants there SEE screen. For how something is done write LOOK and up to three texts, like LOOK help cp, manual usb-disks; for something that doesn't work or looks wrong manual troubleshooting is one of them. Write only such lines, at most three, or NONE if it is only chat.";
+const FIRST: &str = "Don't answer yet. What do you have to look at before you answer this? What is on this device you look up yourself, and never ask the person for it or send them to look: for a game, a song, a file or a folder that is meant write SEE and a command that only looks, like SEE find /games -name \"*turrican*\" (one word of the name between stars is surest) or SEE ls /net/nas or SEE df, for the picture on the tube SEE geometry, for what stands on the screen now or what a program wants there SEE screen. For how something is done, and for everything of more than one step (install, set up, connect, repair, a command that you haven't used in this talk) write LOOK and up to three texts, like LOOK help mkdisk, man usb-disks, man -k hard disk: one of them is man -k and one or two English words of what it is about; for something that doesn't work or looks wrong man troubleshooting is one of them. Write only such lines, at most three, or NONE if it is only chat.";
 
 struct Talk<'a> {
     web: web::Web,
@@ -81,6 +79,10 @@ struct Talk<'a> {
     list: Vec<String>,
     /// Of the screen, for a model that takes some.
     picture: Option<String>,
+    /// What he has read for this question: `help cp`, `man disks`.
+    read: Vec<String>,
+    /// When it was put.
+    since: u64,
 }
 
 pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>, books: &[Book]) -> Res<Input> {
@@ -94,7 +96,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
         return Ok(say("A new talk. What was said is gone."));
     }
     let known = Known::new(&about);
-    let mut talk = Talk { web: web::Web::default(), ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, does: false, writes: false, is_taken: false, asked: String::new(), wants: None, list: Vec::new(), picture: None };
+    let mut talk = Talk { web: web::Web::default(), ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, does: false, writes: false, is_taken: false, asked: String::new(), wants: None, list: Vec::new(), picture: None, read: Vec::new(), since: 0 };
     if asked == "why" {
         let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
         return talk.once(question, short, reads).await;
@@ -226,6 +228,8 @@ impl Talk<'_> {
 
     /// Asks, lets him look things up, looks at his commands, and keeps what was said.
     async fn answers(&mut self, question: &str, short: &str, reads: Option<&str>, paper: &mut Paper) -> Res<()> {
+        self.since = self.ctx.port.borrow().now;
+        self.read.clear();
         let question: String = clean(question).chars().take(QUESTION + SAID).collect();
         let is_next = core::mem::take(&mut self.is_next);
         let is_german = self.kept.is_german() && !self.kept.is_empty();
@@ -259,7 +263,7 @@ impl Talk<'_> {
         // In the middle of something he has just seen what he wanted to.
         if !is_next {
             all.push(("user", format!("{question}\n\n{FIRST}{}", if has_web { words::FIRST_WEB } else { "" })));
-            let heard = line::ask(self.ctx, &self.about, &all, &mut None, FEW, |words| _ = pieces.feed(words, &self.known)).await?;
+            let heard = line::ask(self.ctx, &self.about, &all, &mut None, FEW, self.waits("Stan thinks"), |words| pieces.feed(words, &self.known).is_empty() && false).await?;
             pieces.end(&self.known);
             all.pop();
             if let Heard::Left = heard {
@@ -268,30 +272,30 @@ impl Talk<'_> {
         }
         // With an error the command that made it is what matters.
         let wanted = pieces.wanted().into_iter().chain(reads.map(|name| format!("help {name}"))).collect::<Vec<_>>().join(", ");
-        let found = self.finds(&wanted, pieces.sees(), &asked).await;
+        let mut found = self.finds(&wanted, pieces.sees(), &asked).await;
         if self.is_taken {
             return self.gives_up(short, paper).await;
         }
+        found += &self.brings(is_next, &asked, &found);
         let found = if found.is_empty() { found } else { format!("\n\nYou have looked this up, and the person hasn't seen it:\n{found}") };
-        all.push(("user", if is_next { question } else { format!("{question}{found}\n\n{kind}") }));
+        all.push(("user", if is_next { format!("{question}{found}") } else { format!("{question}{found}\n\n{kind}") }));
         let mut is_left = false;
         for round in 0.. {
             pieces = Pieces::new(round < looks);
             pieces.web = has_web;
             pieces.list = self.list.clone();
             // What he says of something that he was to do may not be so.
-            if is_next || lacks.is_some() {
+            if is_next || lacks.is_some() || does {
                 pieces.hold();
             }
             let heard = self.hear(&all, &mut pieces, paper).await?;
             is_left = matches!(heard, Heard::Left);
-            if is_left || !pieces.is_away() {
+            // `man` and `help` are for him here, unless the person wants to see them.
+            let reads = if does && round < looks && pieces.file().is_none() { self.only_reads(&pieces.lines()) } else { None };
+            if is_left || !pieces.is_away() && reads.is_none() {
                 break;
             }
-            let wanted = pieces.wanted().unwrap_or_default();
-            if !wanted.is_empty() {
-                self.ctx.status(format!("Stan looks it up: {}", text::short(wanted.clone(), 40)));
-            }
+            let wanted = reads.or(pieces.wanted()).unwrap_or_default();
             let found = self.finds(&wanted, pieces.sees(), &asked).await;
             if self.is_taken {
                 return self.gives_up(short, paper).await;
@@ -305,6 +309,8 @@ impl Talk<'_> {
             if !pieces.wrong.is_empty() {
                 self.mends(&mut all, &mut pieces).await;
             }
+            self.looks_first(&mut all, &mut pieces, &asked).await;
+            self.speaks(&mut all, &mut pieces).await;
             if let Some(text) = lacks {
                 self.insists(&mut all, &mut pieces, text, is_german).await;
             }
@@ -333,6 +339,12 @@ impl Talk<'_> {
         if said.trim().is_empty() && lacks.is_some() {
             return Ok(());
         }
+        // All that came of it stands above.
+        if said.trim().is_empty() && is_next {
+            self.kept.add(short, "Done.");
+            self.kept.save(self.ctx).await;
+            return Ok(());
+        }
         if said.trim().is_empty() {
             return Err(format!("{}: it had nothing to say. Ask again", self.about.place));
         }
@@ -355,11 +367,15 @@ impl Talk<'_> {
     }
 
     async fn hear(&mut self, all: &[(&str, String)], pieces: &mut Pieces, paper: &mut Paper) -> Res<Heard> {
-        let heard = line::ask(self.ctx, &self.about, all, &mut self.picture, TOKENS, |words| {
-            for piece in pieces.feed(words, &self.known) {
-                paper.put(&piece);
-            }
+        let waits = self.waits("Stan thinks");
+        let heard = line::ask(self.ctx, &self.about, all, &mut self.picture, TOKENS, waits, |words| {
+            let new = pieces.feed(words, &self.known);
+            new.iter().for_each(|piece| paper.put(piece));
+            !new.is_empty()
         }).await;
+        if matches!(heard, Ok(Heard::Cut)) {
+            pieces.is_cut();
+        }
         for piece in pieces.end(&self.known) {
             paper.put(&piece);
         }
@@ -371,7 +387,10 @@ impl Talk<'_> {
 
     /// What he has asked for: texts, and what commands say that only look.
     async fn finds(&mut self, wanted: &str, sees: &[String], asked: &str) -> String {
-        let mut all = if wanted.is_empty() { String::new() } else { look::up(wanted, self.books) };
+        // The manual is beside him: no command has to run for that.
+        let (texts, sees): (Vec<&String>, Vec<&String>) = sees.iter().partition(|line| is_text(line));
+        let wanted = [wanted].into_iter().chain(texts.iter().map(|t| t.as_str())).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
+        let mut all = if wanted.is_empty() { String::new() } else { self.reads(&wanted, asked) };
         for line in sees {
             if self.about.search && web::is_wish(line) {
                 all += &self.web.finds(self.ctx, line, asked).await;
@@ -393,6 +412,128 @@ impl Talk<'_> {
             all += &format!("[{line}]\n<output>\n{}\n</output>\n", if said.trim().is_empty() { "(nothing)" } else { said.trim_end() });
         }
         all
+    }
+
+    fn waits(&self, what: &'static str) -> Waits {
+        Waits { what, since: self.since }
+    }
+
+    /// He reads help and manual, and whoever watches sees what.
+    fn reads(&mut self, wanted: &str, asked: &str) -> String {
+        let things = look::things(wanted);
+        if self.ctx.shown && !things.is_empty() {
+            self.ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan reads: {}", text::short(things.join(", "), 200)))].into()));
+        }
+        self.read.extend(things);
+        look::up(wanted, self.books, asked)
+    }
+
+    /// All of these lines only open help or the manual, and nobody has asked to see that.
+    fn only_reads(&self, lines: &[String]) -> Option<String> {
+        let wants_it = !self.asked.to_lowercase().contains("help me") && self.asked.split(|c: char| !c.is_alphanumeric()).any(|w| ["help", "hilfe", "manual", "handbuch"].iter().any(|h| w.eq_ignore_ascii_case(h)));
+        (!wants_it && !lines.is_empty() && lines.iter().all(|l| is_text(l))).then(|| lines.join(", "))
+    }
+
+    /// What he gets without having asked for it: of a line that failed how it is used, and what the manual has about the question if he hasn't looked there.
+    fn brings(&mut self, is_next: bool, asked: &str, found: &str) -> String {
+        let mut all = String::new();
+        let failed = self.about.done.last().filter(|d| is_next && d.1.trim_end().ends_with("It failed.)")).map(|d| d.0.clone());
+        if is_next && failed.is_none() {
+            return all;
+        }
+        if let Some(line) = failed {
+            let help: Vec<String> = commands_of(&line).into_iter().map(|c| format!("help {c}")).collect();
+            all += &look::up(&help.join(", "), self.books, asked);
+            self.read.extend(help);
+        }
+        if !self.read.iter().any(|r| r.starts_with("man ")) {
+            let near = look::near(asked, self.books);
+            if !near.is_empty() && !found.contains(near.trim_end()) {
+                self.read.push("man".into());
+                all += &near;
+            }
+        }
+        if is_next && !all.is_empty() { format!("\n\nThis is known about it:\n{all}") } else { all }
+    }
+
+    /// Commands of more than one step in these lines that he hasn't used in this talk, and hasn't read about.
+    fn strange(&self, lines: &[String]) -> Vec<&'static str> {
+        let has_used = |name: &str| {
+            let is_in = |line: &str| commands_of(line).contains(&name);
+            self.read.iter().any(|r| r.strip_prefix("help ").is_some_and(|c| c.split(' ').next() == Some(name))) || self.about.ran.iter().any(|l| is_in(l)) || self.kept.said().any(|(_, a)| a.lines().filter_map(|l| l.strip_prefix("$ ")).any(is_in))
+        };
+        let mut all: Vec<&'static str> = lines.iter().flat_map(|l| commands_of(l)).filter(|c| CAREFUL.contains(c) && !has_used(c)).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Facts come before deeds, and before a no: what he wants to use he has read about, and what he says can't be done he has looked for.
+    async fn looks_first(&mut self, all: &mut Vec<(&str, String)>, pieces: &mut Pieces, asked: &str) {
+        for _ in 0..MENDS {
+            let lines = pieces.lines();
+            let strange = if self.does { self.strange(&lines) } else { Vec::new() };
+            let said = pieces.all().0;
+            let denies = lines.is_empty() && pieces.file().is_none() && self.does && !self.read.iter().any(|r| r.starts_with("man")) && words::denies(&said);
+            if strange.is_empty() && !denies {
+                return;
+            }
+            let (found, why) = if denies {
+                // His own words say in which direction he thinks.
+                let near = look::near(&format!("{asked} {said}"), self.books);
+                self.read.push("man".into());
+                if near.is_empty() {
+                    return;
+                }
+                (near, "You say that something can't be done or isn't there, and haven't looked in the manual. Does this say how? Then go its way and write the lines. If it has nothing to do with it, say again what you said, in one sentence.")
+            } else {
+                let help: Vec<String> = strange.iter().map(|c| format!("help {c}")).collect();
+                (self.reads(&help.join(", "), asked), "Nothing has run yet: you haven't used this in this talk, so look first. Is it the right command for what the person wants, with these words and for these files? Then write your whole answer once more, as it was. If not, write the right one instead.")
+            };
+            all.push(("assistant", pieces.raw.clone()));
+            all.push(("user", format!("{found}\n{why}")));
+            let mut new = Pieces::new(false);
+            (new.web, new.list) = (pieces.web, self.list.clone());
+            new.hold();
+            let heard = line::ask(self.ctx, &self.about, all, &mut None, TOKENS, self.waits("Stan looks at it again"), |words| !new.feed(words, &self.known).is_empty()).await;
+            if matches!(heard, Ok(Heard::Cut)) {
+                new.is_cut();
+            }
+            new.end(&self.known);
+            // What he was about to do without looking isn't done then.
+            if !matches!(heard, Ok(Heard::All | Heard::Cut)) {
+                if !strange.is_empty() {
+                    lines.iter().for_each(|l| pieces.refuse(l, "nobody has looked how it is used".into()));
+                    pieces.mend(Vec::new());
+                }
+                return;
+            }
+            self.checks(&mut new).await;
+            if !new.wrong.is_empty() {
+                self.mends(all, &mut new).await;
+            }
+            if new.all().0.is_empty() && new.file().is_none() && strange.is_empty() {
+                return;
+            }
+            *pieces = new;
+        }
+    }
+
+    /// Whoever waits for an answer gets one. He is asked once more if nothing has come.
+    async fn speaks(&mut self, all: &mut Vec<(&str, String)>, pieces: &mut Pieces) {
+        if !pieces.is_silent() {
+            return;
+        }
+        all.push(("assistant", if pieces.raw.trim().is_empty() { "NONE".into() } else { pieces.raw.clone() }));
+        all.push(("user", "The person waits, and sees nothing of that. Say in one short sentence what there is to say: what came of it, or the answer. Nothing about commands.".into()));
+        let mut new = Pieces::new(false);
+        new.hold();
+        let heard = line::ask(self.ctx, &self.about, all, &mut None, TOKENS, self.waits("Stan thinks"), |words| !new.feed(words, &self.known).is_empty()).await;
+        new.end(&self.known);
+        // Only words: for lines it is too late.
+        if matches!(heard, Ok(Heard::All | Heard::Cut)) && new.lines().is_empty() && new.file().is_none() && new.wrong.is_empty() {
+            *pieces = new;
+        }
     }
 
     /// Games and files that he names have to be there: the shell looks. The first line may bring what the others want.
@@ -462,7 +603,7 @@ impl Talk<'_> {
             let wanted = if all.len() == 1 { format!(" The person wants: {}\n", self.asked) } else { String::new() };
             all.push(("user", format!("Nothing is written yet: no such file is on the card, whatever you say.{wanted}{because} Write it now, as a whole and with what the person wants in it. Your answer has exactly this form and nothing before it:\n{}", words::form(text, german))));
             let mut new = Pieces::new(false);
-            let done = line::ask(self.ctx, &self.about, all, &mut None, TOKENS, |words| _ = new.feed(words, &self.known)).await;
+            let done = line::ask(self.ctx, &self.about, all, &mut None, TOKENS, self.waits("Stan writes it"), |words| new.feed(words, &self.known).is_empty() && false).await;
             new.end(&self.known);
             if !matches!(done, Ok(Heard::All)) {
                 break;
@@ -547,9 +688,12 @@ impl Talk<'_> {
             wrong.truncate(MOST_OFFERED);
             let lines: Vec<String> = wrong.iter().map(|(line, why)| format!("$ {line}   ({why})")).collect();
             all.push(("assistant", said));
-            all.push(("user", format!("These lines don't work on Flyback:\n{}\nWrite only the right ones instead, each begins with \"$ \", and nothing else. A text is written again as a whole, from FILE to END. If there is none, one short sentence says what is missing.", lines.join("\n"))));
+            all.push(("user", format!("These lines don't work on Flyback:\n{}\nWrite only the right ones instead, each begins with \"$ \", and nothing else. A text is written again as a whole, from FILE to END. If nothing is left to run, answer the person in one short sentence, and say nothing about commands.", lines.join("\n"))));
             let (mut new, mut heard) = (Pieces::new(false), Vec::new());
-            let done = line::ask(self.ctx, &self.about, all, &mut None, TOKENS, |words| heard.extend(new.feed(words, &self.known))).await;
+            let done = line::ask(self.ctx, &self.about, all, &mut None, TOKENS, self.waits("Stan corrects himself"), |words| {
+                heard.extend(new.feed(words, &self.known));
+                false
+            }).await;
             new.end(&self.known);
             if !matches!(done, Ok(Heard::All)) {
                 break;
@@ -565,6 +709,21 @@ impl Talk<'_> {
         }
         pieces.mend(mended);
     }
+}
+
+/// More than one step, or something that is easily taken for something else: he reads how they are used before he does.
+const CAREFUL: [&str; 25] = [
+    "mkdisk", "hdimage", "unzip", "tar", "cpio", "format", "floppy", "part", "home", "bootdisk", "mount", "umount", "grow", "button", "option", "wifi", "bluetooth", "ssh", "scp", "ftp", "tftp", "get", "dd", "patch", "nc",
+];
+
+/// Whether this line only opens help or a page of the manual.
+fn is_text(line: &str) -> bool {
+    ["man ", "help "].iter().any(|c| line.starts_with(c)) && !line.contains(['|', '>', ';', '&', '$'])
+}
+
+/// The commands of a line, by their own names: also those behind a pipe.
+fn commands_of(line: &str) -> Vec<&'static str> {
+    line.split(['|', ';', '&']).filter_map(|part| crate::table::find(part.split_whitespace().next()?)).map(|c| c.name).collect()
 }
 
 /// `echo a > x.sh`: what he makes so is no script, as a rule.
@@ -623,7 +782,7 @@ fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs, path::Path, println};
+    use std::{env, fs, println};
 
     /// A device as it may stand in a living room.
     fn about() -> About {
@@ -655,12 +814,9 @@ mod tests {
     #[test]
     #[ignore = "by hand"]
     fn measure() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/manual");
-        let names = fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md"));
-        let mut books: Vec<Book> = names.map(|p| (&*String::leak(p.file_stem().unwrap().to_str().unwrap().into()), &*String::leak(fs::read_to_string(&p).unwrap()))).collect();
-        books.sort();
+        let books = crate::manual::pages();
         if let Ok(wanted) = env::var("STAN_LOOK") {
-            return println!("{}", look::up(&wanted, &books));
+            return println!("{}", look::up(&wanted, &books, &env::var("STAN_ASKED").unwrap_or_default()));
         }
         let Ok(said) = env::var("STAN_SAID") else {
             return println!("{}", words::system(&about(), &books, env::var("STAN").is_ok_and(|s| s == "de")));

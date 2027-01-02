@@ -231,14 +231,17 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             page_by_page(ctx, name, input, less::How { numbers: args.has('N'), chop: args.has('S'), fold: args.has('i'), glance: false }).await
         }
         "man" => {
-            if let Some(word) = args.value('k') {
-                return crate::help::about(word, ctx.columns);
-            }
             // `man 1 ls`
-            args.at_most(2)?;
-            let name = args.texts().last().map(|n| String::from(*n)).ok_or_else(|| format!("man: which command? {}", args.usage()))?;
-            let input = crate::help::help(ctx, Some(&name)).await?;
-            page_by_page(ctx, format!("man {name}"), input, less::How::default()).await
+            if args.words.len() > 1 && args.words[0].text.parse::<u8>().is_ok() {
+                args.words.remove(0);
+            }
+            let is_search = args.value('k').is_some();
+            let title = core::iter::once("man").chain(args.texts()).collect::<Vec<_>>().join(" ");
+            let input = manual(ctx, args).await?;
+            if is_search {
+                return Ok(input);
+            }
+            page_by_page(ctx, title, input, less::How::default()).await
         }
         "tree" => {
             let deepest = args.value('L').map_or(Some(usize::MAX), |n| n.parse().ok()).filter(|n| *n > 0).ok_or("tree: -L how deep?")?;
@@ -997,6 +1000,29 @@ pub fn is_seen(ctx: &Ctx) -> bool {
 }
 
 /// Nobody can turn pages in a file or a pipe: all of it goes there.
+/// What the shell knows itself needs no other file. All else is in the manual, and that is beside the kernel.
+async fn manual(ctx: &Ctx, args: Args) -> Res<Input> {
+    let name = args.texts().join(" ");
+    let word = args.value('k').map(String::from);
+    if word.is_none() && table::find(&name).or_else(|| table::other(&name).map(|o| o.1)).is_some() {
+        return crate::help::help(ctx, Some(&name)).await;
+    }
+    let why = match crate::errand::here::run(ctx, "man", args.flags, args.words, None).await {
+        Ok(input) => return Ok(input),
+        Err(why) => why,
+    };
+    if let Some(word) = word {
+        let mut lines = crate::help::named(&word, ctx.columns);
+        // Without the pages the commands are still there.
+        if lines.is_empty() || !why.contains(crate::errand::FILE) {
+            return Err(why);
+        }
+        lines.push(text::line(Ink::Dim, why));
+        return Ok(Fixed::of(lines.into_iter().map(|l| Thing::Row(l, None))));
+    }
+    if name.is_empty() { Err(why) } else { crate::help::help(ctx, Some(&name)).await.map_err(|_| why) }
+}
+
 async fn page_by_page(ctx: &Ctx, name: String, input: Input, how: less::How) -> Res<Input> {
     if is_seen(ctx) { less::less(ctx, name, input, how).await.map(|()| none()) } else { Ok(input) }
 }

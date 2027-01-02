@@ -11,7 +11,7 @@ Or ask him how something is done. Then he explains it and puts the command into 
 ask how do I copy a disk to the stick?
 ```
 
-He answers in your language.
+He answers in your language. Before he does something of more than one step he reads in this manual how it is done. Flyback shows what he reads, and how long he has been thinking.
 
 ### What he needs
 
