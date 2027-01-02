@@ -119,7 +119,7 @@ fn images_for_an_amiga() {
     }
     assert!(d.run("part show big.hdf:2").contains("name      Games"), "{}", d.last());
     go_on(&mut d, "part remove big.hdf:1");
-    assert!(d.last().ends_with("~/big.hdf:1 is gone") && !d.run("part show big.hdf").contains("Workbench"), "{}", d.last());
+    assert!(d.last().ends_with("~/big.hdf:1 is gone. The numbers behind it moved: 2 (DH1) is 1 now") && !d.run("part show big.hdf").contains("Workbench"), "{}", d.last());
 
     for (line, says) in [
         ("part resize big.hdf:1 1M", "only FAT32 and exFAT"), ("part format -t fat16 -n X big.hdf:1", "an Amiga's"), ("part add -n X big.hdf:1", "a whole disk is meant"), ("part format -n a:b work.hdf", "without : or /"),
@@ -654,7 +654,7 @@ fn over_an_old_copy() {
 fn into_many_files() {
     let mut d = two(full(80_000));
     assert!(d.run("part copy -b 1M 3 /net/nas/a.img").contains("a.img.001 to .040"), "{}", d.last());
-    assert_eq!(d.run("ls /net/nas | grep -c a.img"), "40");
+    assert_eq!(d.run("ls /net/nas | grep -c a.img.0"), "40");
 }
 
 #[test]
@@ -704,7 +704,7 @@ fn what_goes_nowhere() {
         entry(&mut all, 70_000 * 512 + 446, 0x83, 2048, 5000);
         all
     });
-    d.world.platters[2].1 = disk(100_000, &[(0x0C, 2048, &full(5000))]);
+    d.world.platters[2].1 = disk(200_000, &[(0x0C, 2048, &full(5000))]);
     d.world.put("/home/a.img", Kind::File, &full(100));
     let before = d.world.platters.clone();
     // The note about a change is no partition, and a logical one can't be given another kind.
@@ -726,4 +726,138 @@ fn what_goes_nowhere() {
     assert!(asked.replace('\n', " ").contains("On it now: NTFS (1.4M), Linux (2.4M).") && asked.contains("Disk 3, Stick 3.0, 48M. To do it type its name: Stick 3.0"), "{asked}");
     let asked = agree(&mut d, "part remove 3:2", "no");
     assert!(asked.contains("On it now: NTFS (1.4M)."), "{asked}");
+}
+
+// From the second review.
+
+/// Of a file system that nobody here knows only the file beside the copy tells how long all of it is.
+#[test]
+fn the_end_of_several_is_missing() {
+    let linux = made(80_000, &["mkfs.ext4", "-q", "-F", "-L", "LINUX"], "");
+    let mut d = two(disk(200_000, &[(0x83, 2048, &linux)]));
+    let said = d.run("part copy -b 10M 3:1 /net/nas/a.img");
+    assert!(said.contains("a.img.001 to .004"), "{said}");
+    assert_eq!(d.world.data("/net/nas/a.img.size"), "part of Flyback, bytes: 40960000\n");
+    d.world.platters[2].1 = disk(200_000, &[(0x83, 2048, &full(80_000))]);
+    let before = d.world.platters.clone();
+    let line = "part copy /net/nas/a.img 5:1";
+    let last = bytes(&d, "/net/nas/a.img.004");
+    for short in [None, Some(&last[..last.len() - 512])] {
+        d.world.nodes.remove("/net/nas/a.img.004");
+        if let Some(short) = short {
+            d.world.put("/net/nas/a.img.004", Kind::File, short);
+        }
+        assert!(d.run(line).replace('\n', " ").contains("A part of it is missing") && !d.shell.is_busy() && d.world.platters == before, "{}", d.last());
+    }
+    // Without that file nobody knows, and the question says so. As it does for those of another program.
+    d.world.nodes.remove("/net/nas/a.img.004");
+    for size in [None, Some("a holiday\n"), Some("part of Flyback, bytes: many\n")] {
+        d.world.nodes.remove("/net/nas/a.img.size");
+        if let Some(size) = size {
+            d.world.put("/net/nas/a.img.size", Kind::File, size.as_bytes());
+        }
+        assert!(d.run(line).replace('\n', " ").contains("Nothing tells how long all of it is: the end may be missing"), "{}", d.last());
+        d.press(0x28);
+        assert!(d.world.platters == before);
+    }
+    // What isn't Flyback's stays.
+    d.world.put("/net/nas/a.img.size", Kind::File, b"a holiday\n");
+    assert!(d.run("part copy -b 10M 3:1 /net/nas/a.img").contains("a.img.size is something else"), "{}", d.last());
+    assert_eq!(d.world.data("/net/nas/a.img.size"), "a holiday\n");
+    d.world.nodes.remove("/net/nas/a.img.size");
+    // And all of it comes back.
+    d.run("part copy -b 10M 3:1 /net/nas/a.img");
+    d.press(0x28);
+    d.settle();
+    agree(&mut d, line, "Empty one");
+    assert!(d.last().contains("compared") && !d.last().contains("may be missing") && d.world.platters[2].1[2048 * 512..][..linux.len()] == linux, "{}", d.last());
+}
+
+/// Zeros at the beginning don't say that nothing is on it.
+#[test]
+fn an_image_that_begins_with_zeros() {
+    for (at, size) in [(200 << 10, 20 << 20), (19 << 20, 20 << 20), (299 << 20, 300 << 20)] {
+        let mut image = vec![0u8; size];
+        image[at..].fill(0x42);
+        for line in ["part add -n NEW r.img", "part format -n NEW r.img", "sh s.sh", "echo y | part format -n NEW r.img"] {
+            let mut d = desk(80);
+            d.world.put("/home/r.img", Kind::File, &image);
+            d.world.put("/home/s.sh", Kind::File, b"part format -n NEW r.img\n");
+            d.run(line);
+            d.settle();
+            assert_eq!(d.shell.question().is_some(), !line.starts_with("sh"), "{line} {at}: {}", d.last());
+            assert!(d.shell.question().is_some() || d.last().contains("only a person"), "{line} {at}: {}", d.last());
+            d.press(0x28);
+            assert!(bytes(&d, "/home/r.img") == image, "{line} {at}");
+        }
+    }
+    // One of zeros only is as good as new, and what mkdisk makes is its own.
+    let mut d = desk(80);
+    d.world.put("/home/r.img", Kind::File, &vec![0; 20 << 20]);
+    d.world.put("/home/s.sh", Kind::File, b"part format -n NEW r.img\nmkdisk -s 80M -n GAMES g.img\n");
+    d.run("sh s.sh");
+    d.settle();
+    assert!(d.run("part show r.img").contains("NEW") && d.run("part show g.img").contains("GAMES"), "{}", whole(&d));
+}
+
+fn whole(d: &Desk) -> String {
+    format!("{:?}", d.shell.transcript().blocks.last())
+}
+
+/// The volume has no folder any more once the disk is taken.
+#[test]
+fn changes_by_the_name_of_a_folder() {
+    for (line, says) in [("part name /usb/HOLIDAY GAMES", "3:1 is GAMES now"), ("part resize Größe 36M", "3:2 has 36M now"), ("part remove HOLIDAY", "3:1 is gone"), ("part name 3:1 GAMES", "3:1 is GAMES now")] {
+        let mut d = desk(80);
+        d.after = Some(|w, _| if w.platters[1].2 { w.platters[1].0.volumes.clear() });
+        agree(&mut d, line, "HOLIDAY");
+        assert!(d.last().lines().last().unwrap().contains(says), "{line}: {}", d.last());
+    }
+}
+
+/// Another disk, as large and called the same, has got the number while the questions stood there.
+#[test]
+fn another_disk_with_the_number() {
+    let fs = |name: &str| made(140_000, &["mkfs.fat", "-F", "32", "-s", "1", "-n", name, "-i", "12345678"], "b.txt");
+    let mut signed = disk(200_000, &[(0x0C, 2048, &fs("HOLIDAY"))]);
+    signed[440] ^= 1;
+    let others = [("table", disk(200_000, &[(0x0C, 4096, &fs("HOLIDAY"))])), ("number", signed), ("name", disk(200_000, &[(0x0C, 2048, &fs("WEDDING"))]))];
+    for (what, other) in others {
+        for line in ["part copy 3 5", "part copy 3:1 5:1", "part format -t exfat -n X 5:1", "part remove 5:1", "part name 5:1 X"] {
+            let mut d = two(disk(200_000, &[(0x83, 2048, &full(140_000))]));
+            d.world.platters[2].1 = disk(200_000, &[(0x0C, 2048, &fs("HOLIDAY"))]);
+            d.run(line);
+            d.press(0x4F);
+            d.press(0x28);
+            d.world.platters[2].1 = other.clone();
+            d.run("Empty one");
+            assert!(d.world.platters[2].1 == other && d.last().replace('\n', " ").contains("it isn't as it was when the question was asked"), "{what}, {line}: {}", d.last());
+        }
+    }
+    // The one that is copied, too.
+    let mut d = two(disk(200_000, &[(0x0C, 2048, &fs("HOLIDAY"))]));
+    let before = d.world.platters[2].1.clone();
+    d.run("part copy 3 5");
+    d.press(0x4F);
+    d.press(0x28);
+    d.world.platters[1].1 = disk(200_000, &[(0x0C, 4096, &fs("HOLIDAY"))]);
+    d.run("Empty one");
+    assert!(d.world.platters[2].1 == before && d.last().contains("3: it isn't as it was"), "{}", d.last());
+}
+
+/// An Amiga counts its partitions: one goes, and those behind it have other numbers.
+#[test]
+fn numbers_of_an_amiga_move() {
+    let mut d = desk(80);
+    d.run("mkdisk -s 12M a.hdf");
+    for name in ["One", "Two", "Three"] {
+        go_on(&mut d, &format!("part add -n {name} -s 3M a.hdf"));
+    }
+    let asked = go_on(&mut d, "part remove a.hdf:1").replace('\n', " ");
+    assert!(asked.contains("Amiga OFS One") && asked.contains("those behind it get other numbers"), "{asked}");
+    let said = d.last().replace('\n', " ");
+    assert!(said.contains("~/a.hdf:1 is gone. The numbers behind it moved: 2 (DH1) is 1 now, 3 (DH2) is 2 now"), "{said}");
+    assert!(d.run("part show a.hdf:1").contains("name      Two"), "{}", d.last());
+    let said = { go_on(&mut d, "part remove a.hdf:2"); d.last() };
+    assert!(said.ends_with("~/a.hdf:2 is gone"), "{said}");
 }

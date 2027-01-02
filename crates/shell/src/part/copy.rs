@@ -33,6 +33,10 @@ const LARGEST_FAT: u64 = u32::MAX as u64;
 const MOST_FILES: u64 = 200;
 /// The remark at the beginning of a packed one, and behind it the bytes of what is in it.
 const REMARK: &str = "part of Flyback, bytes: ";
+/// Several files that aren't packed have no head: the same words are in a file of their own beside them, behind all others for whoever joins them with a pattern.
+const SIZE: &str = ".size";
+/// More isn't in there.
+const LONGEST_SIZE: u64 = 64;
 pub const STOPPED: &str = "stopped";
 
 /// Tells a person how far it is, and hears whether they still want it.
@@ -111,6 +115,21 @@ enum Some_ {
     Zeros(u64),
 }
 
+fn said(remark: &[u8]) -> Option<u64> {
+    text::number(core::str::from_utf8(remark).ok()?.strip_prefix(REMARK)?)
+}
+
+/// What the file beside several says. `Some(None)`: it is there, and isn't Flyback's.
+async fn beside(ctx: &Ctx, name: &str) -> Res<Option<Option<u64>>> {
+    let path = format!("{name}{SIZE}");
+    let Some(f) = ctx.look(&path).await? else { return Ok(None) };
+    if f.is_folder() || f.entry.size > LONGEST_SIZE {
+        return Ok(Some(None));
+    }
+    let data = ctx.read(&f.path, 0, LONGEST_SIZE as usize).await?;
+    Ok(Some(said(data.trim_ascii_end())))
+}
+
 enum From {
     Disk { source: Source, areas: Areas, at: u64 },
     Files { files: Vec<Found>, n: usize, at: u64, gunzip: Option<Gunzip>, more: Vec<u8>, over: bool },
@@ -124,7 +143,7 @@ impl From {
     /// So many bytes it says that the whole has.
     fn said(&self) -> Option<u64> {
         let From::Files { gunzip: Some(gunzip), .. } = self else { return None };
-        core::str::from_utf8(gunzip.remark()).ok()?.strip_prefix(REMARK)?.parse().ok()
+        said(gunzip.remark())
     }
 
     /// `None`: that was all. Whole blocks, but for the end of a file.
@@ -192,6 +211,8 @@ struct Files<'a> {
     to: String,
     each: Option<u64>,
     pens: Vec<Pen>,
+    /// The one that tells how long all of them are.
+    size: Option<Pen>,
     /// Bytes in the last one, and in all.
     at: u64,
     all: u64,
@@ -223,7 +244,7 @@ impl Files<'_> {
     }
 
     async fn give_up(&mut self) {
-        for pen in &mut self.pens {
+        for pen in self.pens.iter_mut().chain(&mut self.size) {
             pen.give_up().await;
         }
     }
@@ -249,7 +270,7 @@ impl Files<'_> {
         if let Some((_, first)) = old.iter().find(|o| o.0 == 1) {
             self.ctx.remove(first).await?;
         }
-        for pen in self.pens.iter_mut().skip(1) {
+        for pen in self.size.iter_mut().chain(self.pens.iter_mut().skip(1)) {
             pen.finish().await?;
         }
         for (_, path) in old.iter().filter(|o| o.0 as usize > self.pens.len()) {
@@ -434,6 +455,10 @@ async fn into(tell: &mut Tell<'_>, place: Place, to: &str, how: How) -> Res<Stri
     if !packed && how.each.is_some_and(|each| all.div_ceil(each) > MOST_FILES) {
         return Err(wrong(&format!("that would be more than {MOST_FILES} files: make them larger with -b")));
     }
+    let has_size = how.each.is_some() && !packed;
+    if has_size && beside(&ctx, to).await? == Some(None) {
+        return Err(format!("{}{SIZE} is something else, and how long the copy is goes there: take another name", path::shown(to)));
+    }
     // Asked once, and before anything is read.
     let old = if how.each.is_some() { pieces(&ctx, to).await? } else { Vec::new() };
     let keeps = match &old[..] {
@@ -450,7 +475,10 @@ async fn into(tell: &mut Tell<'_>, place: Place, to: &str, how: How) -> Res<Stri
         return Err("nothing was copied".into());
     }
     let left = left_out(&areas);
-    let mut files = Files { ctx: &ctx, to: to.into(), each: how.each, pens: Vec::new(), at: 0, all: 0 };
+    let mut files = Files { ctx: &ctx, to: to.into(), each: how.each, pens: Vec::new(), size: None, at: 0, all: 0 };
+    if has_size {
+        files.size = Some(Pen::on(&ctx, &format!("{to}{SIZE}"), true, PIECE).await);
+    }
     let done = write(tell, &place, areas, &mut files, &old, packed, how.all).await;
     if let Err(why) = done {
         files.give_up().await;
@@ -514,6 +542,9 @@ async fn write(tell: &mut Tell<'_>, place: &Place, areas: Areas, files: &mut Fil
     let meanwhile = || format!("{}: files were written there meanwhile, so the copy doesn't fit together. Nothing of it was kept. An open game saves every minute: end it first", place.name);
     if !place.areas(whole).await?.is_same(&areas) {
         return Err(meanwhile());
+    }
+    if let Some(pen) = &mut files.size {
+        pen.add(format!("{REMARK}{len}\n").as_bytes()).await?;
     }
     let there = files.closed().await?;
     let mut from = From::Disk { source: place.source.clone(), at: start, areas };
@@ -629,16 +660,24 @@ impl Load {
         first.resize(first.len().next_multiple_of(BLOCK), 0);
         let mut odd = String::new();
         let missing = |all: u64| format!("there should be {} in it, and there are only {}", text::size(all), text::size(bytes));
-        match from.said() {
+        let several = if packed { None } else { stem(&files[0].path) };
+        let told = match several {
+            Some(name) => beside(&ctx, name).await?.flatten(),
+            None => from.said(),
+        };
+        match told {
             Some(all) if all == bytes => (),
+            Some(all) if all < bytes => return Err(format!("{name}: there is more in it than the {} that it should have: one of its files is another one's", text::size(all))),
             Some(all) => return Err(format!("{name}: {}. A part of it is missing", missing(all))),
             None => {
                 // What it begins with tells how far it should go.
                 let all = table::least(&first).saturating_mul(BLOCK as u64);
-                if all > bytes && files.len() > 1 {
+                if all > bytes && (files.len() > 1 || several.is_some()) {
                     return Err(format!("{name}: {}. A part of it is missing", missing(all)));
                 } else if all > bytes {
                     odd = format!(" Something may be missing: by its own table {}.", missing(all));
+                } else if several.is_some() {
+                    odd = " It is in several files. Nothing tells how long all of it is: the end may be missing.".into();
                 }
             }
         }
@@ -679,7 +718,8 @@ async fn onto(tell: &mut Tell<'_>, from: &str, to: &str, how: How) -> Res<String
     if load.bytes > room {
         return Err(wrong(format!("{} has {}, and there is only room for {}", load.name, text::size(load.bytes), text::size(room))));
     }
-    let words = format!("All that is on {} is gone then, and {}, {}, takes its place. {}{}", if part.is_some() { format!("partition {}", target.name) } else { "it".into() }, load.name, text::size(load.bytes), there(&target).await, load.odd);
+    let was = there(&target).await;
+    let words = format!("All that is on {} is gone then, and {}, {}, takes its place. {}{}", if part.is_some() { format!("partition {}", target.name) } else { "it".into() }, load.name, text::size(load.bytes), was, load.odd);
     favour(&ctx, Favour::Takes(target.number(), words)).await?;
     // Nothing of it is as it was from the first block on.
     let begun = Cell::new(false);
@@ -687,12 +727,12 @@ async fn onto(tell: &mut Tell<'_>, from: &str, to: &str, how: How) -> Res<String
         // While the questions stood there somebody may have changed one of them.
         const CHANGED: &str = "it isn't as it was when the question was asked";
         let now = Place::find(&ctx, &target.name).await?;
-        if now.source.blocks() != target.source.blocks() || now.part != target.part && part.is_some() {
+        if !target.is_still(&now) || there(&now).await != was {
             return Err(wrong(CHANGED.into()));
         }
         if let What::Disk(place, _) = &mut load.from {
             let new = Place::find(&ctx, &place.name).await?;
-            if (new.source.blocks(), &new.part) != (place.source.blocks(), &place.part) && !(new.part.is_none() && place.part.as_ref().is_none_or(|p| p.number == 0)) {
+            if !place.is_still(&new) {
                 return Err(format!("{}: {CHANGED}", place.name));
             }
             **place = new;

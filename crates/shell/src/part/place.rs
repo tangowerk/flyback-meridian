@@ -3,6 +3,7 @@
 use crate::{errand::{self, Favour}, path, work::{Ctx, Res}};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use flyback_home::{BlockDeed, Platter};
+use flyback_zip::crc;
 use flyback_platter::{Areas, Medium, Part, Sort, Table, Volume, volume::volume};
 
 /// What the card is called, whatever its number.
@@ -122,6 +123,8 @@ pub struct Place {
     pub locked: String,
     /// As in `Platter`.
     pub volumes: Vec<(String, u64)>,
+    /// A sum over where its table is: another disk as large, or the same one changed, has another one.
+    pub mark: u32,
 }
 
 fn word(d: &Platter) -> String {
@@ -215,14 +218,29 @@ impl Place {
     }
 
     async fn on(source: Source, name: String, d: &Platter, number: Option<u32>) -> Res<Self> {
+        /// An MBR, a GPT with all its entries, the usual place of an RDB.
+        const TABLE: u64 = 34;
         let table = Table::of(&source).await?;
-        let mut place = Self { bytes: source.blocks * 512, source, name, device: d.name.clone(), table, part: None, folder: String::new(), locked: d.locked.clone(), volumes: d.volumes.clone() };
+        // Without a table there are counts of a file system soon, which change with every file.
+        let blocks = if table.sort == Sort::None { 1 } else { TABLE.min(source.blocks) };
+        let mark = crc(!0, &source.read(0, blocks as u32).await?);
+        let mut place = Self { mark, bytes: source.blocks * 512, source, name, device: d.name.clone(), table, part: None, folder: String::new(), locked: d.locked.clone(), volumes: d.volumes.clone() };
         if let Some(n) = number {
             let part = place.table.find(n).cloned().ok_or_else(|| format!("it has no partition {n}"))?;
             place.folder = folder(d, part.from);
             place.take(Some(part));
         }
         Ok(place)
+    }
+
+    /// The partition that is meant, `None`: all of it, also if that is one volume.
+    fn meant(&self) -> Option<&Part> {
+        self.part.as_ref().filter(|p| p.number > 0)
+    }
+
+    /// Whether `now`, found later, is the same disk or image as it was then.
+    pub fn is_still(&self, now: &Self) -> bool {
+        (self.source.blocks, self.mark, &self.table.parts) == (now.source.blocks, now.mark, &now.table.parts) && self.meant() == now.meant()
     }
 
     fn take(&mut self, part: Option<Part>) {

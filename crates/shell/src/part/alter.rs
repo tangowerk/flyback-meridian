@@ -171,7 +171,10 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
             table.may_have(new.form).and_then(|()| new.fits(table, part.from, part.len)).map_err(wrong)?;
             (format!("Partition {called} is made new with {}: all that is on it is gone then.", new.form.name()), Job::Format(new))
         }
-        Act::Remove => (format!("Partition {called} goes away, with all that is on it."), Job::Remove),
+        Act::Remove => {
+            let more = if moved(table, part.number).is_empty() { "" } else { " An Amiga counts them one after the other: those behind it get other numbers." };
+            (format!("Partition {called} goes away, with all that is on it.{more}"), Job::Remove)
+        }
         Act::Name(name) => {
             let v = volume(m, part.from, part.len, false).await?;
             let form = match v.kind {
@@ -207,10 +210,15 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
         Job::Format(_) | Job::Remove => format!("{what} {}", there(&Place { part: Some(part.clone()), ..Place::find(&ctx, disk).await? }).await),
         _ => what,
     };
+    let was = there(&place).await;
     m.ask(what).await?;
-    // While the question stood there somebody may have changed it.
-    let now = Place::find(&ctx, disk).await;
-    if !whole && !now.is_ok_and(|now| now.table.parts == place.table.parts) {
+    // While the question stood there somebody may have changed it, or plugged in another one. By its number: a disk that is taken has no folders.
+    let now = Place::find(&ctx, if is_image { disk } else { &place.name }).await;
+    let is_same = match &now {
+        Ok(now) => place.is_still(now) && there(now).await == was,
+        Err(_) => false,
+    };
+    if !is_same {
         m.give_back().await?;
         return Err(wrong("it isn't as it was when the question was asked. Nothing was changed".into()));
     }
@@ -223,12 +231,23 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
         Job::Whole(new) => format!("{} is {} now, with {}", path::name(&called), new.label, new.form.name()),
         Job::Add(_, _, new) => format!("{} is there, with {}", new.label, new.form.name()),
         Job::Format(new) => format!("{called} is {} now, with {}", new.label, new.form.name()),
-        Job::Remove => format!("{called} is gone"),
+        Job::Remove => match moved(table, part.number) {
+            moved if moved.is_empty() => format!("{called} is gone"),
+            moved => format!("{called} is gone. The numbers behind it moved: {moved}"),
+        },
         Job::Name(name) => format!("{called} is {name} now"),
         Job::Resize(len) => format!("{called} has {} now, and all is in order", text::size(len * 512)),
         Job::Finish => format!("{} is whole again", place.name),
     };
     Ok(said)
+}
+
+/// Whose numbers are others once this one is gone. Only an RDB has none of its own: it is a chain, and they are counted.
+fn moved(table: &Table, gone: u32) -> String {
+    let mut behind: Vec<&Part> = table.parts.iter().filter(|p| table.sort == Sort::Rigid && p.number > gone).collect();
+    behind.sort_by_key(|p| p.number);
+    let all: Vec<String> = behind.into_iter().map(|p| format!("{} ({}) is {} now", p.number, p.name, p.number - 1)).collect();
+    all.join(", ")
 }
 
 enum Job {
