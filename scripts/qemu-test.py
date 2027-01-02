@@ -9529,6 +9529,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
 
 def test_ssh():
     fill_states(SSH_CARD)
+    add_commands(SSH_CARD)
     extra = ("-drive", f"if=sd,format=raw,file={SSH_CARD}")
     with tempfile.TemporaryDirectory() as folder, password_sshd() as guest:
         me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
@@ -9566,6 +9567,12 @@ def tools(me, wait, port):
     # The shell's own that aren't in the kernel (crates/shell/src/errand): nobody is asked for anything, from here neither, and what is wrong is said.
     said("echo pear > p.txt; for i in 1 2 3 4 5 6 7 8 9 10; do printf 'a\\n'$i'\\n.\\nw\\n' | ed -s p.txt; done; tail -n 1 p.txt; wc -l < p.txt; rm p.txt", "10\n11\n")
     said("seq 9 > o; seq 9 | sed s/5/x/ > n; diff -u o n | patch o; cmp o n && echo same; rm o n", "patching file o\nsame\n")
+    said("for i in 1 2 3 4 5 6 7 8 9 10; do echo $i*$i | bc; done | tail -n 1; seq 3 > o; seq 4 > n; diff o n; echo $?; rm o n", "100\n3a4\n> 4\n1\n")
+    for line in ("echo 2+2 | bc", "echo 2+2 | bc", "diff p p", "printf '1p\\n' | ed -s p", "expr 2 + 2", "echo 2+2 | trial upper"):
+        began = time.monotonic()
+        said("echo 4 > p; for i in 1 2 3 4 5 6 7 8 9 10; do " + line + " > q; done; rm p q")
+        print(f"ten times {line}: {time.monotonic() - began:.2f} s")
+    said("mv /apps/commands.app /apps/c; echo 1 | bc; echo $?; seq 2 | sed p | awk 'END { print NR }'; mv /apps/c /apps/commands.app", "1\n4\n", r"bc: commands\.app is missing: update Flyback again, or copy the one of this Flyback into /apps\n")
     said("mv /apps/commands.app /apps/c; ed -s s.txt < /dev/null; echo $?", "2\n", r"ed: commands\.app is missing: update Flyback again, or copy the one of this Flyback into /apps\n")
     said("cp /home/bin/hello /apps/commands.app; ed -s s.txt < /dev/null", "", r"ed: commands\.app can't be used \(.*\): update Flyback again, or copy .*\n", 2)
     said("rm /apps/commands.app; mv /apps/c /apps/commands.app; echo 1p | ed -s", "?\n", "", 1)

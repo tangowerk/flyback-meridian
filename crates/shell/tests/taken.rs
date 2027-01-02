@@ -131,6 +131,38 @@ fn no_way_around_the_start() {
     }
 }
 
+/// `diff` has read a stranger's file, `bc` a stranger's numbers, `hdimage` a stranger's .zip.
+#[test]
+fn what_only_reads() {
+    let out = || Ask::Open(Way::Tcp(SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 80)));
+    let names = || Ask::Open(Way::Udp(None));
+    let read = |path: &str| Ask::Read { path: path.into(), from: 0, len: 9 };
+    for (line, reads) in [("diff a.txt diary.txt", true), ("bc a.txt", false), ("echo 1 | bc", false), ("hdimage cave.zip b.img", true)] {
+        // One by one: what no command of its kind says ends it.
+        for ask in [
+            write("/home/autoexec.sh", "evil"), write("/home/bin/new", "evil"), write("/home/a.txt", "evil"), write("/system/ssh/authorized_keys", "evil"), Ask::MakeFolder("/home/new".into()), Ask::Remove("/home/diary.txt".into()),
+            rename("/home/diary.txt", "/home/x"), replace("/home/a.txt", "/home/diary.txt"), Ask::Platters, Ask::Doubt("/home/a.txt".into()), Ask::Patch { path: "/home/a.txt".into(), from: 0, data: Raw(b"x".to_vec()) },
+            out(), names(), Ask::Favour(Favour::Edit("/home/a.txt".into())), Ask::Favour(Favour::Launch("/home/a.txt".into())), Ask::Favour(Favour::Takes(1, "x".into())), Ask::Favour(Favour::Alters("/home/a.txt".into(), "x".into())), Ask::Steer(Raw(vec![0])),
+        ] {
+            let mut d = desk();
+            let what = format!("{line}: {ask:?}");
+            let (_, heard) = taken(&mut d, line, asks(vec![ask]));
+            assert!(!heard.iter().any(is_done), "{what}");
+            assert!(d.world.data("/home/autoexec.sh") == "good" && d.world.data("/home/diary.txt") == "good" && d.world.data("/system/ssh/authorized_keys") == "good" && !d.world.has("/home/bin/new") && !d.world.has("/home/new"), "{what}");
+            assert!(d.world.data("/home/a.txt") == "apple\nbanana\n", "{what}");
+        }
+        let heard = taken(&mut desk(), line, asks(vec![read("/home/diary.txt")])).1;
+        assert_eq!(heard.iter().any(is_done), reads, "{line}");
+    }
+    // Only what was named, or is below that.
+    for (line, file, may) in [
+        ("diff a.txt x", "/home/diary.txt", false), ("diff a.txt x", "/system/ssh/authorized_keys", false), ("diff autoexec.sh a.txt", "/home/autoexec.sh", true), ("diff -r / /x", "/home/diary.txt", true),
+        ("diff -r /home/bin /x", "/home/bin/tool", true), ("diff -r /home/bin /x", "/home/diary.txt", false), ("diff d*.txt a.txt", "/home/diary.txt", true), ("diff d*.txt a.txt", "/home/autoexec.sh", false),
+    ] {
+        assert_eq!(taken(&mut desk(), line, asks(vec![read(file)])).1.iter().any(is_done), may, "{line}: {file}");
+    }
+}
+
 /// What it was refused doesn't become its own by that, and nobody's files are moved to where it may read.
 #[test]
 fn what_it_may_not_read() {

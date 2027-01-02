@@ -31,7 +31,7 @@ enum Kind {
     Packs,
     /// `floppy`: the one or two files that are named to it, and its own.
     Named,
-    /// `diff`: reads any file, and can bring nothing of it anywhere.
+    /// `diff`: reads what is named to it, files and whole folders, and can bring nothing of it anywhere.
     Reads,
     /// `bc`: has what comes through the pipe or from a person, and nothing else.
     Counts,
@@ -103,7 +103,7 @@ impl Leave {
         let words = job.flags.iter().filter(|f| match kind {
             Kind::Patches => f.0 == 'o',
             Kind::Packs => f.0 == 'F',
-            Kind::Named => false,
+            Kind::Named | Kind::Reads => false,
             _ => true,
         });
         let words = words.map(|f| &f.1).chain(job.words.iter().filter(|_| kind != Kind::Packs).map(|w| &w.0));
@@ -128,7 +128,7 @@ impl Leave {
                 // Nothing is called like no file.
                 _ => String::new(),
             };
-        } else if !matches!(kind, Kind::Edits | Kind::Patches | Kind::Packs) {
+        } else if !matches!(kind, Kind::Edits | Kind::Patches | Kind::Packs | Kind::Reads) {
             named.push(job.folder.clone());
         }
         let gift = job.flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| path::whole(&job.folder, &f.1)).filter(|p| !is_beams(p) && !reach::is_short(p));
@@ -265,6 +265,8 @@ impl Leave {
             }
             Kind::Packs => self.gives && self.folder.is_empty() && called(path) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder)),
             Kind::Asks | Kind::Own | Kind::Reads | Kind::Counts => false,
+            // One disk, and a person has said where, or it goes to the others.
+            Kind::Images if self.command == "hdimage" && !called(path) && path::inside(path, crate::hdimage::GAMES).is_none() => false,
             Kind::Saves | Kind::Carries | Kind::Images => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
         }
     }
@@ -317,7 +319,13 @@ impl Leave {
         }
         let on_the_way = || self.own.iter().any(|own| path::inside(own, path).is_some());
         let may = self.is_own(path) || match (self.kind, deed) {
-            (Kind::Edits | Kind::Patches | Kind::Reads, Deed::Look | Deed::Read) => true,
+            (Kind::Edits | Kind::Patches, Deed::Look | Deed::Read) => true,
+            (Kind::Reads, Deed::Look) => true,
+            // A pattern says which files of its folder, and that is read for it.
+            (Kind::Reads, Deed::Read) => self.is_named(|n| {
+                let (folder, pattern) = (path::parent(n), path::name(n));
+                path::inside(path, n).is_some() || path::is_pattern(pattern) && (path::same(path, folder) || path::same(path::parent(path), folder) && path::fits(pattern, path::name(path)))
+            }),
             (Kind::Edits | Kind::Named, Deed::Folder) | (Kind::Asks | Kind::Counts | Kind::Reads, _) => false,
             (Kind::Named, Deed::Look | Deed::Read) if !is_beams(path) && self.is_named(|n| path::same(n, path)) => true,
             (Kind::Named, Deed::Remove) => self.is_open(path) && made.has(path),
