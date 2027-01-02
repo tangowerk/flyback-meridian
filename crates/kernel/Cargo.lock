@@ -470,6 +470,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-floppy"
+version = "0.3.0"
+
+[[package]]
 name = "flyback-games"
 version = "0.4.0"
 dependencies = [
@@ -630,6 +634,7 @@ dependencies = [
  "flyback-home",
  "flyback-remote",
  "flyback-secure",
+ "flyback-usb",
  "getrandom",
  "smoltcp",
 ]
@@ -755,6 +760,7 @@ dependencies = [
  "flyback-classic",
  "flyback-control",
  "flyback-files",
+ "flyback-floppy",
  "flyback-games",
  "flyback-home",
  "flyback-modem",

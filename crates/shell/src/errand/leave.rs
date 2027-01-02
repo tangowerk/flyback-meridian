@@ -29,6 +29,8 @@ enum Kind {
     Patches,
     /// `cpio`: reads what is named to it, and writes below one folder, or one file.
     Packs,
+    /// `floppy`: the one or two files that are named to it, and its own.
+    Named,
     /// These only ask somebody.
     Asks,
     /// Keeps its own files.
@@ -83,6 +85,7 @@ impl Leave {
             "curl" | "wget" => (Kind::Carries, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
             "ask" => (Kind::Own, &[places::TALK]),
+            "floppy" => (Kind::Named, &[places::FLOPPY]),
             STORY => (Kind::Own, &[crate::story::FOLDER]),
             _ => (Kind::Asks, &[]),
         };
@@ -91,6 +94,7 @@ impl Leave {
         let words = job.flags.iter().filter(|f| match kind {
             Kind::Patches => f.0 == 'o',
             Kind::Packs => f.0 == 'F',
+            Kind::Named => false,
             _ => true,
         });
         let words = words.map(|f| &f.1).chain(job.words.iter().filter(|_| kind != Kind::Packs).map(|w| &w.0));
@@ -107,7 +111,15 @@ impl Leave {
                 _ => folder.clear(),
             }
         }
-        if !matches!(kind, Kind::Edits | Kind::Patches | Kind::Packs) {
+        if kind == Kind::Named {
+            // The first word says what is to be done. Without an ending the new file gets one.
+            named = named.into_iter().skip(1).take(2).collect();
+            folder = match (job.words.first(), named.last()) {
+                (Some(verb), Some(to)) if ["read", "convert"].iter().any(|v| path::same(v, &verb.0)) => if path::name(to).contains('.') { to.clone() } else { format!("{to}.scp") },
+                // Nothing is called like no file.
+                _ => String::new(),
+            };
+        } else if !matches!(kind, Kind::Edits | Kind::Patches | Kind::Packs) {
             named.push(job.folder.clone());
         }
         let gift = job.flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| path::whole(&job.folder, &f.1)).filter(|p| !is_beams(p) && !reach::is_short(p));
@@ -210,7 +222,7 @@ impl Leave {
 
     /// Something that was looked for is there. A FAT disk has two names for some files.
     pub fn is_there(&mut self, path: &str, entry: &Entry) {
-        if self.kind == Kind::Edits && !path::same(path::name(path), &entry.name) && self.is_named(|n| path::same(n, path)) {
+        if matches!(self.kind, Kind::Edits | Kind::Named) && !path::same(path::name(path), &entry.name) && self.is_named(|n| path::same(n, path)) {
             self.says(path::join(path::parent(path), &entry.name));
         }
         if entry.kind == Sort::Folder && self.leads_to.as_ref().is_some_and(|to| path::same(to, path)) {
@@ -237,6 +249,7 @@ impl Leave {
         let called = |path: &str| self.is_named(|n| path::same(n, path) || is_beside(path, n));
         match self.kind {
             Kind::Edits => called(path),
+            Kind::Named => !self.folder.is_empty() && !is_kept(path) && !is_beams(path) && !reach::is_short(path) && (path::same(path, &self.folder) || is_beside(path, &self.folder)),
             Kind::Patches => {
                 let before = [".orig", ".rej"].iter().find_map(|e| path.strip_suffix(e).or_else(|| path.rsplit_once(".new").and_then(|p| p.0.strip_suffix(e))));
                 called(path) || before.is_some_and(called) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder))
@@ -277,8 +290,8 @@ impl Leave {
         }
         let more = match self.kind {
             _ if matches!(deed, Deed::Look | Deed::Read) => return Fault::Other(format!("{} has no business there", self.command)),
-            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Flyback starts what is there",
-            Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
+            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Named | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Flyback starts what is there",
+            Kind::Patches | Kind::Packs | Kind::Named | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
             _ => return Fault::Other(format!("{} has no business there", self.command)),
         };
         Fault::Other(match self.kind {
@@ -296,7 +309,10 @@ impl Leave {
         let on_the_way = || self.own.iter().any(|own| path::inside(own, path).is_some());
         let may = self.is_own(path) || match (self.kind, deed) {
             (Kind::Edits | Kind::Patches, Deed::Look | Deed::Read) => true,
-            (Kind::Edits, Deed::Folder) | (Kind::Asks, _) => false,
+            (Kind::Edits | Kind::Named, Deed::Folder) | (Kind::Asks, _) => false,
+            (Kind::Named, Deed::Look | Deed::Read) if !is_beams(path) && self.is_named(|n| path::same(n, path)) => true,
+            (Kind::Named, Deed::Remove) => self.is_open(path) && made.has(path),
+            (Kind::Named, _) => self.is_open(path),
             (Kind::Packs, Deed::Look) => true,
             // What a person keeps secret there is no business of an archive.
             (Kind::Packs, Deed::Read) => !is_beams(path) && (self.gives || self.is_named(|n| path::same(n, path)) || self.is_open(path)),
@@ -348,6 +364,8 @@ impl Leave {
 
     pub fn way(&self, way: &Way) -> bool {
         match way {
+            // The drives, and nothing in the network.
+            _ if self.command == "floppy" || *way == Way::Floppy => self.command == "floppy" && *way == Way::Floppy,
             // To one computer, and only the shell knows which.
             _ if self.command == "ask" => match way {
                 Way::Tcp(TO_TALK | TO_MODELS) => true,
@@ -369,7 +387,7 @@ impl Leave {
 
     /// Whether it may lead somewhere at home that nobody has named, once a person agrees. Whoever only asks one server never does.
     pub fn may_ask(&self) -> bool {
-        self.kind != Kind::Asks && self.command != "ask"
+        !matches!(self.kind, Kind::Asks | Kind::Named) && self.command != "ask"
     }
 
     /// Whether it keeps addresses from one time to the next.
@@ -412,7 +430,7 @@ impl Leave {
             Tell::Cells(cells) => self.has_screen() || self.command == "art" && !cells.open,
             Tell::Rescue(..) => self.command == "ed",
             Tell::Bells(_) => self.command == STORY,
-            Tell::Question(..) => matches!(self.kind, Kind::Saves | Kind::Carries),
+            Tell::Question(..) => matches!(self.kind, Kind::Named | Kind::Saves | Kind::Carries),
             _ => true,
         }
     }
@@ -571,5 +589,34 @@ mod tests {
         ] {
             assert_eq!((is_kept(path), leads(path)), (kept, way), "{path}");
         }
+    }
+
+    #[test]
+    fn floppy_has_what_was_named() {
+        let job = |words: &[&str]| {
+            let words = words.iter().map(|w| (String::from(*w), false)).collect();
+            Job { command: "floppy".into(), flags: Vec::from([('t', "secret".into())]), words, folder: "/home".into(), columns: 80, screen: true, elsewhere: false, sure: false, before: false, input: None, reads: Vec::new(), zone: Default::default(), about: None }
+        };
+        let of = |words: &[&str]| Leave::new("floppy", &job(words));
+        let made = Made::default();
+        let may = |leave: &Leave, path: &str, deed| leave.file(path, deed, &made).is_ok();
+
+        let read = of(&["read", "a.adf"]);
+        assert!(may(&read, "/home/a.adf", Deed::Look) && may(&read, "/home/a.adf", Deed::Write) && may(&read, places::FLOPPY, Deed::Write));
+        // Nothing beside it, no folder, nothing that it hasn't made, and no word of an option.
+        assert!(!may(&read, "/home/b.adf", Deed::Read) && !may(&read, "/home/b.adf", Deed::Write) && !may(&read, "/home/a.adf", Deed::Remove) && !may(&read, "/home/x", Deed::Folder) && !may(&read, "/home/secret", Deed::Look));
+        assert!(may(&of(&["read", "a"]), "/home/a.scp", Deed::Write));
+        // What is written to a disk is only read, also if it is called like a verb.
+        let write = of(&["write", "read"]);
+        assert!(may(&write, "/home/read", Deed::Read) && !may(&write, "/home/read", Deed::Write) && !may(&write, "/home/write", Deed::Look));
+        let convert = of(&["convert", "a.scp", "b.adf"]);
+        assert!(may(&convert, "/home/a.scp", Deed::Read) && !may(&convert, "/home/a.scp", Deed::Write) && may(&convert, "/home/b.adf", Deed::Write));
+        // Neither what Flyback starts nor what it keeps secret.
+        assert!(!may(&of(&["read", "autoexec.sh"]), "/home/autoexec.sh", Deed::Write) && !may(&of(&["write", "/system/ssh/key"]), "/system/ssh/key", Deed::Read));
+
+        // And the drives are all that it reaches, and nobody else reaches them.
+        let to = core::net::SocketAddrV4::new(core::net::Ipv4Addr::new(198, 51, 100, 7), 80);
+        assert!(read.way(&Way::Floppy) && !read.way(&Way::Tcp(to)) && !read.way(&Way::Listen(80)) && !read.may_ask());
+        assert!(!Leave::new("nc", &job(&[])).way(&Way::Floppy));
     }
 }

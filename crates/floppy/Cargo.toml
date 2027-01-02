@@ -1,0 +1,7 @@
+[package]
+name = "flyback-floppy"
+description = "Real floppy disks for Flyback: the Greaseweazle's protocol, flux, the codes on disks and the files that hold them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

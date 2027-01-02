@@ -370,6 +370,7 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
             command @ ("curl" | "wget") => crate::fetch::by_ftp(ctx, if command == "wget" { "wget" } else { "curl" }, flags, words).await,
             "ftp" => crate::ftp::ftp(ctx, flags, words, input).await,
             "ask" => crate::ask::ask(ctx, flags, words, about, books).await,
+            "floppy" => Ok(crate::floppy::floppy(ctx, flags, words)),
             STORY => {
                 let path = words.first().map(|w| w.text.clone()).unwrap_or_default();
                 crate::story::play(ctx, &ctx.find(&path).await?).await.map(|()| none())

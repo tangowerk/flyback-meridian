@@ -247,6 +247,7 @@ const SAME: &[(&str, &str)] = &[
     ("ncftp lftp", "ftp"),
     ("cls", "clear"),
     ("info", "help"),
+    ("gw greaseweazle fluxengine", "floppy"),
     ("version winver neofetch fastfetch lsb_release", "ver"),
     ("md5", "md5sum"),
     ("sha256", "sha256sum"),
@@ -511,6 +512,10 @@ const FILES: &[Command] = &[
         .options("-t fat32|exfat|system  how it is made, else fat32\n-n name  what it is called")
         .examples("format  # shows them, with numbers\nformat -t system -n T7 1  # for Flyback without a card")
         .more(&["It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Flyback can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "system: two partitions. A small one with FAT32, FLYBACK-SYS, that Flyback can start from, and all the rest with exFAT, which gets the name, for games and states. Another computer then has nothing to write where the system is.", "What has a game open can't be formatted, nor the card that Flyback starts from."]),
+    row("floppy", "floppy [info|rpm|read|write|erase|convert|seek|clean|set] [-d a|b] [-t format] [-c tracks] [-s side] [-r turns] [-n times] [-i] [-f] [word ...]", "real floppy disks, in drives at a Greaseweazle").words("info rpm read write erase convert seek clean set")
+        .options("-d a|b  which drive; else the first one that is set\n-t format  what disk it is, if it doesn't find out: 360k, 720k, 1200k, 1440k, 880k ...\n-c tracks  only these, as 0-39\n-s 0|1  only this side\n-r turns  keeps so many of each track in an .scp, 1 to 5\n-n times  reads a track so often until all sectors are there, else 5\n-i  without the index hole, for a 5.25 inch disk that is turned over\n-f  read, convert: replaces a file without asking")
+        .examples("floppy read game.adf\nfloppy write -d b dos.img")
+        .more(&["First say what the drives are, as nothing in them tells: floppy set a 3.5hd. The others are 5.25hd, for 1.2 MB, and 5.25dd, for 360 KB. With a wrong one a disk would be ruined.", "floppy alone looks at the drive and the disk in it. rpm measures how fast it turns, seek 40 goes to a track, clean moves the head over a disk for cleaning.", "read makes a file of a disk, by its name: .adf, .d64, .g64, .img, or .scp, which takes any disk, copy protection and all. What couldn't be read is listed.", "write puts such a file on a disk and reads back every track. It always asks, and ALL that was on the disk is gone then, as with erase.", "convert makes one such file of another: floppy convert game.scp game.adf"]),
     row("home", "home [set /usb/NAME|card] [note]", "keep games and states on a USB disk").words("set note")
         .examples("home set /usb/T7\nhome set card  # back to the card")
         .more(&["home set /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Flyback. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Flyback starts from.", "With its start Flyback looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home alone tells how it is, also whether Flyback could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),

@@ -3460,6 +3460,60 @@ def test_classics():
     check_card(CLASSICS_CARD)
 
 
+FLOPPY_CARD = ROOT / "target/test-floppy-card.img"
+
+
+def floppy(qmp_path, wait, port):
+    """Real disks, as far as that goes without any: a program here answers as a Greaseweazle does, and holds the disk. The line to it isn't USB but TCP."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("folder|/home", 'Ok("done")')
+    time.sleep(0.5)
+    press(*typed("cd /home"), ENTER)
+    says = sayer(port)
+    press(*typed("floppy"), ENTER)
+    time.sleep(1)
+    assert says("echo back") == "back\n"
+    image = random.Random(5).randbytes(901_120)
+    with tempfile.NamedTemporaryFile(suffix=".adf") as disk:
+        disk.write(image)
+        disk.flush()
+        with subprocess.Popen([ROOT / "target/release/examples/greaseweazle", "3.5hd", disk.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as device:
+            there = f"10.0.2.2:{int(device.stdout.readline())}"
+            ask(f"greaseweazle|{there}", f"Ok(\"Some({there})")
+            press(*typed("floppy set a 3.5hd"), ENTER, "@1")
+            said = says("floppy", 60)
+            assert "Greaseweazle" in said and "300.0 turns in a minute" in said and "on it: Amiga 880 KB" in said, said
+            said = says("floppy read a.adf", 400)
+            assert said.count("11 of 11 sectors") == 160 and "a.adf is written." in said, said
+            assert says("sha256sum a.adf", 60).split()[0] == hashlib.sha256(image).hexdigest(), "another disk"
+            said = says("floppy read -c 0-9 a.scp; floppy convert a.scp b.scp", 200)
+            assert said.count("good sectors") == 20, said
+            # Now it is written, after a question, and read again.
+            press(*typed("mkdisk -n Flyback c.adf"), ENTER, "@2", *typed("floppy write c.adf"), ENTER)
+            question(ask, wait, "ALL OF IT WILL BE LOST", 60)
+            screenshot(qmp_path, "qemu-floppy")
+            press("=4f", ENTER)
+            assert "c.adf is written" not in (said := says("floppy read d.adf", 900)) and "d.adf is written." in said, said
+            assert says("cmp c.adf d.adf && echo same", 60) == "same\n"
+            screenshot(qmp_path, "qemu-floppy-written")
+            device.stdin.close()
+    said = says("floppy", 60)
+    assert said == "", said
+    quiet(answered)
+
+
+def test_floppy():
+    make_card(FLOPPY_CARD)
+    add_commands(FLOPPY_CARD)
+    log = run("floppy", "keys", "ready", floppy, ("-drive", f"if=sd,format=raw,file={FLOPPY_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(FLOPPY_CARD)
+
+
 NAS_CARD = ROOT / "target/test-nas-card.img"
 
 
@@ -11057,7 +11111,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_md, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_floppy, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_md, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -11068,12 +11122,13 @@ subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-tool", "--package", "flyback-proto", "--package", "flyback-update",
                 "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-floppy", "--example", "greaseweazle", "--target-dir", "target"], cwd=ROOT, check=True)
 make_key("other")
 make_key("test")
 os.environ["FLYBACK_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "menu_part", "tidy", "ssh", "tools", "shell", "story", "stan", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "menu_part", "tidy", "ssh", "tools", "shell", "story", "stan", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "floppy", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "a2600", "spectrum", "md", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -11088,7 +11143,7 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 else:
-    commands = ["commands"] if {"autoexec", "classics", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
+    commands = ["commands"] if {"autoexec", "classics", "floppy", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
 for name in {"vectrex", "a2600", "spectrum", "md"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", name], check=True, stdout=subprocess.DEVNULL)
