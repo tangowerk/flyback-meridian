@@ -1541,3 +1541,39 @@ pub fn whole(t: &Transcript, columns: usize) -> String {
     }
     all + &format!("{} {}", t.folder, t.typing)
 }
+
+/// So many blocks with a file system in them, and a file.
+pub fn made(blocks: u64, line: &[&str], file: &str) -> Vec<u8> {
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let path: std::path::PathBuf = std::env::temp_dir().join(format!("part-{}-{}", std::process::id(), MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::File::create(&path).unwrap().set_len(blocks * 512).unwrap();
+    let tool = |line: &[&str]| {
+        let out = std::process::Command::new(line[0]).args(&line[1..]).env("PATH", "/usr/sbin:/sbin:/usr/bin:/bin").env("MTOOLS_SKIP_CHECK", "1").output().unwrap_or_else(|e| panic!("{line:?}: {e}"));
+        assert!(out.status.success(), "{line:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let name = path.to_str().unwrap();
+    tool(&[line, &[name]].concat());
+    if !file.is_empty() {
+        let (from, to) = (format!("{name}.txt"), format!("::{file}"));
+        std::fs::write(&from, vec![b'x'; 300_000]).unwrap();
+        tool(&["mcopy", "-i", name, &from, &to]);
+        std::fs::remove_file(from).unwrap();
+    }
+    let all = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    all
+}
+
+/// A disk of so many blocks with these partitions: type, first block, what is in it.
+pub fn disk(blocks: u64, parts: &[(u8, u64, &[u8])]) -> Vec<u8> {
+    let mut all = vec![0; blocks as usize * 512];
+    for (i, (kind, from, data)) in parts.iter().enumerate() {
+        let e = 446 + 16 * i;
+        all[e + 4] = *kind;
+        all[e + 8..e + 12].copy_from_slice(&(*from as u32).to_le_bytes());
+        all[e + 12..e + 16].copy_from_slice(&(data.len() as u32 / 512).to_le_bytes());
+        all[*from as usize * 512..][..data.len()].copy_from_slice(data);
+    }
+    all[510..512].copy_from_slice(&[0x55, 0xAA]);
+    all
+}

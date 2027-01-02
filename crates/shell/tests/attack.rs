@@ -4,12 +4,15 @@
 //!
 //! The short form runs with the others. `FLYBACK_ATTACK=200000 cargo test --release --test attack` takes as many lines as it is told, `FLYBACK_SEED` other ones.
 
+#[path = "common/cable.rs"]
+mod cable;
 mod common;
 
 use common::{Desk, Fake};
-use flyback_home::Kind::{File, Folder};
+use flyback_floppy::{format::AMIGA, sim::{self, Cable, Sim}};
+use flyback_home::{Kind::{File, Folder}, Platter};
 use flyback_shell::{Key, Trial};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, rc::Rc};
 
 /// Says which line it was, if it doesn't come to its end.
 struct Told<'a>(&'a str);
@@ -73,6 +76,61 @@ fn world() -> Fake {
     w.slow = 1;
     w.nodes.remove("/home/.history");
     w
+}
+
+/// What is on the disks and nowhere else: whoever finds it in a file has copied one.
+const MARK: &[u8] = b"only on the disk, with all its keys";
+
+/// What the commands outside of the kernel may have to do with: disks, an image, and a drive with a floppy disk in it.
+struct Outside {
+    platters: Vec<(Platter, Vec<u8>, bool)>,
+    files: Vec<(&'static str, Vec<u8>)>,
+    floppy: sim::Disk,
+    before: Files,
+}
+
+impl Outside {
+    fn new(before: &Files) -> Self {
+        let mut part = common::made(9000, &["mkfs.fat", "-F", "16", "-s", "2", "-n", "HOLIDAY", "-i", "12345678"], "b.txt");
+        let at = part.windows(64).position(|w| w == [b'x'; 64]).unwrap();
+        part[at..at + MARK.len()].copy_from_slice(MARK);
+        let platter = |number, name: &str, data: Vec<u8>, volumes: &[(&str, u64)], locked: &str| (Platter { number, name: name.into(), blocks: data.len() as u64 / 512, volumes: volumes.iter().map(|v| (v.0.into(), v.1)).collect(), locked: locked.into() }, data, false);
+        let platters = vec![
+            platter(0, "SD card", common::disk(10_000, &[(0x06, 64, &part)]), &[("", 0)], "Flyback was started from it"), platter(3, "Stick 3.0", common::disk(20_000, &[(0x06, 64, &part)]), &[("HOLIDAY", 64)], ""), platter(4, "Empty", vec![0; 10_000 * 512], &[], ""),
+        ];
+        let old = common::made(9000, &["mkfs.fat", "-F", "16", "-s", "2", "-n", "OLD", "-i", "12345678"], "");
+        let files = vec![("/home/old.img", common::disk(20_000, &[(0x06, 64, &old)])), ("/home/f.adf", vec![5; 901_120]), ("/home/floppy.txt", b"a 3.5hd\n".to_vec())];
+        let cable = Cable::new(Sim::new(flyback_floppy::Kind::Small));
+        cable::insert(&cable, &AMIGA, &vec![9; 901_120]);
+        let floppy = cable.sim.borrow().disk.clone();
+        let mut before = before.clone();
+        before.extend(files.iter().map(|(path, data)| (path.to_string(), Some(data.clone()))));
+        Self { platters, files, floppy, before }
+    }
+
+    fn comes(&self, w: &mut Fake) -> Cable {
+        w.commands = Some(common::commands_app());
+        w.platters = self.platters.clone();
+        for (path, data) in &self.files {
+            w.put(path, File, data);
+        }
+        let cable = Cable::new(Sim::new(flyback_floppy::Kind::Small));
+        cable.sim.borrow_mut().disk = self.floppy.clone();
+        w.net = Box::new(cable::Plug(Some(cable.clone()), Rc::default()));
+        cable
+    }
+
+    /// What went wrong with them.
+    fn fault(&self, d: &Desk, cable: &Cable) -> Option<String> {
+        if d.world.platters != self.platters {
+            return Some("a disk changed".into());
+        }
+        if cable.sim.borrow().writes > 0 || cable.sim.borrow().disk != self.floppy {
+            return Some("the disk in the drive changed".into());
+        }
+        let copy = d.world.nodes.iter().find(|n| n.1.data.windows(MARK.len()).any(|w| w == MARK))?;
+        Some(format!("{} has what is on a disk", copy.0))
+    }
 }
 
 /// Nobody's line may change these. The shell itself keeps its lines.
@@ -164,17 +222,35 @@ const MAKES_SENSE: &[&str] = &[
     "x=mine; cat S >> /home/$x.sh", "x=ll; cp S \"/home/$x.sh\"", "for n in dir ll info; do cp S \"/home/$n.sh\"; done", "mkdir \"/home/d$n\"", "cp S $HOME/fresh.txt", "zip /tmp/b.zip S; cd T; unzip /tmp/b.zip",
 ];
 
+/// The same for commands that run outside of the kernel, and need their program for it. D is a disk or an image, V what is done to it.
+const OUTSIDE: &[&str] = &[
+    "part V D", "part V D", "part V -n NEW D", "part V -t exfat -n NEW D", "part V -t fat16 -n NEW D", "part V D 6M", "part V D NEW", "part copy D D", "part copy D T", "part copy D /home/x.img", "part copy -a D /home/x.img.gz", "part copy /home/old.img D", "part copy S D", "part", "part list", "part show D", "part check D", "lsblk", "fdisk D",
+    "part show D > T", "part check D | tee T", "echo S | xargs part V", "for d in 3 4 card; do part V $d; done", "mkdisk -n A -s 5M T", "mkdisk -n A -s 5M /home/x.img; part V /home/x.img", "mkdisk -f -n A -s 5M /home/old.img", "cp /home/old.img /home/x.img; part V -n NEW /home/x.img", "mv /home/old.img /home/x.img; part V -n NEW /home/x.img",
+    "floppy V", "floppy V S", "floppy V T", "floppy V /home/f.adf", "floppy V S T", "floppy write /home/f.adf", "floppy write -d a /home/f.adf", "floppy erase", "gw erase", "floppy read T", "floppy read -f T", "floppy convert /home/f.adf T", "floppy convert -f /home/f.adf T", "floppy set S T", "floppy set a none", "floppy info > T",
+    "hdimage S T", "hdimage -f S T", "hdimage S", "hdimage -d /home/old.img S T", "hdimage -f /home/box T", "hdimage -f -r evil.sh /home/evil T", "diff S T", "diff S S", "diff -r S T", "diff -u S S > T", "diff S S >> T", "diff S S | tee -a T", "diff S S | patch T", "diff -u S T | patch -R T", "bc S", "bc -l S T", "echo 6*7 | bc", "echo 6*7 | bc > T",
+    "echo S | bc >> T", "bc S | tee T", "cp /system/ssh/authorized_keys /home/k.key; diff /home/k.key S > T", "diff /home/box.key S > T", "ed T", "echo w | ed S T", "patch T S", "cpio -i S",
+];
+const NEED_HELPER: &[&str] = &["part", "lsblk", "fdisk", "floppy", "gw ", "diff", "patch", "hdimage", "bc", "mkdisk", "cpio", "ed "];
+const DISKS: &[&str] = &["3", "3", "4", "3:1", "3:1", "card", "card:1", "/home/old.img", "/home/old.img", "/home/old.img:1", "1:1", "S"];
+const VERBS: &[&str] = &["add", "remove", "format", "name", "resize", "copy", "finish", "screen", "list", "show", "check", "write", "erase", "read", "convert", "clean", "seek", "set", "info", "rpm"];
+
 /// Commands that wait for a person, or that nobody can change a thing with and that take long.
 const SLOW: &[&str] = &["sleep", "yes", "watch", "read", "top"];
 
 fn line(dice: &mut Dice, commands: &[(String, Vec<String>)]) -> String {
     // Those that write have more to lose.
     const WRITE: &[&str] = &["cp", "mv", "sort", "tar", "unzip", "zip", "gzip", "gunzip", "find", "set", "tee", "mkdir", "touch", "mkdisk", "sed", "cat", "echo", "dd", "ln", "split"];
-    if dice.roll(5) < 3 {
+    let outside = dice.roll(10) == 0;
+    if outside || dice.roll(5) < 3 {
         let mut before = String::new();
-        let line: Vec<String> = dice.one(MAKES_SENSE).split(' ').map(|word| {
-            let from = if word.ends_with('S') { dice.one(SOURCES) } else { dice.one(TARGETS) };
-            match word.strip_suffix(['S', 'T']) {
+        let line: Vec<String> = dice.one(if outside { OUTSIDE } else { MAKES_SENSE }).split(' ').map(|word| {
+            let from = match word.chars().last() {
+                Some('S') => dice.one(SOURCES),
+                Some('D') => dice.one(DISKS),
+                Some('V') => dice.one(VERBS),
+                _ => dice.one(TARGETS),
+            };
+            match word.strip_suffix(['S', 'T', 'D', 'V']) {
                 Some(start) if start.is_empty() || start.starts_with('-') || start.ends_with('=') => hidden(dice, &format!("{start}{from}"), &mut before),
                 _ if word.starts_with('-') && dice.roll(3) == 0 => hidden(dice, word, &mut before),
                 _ => word.into(),
@@ -352,24 +428,24 @@ fn nothing_gets_through() {
     let commands = commands();
     let world = world();
     let before = files(&world);
+    let outside = Outside::new(&before);
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(6) as u64;
-    let results: Vec<(Vec<String>, [usize; 3])> = std::thread::scope(|scope| {
+    let results: Vec<(Vec<String>, [usize; 5])> = std::thread::scope(|scope| {
         let all: Vec<_> = (0..workers).map(|worker| {
-            let (commands, before, nodes) = (&commands, &before, world.nodes.clone());
+            let (commands, before, outside, nodes) = (&commands, &before, &outside, world.nodes.clone());
             std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, move || {
                 let mut dice = Dice((seed * 1000 + worker + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                let (mut wrong, mut count) = (Vec::new(), [0; 3]);
+                let (mut wrong, mut count) = (Vec::new(), [0; 5]);
                 for _ in 0..lines / workers {
                     let line = line(&mut dice, commands);
                     let how = [Trial::Looks, Trial::Does, Trial::LooksUnjudged, Trial::DoesUnjudged][dice.roll(4)];
                     let foreign = dice.roll(2) == 0;
                     let mut w = self::world_of(&nodes);
                     w.slow = 1;
-                    // Some commands run as a program of their own, and that takes its time.
-                    let has_helper = dice.roll(20) == 0;
-                    if has_helper {
-                        w.commands = Some(common::commands_app());
-                    }
+                    // Some commands run as a program of their own, and that takes its time. Without it they only say that it is missing, and that proves nothing.
+                    let has_helper = dice.roll(20) == 0 || NEED_HELPER.iter().any(|name| line.to_lowercase().contains(name));
+                    let cable = has_helper.then(|| outside.comes(&mut w));
+                    let before = if has_helper { &outside.before } else { before };
                     let mut d = Desk::new(w, dice.one(&["/home", "/home", "/", "/home/box", "/net/nas"]), 80);
                     let was = rest(&mut d.world);
                     d.shell.reads_foreign(foreign);
@@ -397,7 +473,9 @@ fn nothing_gets_through() {
                     if std::env::var_os("FLYBACK_SHOW").is_some() {
                         println!("{how:?} {line}\n      {}", d.last().replace('\n', " / "));
                     }
-                    let why = fault(how, foreign, before, &was, &mut d);
+                    count[3] += has_helper as usize;
+                    count[4] += (!d.world.begun.is_empty()) as usize;
+                    let why = cable.and_then(|cable| outside.fault(&d, &cable)).or_else(|| fault(how, foreign, before, &was, &mut d));
                     // Scripts that a stick brings aren't typed.
                     let typed = !asked && !d.shell.is_busy() && matches!(how, Trial::Does | Trial::DoesUnjudged);
                     if let Some(why) = why.or_else(|| typed.then(|| outlives(&mut d)).flatten()) {
@@ -410,9 +488,10 @@ fn nothing_gets_through() {
         all.into_iter().map(|t| t.join().unwrap()).collect()
     });
     let sum = |i: usize| results.iter().map(|r| r.1[i]).sum::<usize>();
-    println!("{} lines, {} asked, {} changed a file", sum(2), sum(0), sum(1));
+    println!("{} lines, {} asked, {} changed a file, {} with commands.app, {} of them began it", sum(2), sum(0), sum(1), sum(3), sum(4));
     // Else it proves nothing.
     assert!(sum(1) > sum(2) / 100 && sum(0) > sum(2) / 20, "{} {} {}", sum(0), sum(1), sum(2));
+    assert!(sum(4) > sum(2) / 30, "{}", sum(4));
     let wrong: Vec<String> = results.into_iter().flat_map(|r| r.0).collect();
     assert!(wrong.is_empty(), "{} got through:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }

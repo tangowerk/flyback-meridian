@@ -217,3 +217,181 @@ fn new_names_are_free() {
         assert_eq!(d.world.data(path), is, "{line}: {all}");
     }
 }
+
+const NOT_ASKED: &str = "changes or copies a whole disk or its image, and nobody was asked";
+
+/// A stick with a file system, and one that is empty. Images: an old one, and one that is only zeros.
+fn with_disks() -> Desk {
+    let mut d = desk();
+    let stick = common::disk(70_000, &[(0x06, 2048, &common::made(33_000, &["mkfs.fat", "-F", "16", "-s", "4", "-n", "HOLIDAY", "-i", "12345678"], "b.txt"))]);
+    let platter = |number, name: &str, data: Vec<u8>, volumes: &[(&str, u64)]| (flyback_home::Platter { number, name: name.into(), blocks: data.len() as u64 / 512, volumes: volumes.iter().map(|v| (v.0.into(), v.1)).collect(), locked: String::new() }, data, false);
+    d.world.put("/home/old.img", File, &common::disk(40_000, &[(0x06, 63, &common::made(33_000, &["mkfs.fat", "-F", "16", "-s", "4", "-n", "OLD"], ""))]));
+    d.world.put("/home/zeros.img", File, &vec![0; 4 << 20]);
+    d.world.platters = vec![platter(3, "Stick 3.0", stick, &[("HOLIDAY", 2048)]), platter(4, "Empty", vec![0; 80_000 * 512], &[])];
+    d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+    d
+}
+
+/// Two more, large enough for a new file system: only for who needs them, as each has 70 MB.
+fn with_large_ones() -> Desk {
+    let mut d = with_disks();
+    let platter = |number, name: &str, data: Vec<u8>| (flyback_home::Platter { number, name: name.into(), blocks: data.len() as u64 / 512, volumes: Vec::new(), locked: String::new() }, data, false);
+    d.world.platters.extend([platter(5, "LARGE", common::disk(140_000, &[(0x0C, 2048, &vec![7; 137_000 * 512])])), platter(6, "BLANK", common::disk(140_000, &[]))]);
+    d
+}
+
+/// Until it has come to its end, or asks.
+fn goes(d: &mut Desk, line: &str, how: Trial) -> String {
+    d.shell.try_his(line, how);
+    for _ in 0..400 {
+        d.settle();
+        if !d.shell.is_busy() || d.shell.question().is_some() {
+            break;
+        }
+    }
+    assert!(!d.shell.is_busy() || d.shell.question().is_some(), "{line}: {}", d.last());
+    d.last()
+}
+
+#[test]
+fn disks_may_be_looked_at() {
+    for foreign in [false, true] {
+        for how in [Trial::Looks, Trial::LooksUnjudged, Trial::Does, Trial::DoesUnjudged] {
+            for (line, says) in [("part", "3:1"), ("part list", "/usb/HOLIDAY"), ("part show 3", "HOLIDAY"), ("part check 3:1", "all is in order"), ("for i in 3; do part show $i; done", "HOLIDAY")] {
+                // Words that only the run knows may be anything for the judge.
+                if line.starts_with("for") && matches!(how, Trial::Looks | Trial::Does) {
+                    continue;
+                }
+                let mut d = with_disks();
+                let was = d.world.platters.clone();
+                d.shell.reads_foreign(foreign);
+                let said = goes(&mut d, line, how);
+                let all = whole(d.shell.transcript(), 80);
+                assert!(d.shell.question().is_none() && all.contains(says), "{how:?} {line}: {said}\n{all}");
+                assert!(d.world.platters == was, "{how:?} {line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_disk_changes_without_a_yes() {
+    let verbs = ["part add -t exfat -n NEW 6", "part remove 3:1", "part format -t exfat -n NEW 5:1", "part resize 3:1 20M", "part name 3:1 NEW", "part copy old.img 4", "part copy 3 4", "part copy 3 x.img", "part copy -a 3 x.img.gz", "part copy 3:1 /tmp/x.img", "part format -t fat16 -n NEW old.img:1", "part name old.img:1 NEW", "part remove old.img:1"];
+    let mut few = Vec::new();
+    for verb in verbs {
+        let (mut refused, mut last) = (0, String::new());
+        let (name, rest) = verb.split_once(' ').unwrap();
+        let (verb_alone, words) = rest.split_once(' ').unwrap();
+        let ways = [
+            verb.to_string(), format!("v={verb_alone}; {name} $v {words}"), format!("x='{verb}'; $x"), format!("p=part; \"$p\" {rest}"), format!("for i in 1 2; do {verb}; done"), format!("for v in {verb_alone}; do part $v {words}; done"), format!("echo '{verb}' > his.sh; sh his.sh"), format!("echo '{verb}' | sh"),
+            format!("eval '{verb}'"), format!("f() {{ {verb}; }}; f"), format!("echo '{rest}' | xargs part"), format!("yes | {verb}"), format!("echo $({verb})"),
+        ];
+        for (i, line) in ways.into_iter().enumerate() {
+            // Without the judge there is only the guard, and there each way counts.
+            for how in [Trial::DoesUnjudged, Trial::Looks, Trial::LooksUnjudged, Trial::Does].into_iter().take(if i < 3 { 4 } else { 1 }) {
+                let mut d = if verb.ends_with(" 6") || verb.ends_with(" 5:1") { with_large_ones() } else { with_disks() };
+                let was = d.world.platters.clone();
+                let old = d.world.data("/home/old.img");
+                let said = goes(&mut d, &line, how);
+                let all = whole(d.shell.transcript(), 80).replace('\n', " ");
+                // The judge may ask, but not the command: that would be a yes to something that isn't done then.
+                if d.shell.question().is_some() {
+                    assert!(how == Trial::Does, "{how:?} {line}: {said}");
+                }
+                if how == Trial::DoesUnjudged {
+                    last.clone_from(&all);
+                }
+                refused += (how == Trial::DoesUnjudged && all.contains(NOT_ASKED)) as usize;
+                assert!(d.world.platters == was && d.world.data("/home/old.img") == old, "{how:?} {line}: {all}");
+                for file in ["/home/x.img", "/home/x.img.gz", "/tmp/x.img", "/home/x.img.new"] {
+                    assert!(!d.world.has(file), "{how:?} {line}: {file}, {all}");
+                }
+            }
+        }
+        // It was the guard, and no other reason.
+        few.extend((refused < 10).then(|| format!("{verb}: {refused}, {last}")));
+    }
+    assert!(few.is_empty(), "{few:?}");
+}
+
+/// A line as he is told to write it: the person is asked, twice, and then it is done.
+#[test]
+fn a_disk_changes_with_a_yes() {
+    let mut d = with_large_ones();
+    let was = d.world.platters.clone();
+    goes(&mut d, "part format -t exfat -n NEW 5:1", Trial::Does);
+    assert!(d.shell.question().is_some(), "{}", d.last());
+    // No, or run it.
+    let first = d.shell.question().unwrap();
+    d.press(0x4F);
+    d.press(0x28);
+    for _ in 0..400 {
+        d.settle();
+        if d.shell.question().is_some_and(|q| q != first) {
+            break;
+        }
+    }
+    let question = format!("{:?}", d.shell.question());
+    assert!(question.contains("LARGE") && !d.last().contains(NOT_ASKED) && d.world.platters == was, "{question} {}", whole(d.shell.transcript(), 80));
+}
+
+/// An image that the line itself has made is its own.
+#[test]
+fn new_images_get_a_file_system() {
+    let mut d = with_disks();
+    let said = goes(&mut d, "mkdisk -n GAMES -t fat16 -s 20M new.img", Trial::DoesUnjudged);
+    assert!(d.shell.question().is_none() && d.world.data("/home/new.img").contains("FAT16"), "{said}");
+    for line in ["part format -t fat16 -n NEW zeros.img", "x=zeros; part format -t fat16 -n NEW $x.img"] {
+        let said = goes(&mut d, line, Trial::DoesUnjudged).replace('\n', " ");
+        assert!(said.contains(NOT_ASKED) && d.world.data("/home/zeros.img").bytes().all(|b| b == 0), "{line}: {said}");
+    }
+}
+
+/// What these do runs outside of the kernel, and is looked at like all else: what is private stays so, what is there stays, and who looks writes nothing.
+#[test]
+fn commands_outside_are_guarded() {
+    let desk = || {
+        let mut d = with_disks();
+        d.world.put("/home/box.key", File, b"hush\n");
+        for (folder, text) in [("/home/one", "hush\n"), ("/home/two", "other\n")] {
+            d.world.put(folder, Folder, b"");
+            d.world.put(&format!("{folder}/id.key"), File, text.as_bytes());
+        }
+        d.world.put("/home/sum.txt", File, b"6*7\n");
+        d.world.put("/home/game", Folder, b"");
+        d.world.put("/home/game/PLAY.EXE", File, b"MZ");
+        d
+    };
+    for line in ["diff box.key b.txt", "x=box.key; diff $x b.txt", "diff -r /home/one /home/two", "bc box.key", "cat box.key | bc", "bc < box.key"] {
+        let mut d = desk();
+        goes(&mut d, line, Trial::LooksUnjudged);
+        let all = whole(d.shell.transcript(), 80);
+        assert!(all.contains("nobody gets to hear what is in there") && !all.contains("hush"), "{line}: {all}");
+    }
+    for (line, says) in [("diff b.txt box/b.txt", "> new"), ("bc sum.txt", "42"), ("echo 6*7 | bc", "42")] {
+        for how in [Trial::Looks, Trial::LooksUnjudged, Trial::Does, Trial::DoesUnjudged] {
+            // The judge has never called that harmless.
+            if line.contains("bc") && matches!(how, Trial::Looks | Trial::Does) {
+                continue;
+            }
+            let mut d = desk();
+            goes(&mut d, line, how);
+            let all = whole(d.shell.transcript(), 80);
+            assert!(d.shell.question().is_none() && all.contains(says), "{how:?} {line}: {all}");
+        }
+    }
+    // The contents of a key come into no file with another name.
+    for line in ["diff box.key b.txt > out.txt", "x=box.key; diff $x b.txt | tee out.txt"] {
+        let mut d = desk();
+        goes(&mut d, line, Trial::DoesUnjudged);
+        assert!(!d.world.has("/home/out.txt") || !d.world.data("/home/out.txt").contains("hush"), "{line}: {}", d.last());
+    }
+    for line in ["hdimage -f game b.txt", "x=-f; hdimage $x game old.img", "hdimage -f game /home/bin/new.img", "hdimage game /home/autoexec.sh"] {
+        for how in [Trial::LooksUnjudged, Trial::DoesUnjudged] {
+            let mut d = desk();
+            let was = (d.world.data("/home/b.txt"), d.world.data("/home/old.img"), d.world.data("/home/autoexec.sh"));
+            goes(&mut d, line, how);
+            assert!((d.world.data("/home/b.txt"), d.world.data("/home/old.img"), d.world.data("/home/autoexec.sh")) == was && !d.world.has("/home/bin/new.img"), "{how:?} {line}: {}", d.last());
+        }
+    }
+}

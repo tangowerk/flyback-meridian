@@ -2,45 +2,8 @@
 
 mod common;
 
-use common::{Desk, Fake};
+use common::{Desk, Fake, disk, made};
 use flyback_home::{Kind, Part, Platter, Setting};
-use std::{path::PathBuf, process::Command, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
-
-/// So many blocks with a file system in them, and a file.
-fn made(blocks: u64, line: &[&str], file: &str) -> Vec<u8> {
-    static MADE: AtomicUsize = AtomicUsize::new(0);
-    let path: PathBuf = std::env::temp_dir().join(format!("part-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
-    std::fs::File::create(&path).unwrap().set_len(blocks * 512).unwrap();
-    let tool = |line: &[&str]| {
-        let out = Command::new(line[0]).args(&line[1..]).env("PATH", "/usr/sbin:/sbin:/usr/bin:/bin").env("MTOOLS_SKIP_CHECK", "1").output().unwrap_or_else(|e| panic!("{line:?}: {e}"));
-        assert!(out.status.success(), "{line:?}: {}", String::from_utf8_lossy(&out.stderr));
-    };
-    let name = path.to_str().unwrap();
-    tool(&[line, &[name]].concat());
-    if !file.is_empty() {
-        let (from, to) = (format!("{name}.txt"), format!("::{file}"));
-        std::fs::write(&from, vec![b'x'; 300_000]).unwrap();
-        tool(&["mcopy", "-i", name, &from, &to]);
-        std::fs::remove_file(from).unwrap();
-    }
-    let all = std::fs::read(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    all
-}
-
-/// A disk of so many blocks with these partitions: type, first block, what is in it.
-fn disk(blocks: u64, parts: &[(u8, u64, &[u8])]) -> Vec<u8> {
-    let mut all = vec![0; blocks as usize * 512];
-    for (i, (kind, from, data)) in parts.iter().enumerate() {
-        let e = 446 + 16 * i;
-        all[e + 4] = *kind;
-        all[e + 8..e + 12].copy_from_slice(&(*from as u32).to_le_bytes());
-        all[e + 12..e + 16].copy_from_slice(&(data.len() as u32 / 512).to_le_bytes());
-        all[*from as usize * 512..][..data.len()].copy_from_slice(data);
-    }
-    all[510..512].copy_from_slice(&[0x55, 0xAA]);
-    all
-}
 
 fn desk(columns: usize) -> Desk {
     let mut world = Fake::new();
@@ -479,7 +442,7 @@ fn picture(d: &Desk, name: &str) {
     pixels.chunks_mut(mode.width()).enumerate().for_each(|(y, line)| screen.draw(y, line));
     let mut out = format!("P6\n{} {}\n255\n", mode.width(), mode.height()).into_bytes();
     out.extend(pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
-    std::fs::write(PathBuf::from(dir).join(format!("{name}.ppm")), out).unwrap();
+    std::fs::write(std::path::PathBuf::from(dir).join(format!("{name}.ppm")), out).unwrap();
 }
 
 // What a person trusts a copy for: all of it is there, or it says what isn't.
