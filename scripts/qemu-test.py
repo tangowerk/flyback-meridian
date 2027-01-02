@@ -10122,12 +10122,15 @@ def partitions(me, sticks, folder, qmp_path, wait, port):
     time.sleep(2)
     turned(wait, answered, "longest turn before")
     assert "compared" in says("part copy 2 /home/small.img.gz")
-    assert "compared" in says("part copy card:1 /usb/FULL/card.img.gz")
+    # The game saves its state every minute: then the copy has to say that it is none.
+    r = me.run("part copy card:1 /usb/FULL/card.img.gz", timeout=120)
+    assert b"compared" in r.stdout if r.returncode == 0 else b"written there meanwhile" in r.stderr or b"isn't what is on card:1" in r.stderr, r
     turned(wait, answered, "longest turn while disks are copied")
     left = wait.log().count("mode 480p60 after")
     ask("end|", 'Ok("done")')
     assert wait("mode 480p60 after", left + 1, timeout=60), "it doesn't end"
     time.sleep(1)
+    assert "compared" in says("part copy card:1 /usb/FULL/card.img.gz")
     does("part resize 1:1 2G", "FULL", r"^ +1:1 +2\.0G  FAT32 .* /usb/FULL$")
     does("part add -t exfat -n MORE -s 4G 1", "FULL", r"^ +1:2 +4\.0G  exFAT .* /usb/MORE$")
     does("part resize 1:2 6G", "FULL", r"^ +1:2 +6\.0G  exFAT .* /usb/MORE$")

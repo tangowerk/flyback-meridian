@@ -511,7 +511,7 @@ async fn write(tell: &mut Tell<'_>, place: &Place, areas: Areas, files: &mut Fil
     }
     // Somebody may have written there meanwhile: then it is from two moments.
     let From::Disk { areas, .. } = from else { return Ok(()) };
-    let meanwhile = || format!("{}: files were written there meanwhile, so the copy doesn't fit together. Nothing of it was kept: try again while nothing uses it", place.name);
+    let meanwhile = || format!("{}: files were written there meanwhile, so the copy doesn't fit together. Nothing of it was kept. An open game saves every minute: end it first", place.name);
     if !place.areas(whole).await?.is_same(&areas) {
         return Err(meanwhile());
     }
