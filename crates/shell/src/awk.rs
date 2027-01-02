@@ -1436,6 +1436,11 @@ impl Program {
     pub fn only_begins(&self) -> bool {
         self.each.is_none()
     }
+
+    /// It writes no file, and runs no command.
+    pub fn only_speaks(&self) -> bool {
+        !self.ops.iter().any(|o| matches!(o, Op::To(_) | Op::Getline(Some(true)) | Op::Own("system", _)))
+    }
 }
 
 pub fn parse(program: &str) -> Res<Program> {

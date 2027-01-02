@@ -3,6 +3,8 @@
 use crate::{
     commands,
     expand::{self, assign, letters, matches, one, words},
+    deed,
+    guard::Guard,
     less, parse, path, program,
     regex::{Desk, Regex},
     purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
@@ -107,8 +109,6 @@ pub struct State {
     locals: Vec<Before>,
     /// A script knows what it does: nobody is asked before something is replaced or removed.
     sure: bool,
-    /// `Ctx::shy`
-    shy: bool,
     /// The file whose name and line go in front of an error: nobody has typed what went wrong at the start.
     tells: Option<String>,
     steps: u32,
@@ -163,7 +163,8 @@ impl State {
 
     /// What the person has given a name: functions and short names.
     pub fn names(&self) -> Vec<String> {
-        self.functions.keys().chain(self.aliases.keys()).cloned().collect()
+        let home = self.vars.contains_key("HOME").then(|| deed::HOME.into());
+        self.functions.keys().chain(self.aliases.keys()).cloned().chain(home).collect()
     }
 
     /// The folders where names of scripts and apps are looked for.
@@ -261,6 +262,22 @@ impl State {
         }
     }
 
+    /// What a line of somebody else's leaves behind are values: where programs are looked for, how a line is taken apart, and what names mean stays as `was`.
+    fn is_as(&mut self, was: &Self) {
+        for name in deed::NOT_ITS_OWN.split_whitespace() {
+            // `cd -` goes on.
+            if name != "OLDPWD" {
+                match was.vars.get(name) {
+                    Some(v) => _ = self.vars.insert(name.into(), v.clone()),
+                    None => _ = self.vars.remove(name),
+                }
+            }
+        }
+        (self.functions, self.aliases, self.exported, self.readonly, self.numbers) = (was.functions.clone(), was.aliases.clone(), was.exported.clone(), was.readonly.clone(), was.numbers.clone());
+        (self.fails, self.strict, self.plain, self.traced, self.all_count) = (was.fails, was.strict, was.plain, was.traced, was.all_count);
+        (self.exports, self.inherits, self.traps, self.getopts) = (was.exports, was.inherits, was.traps.clone(), was.getopts);
+    }
+
     fn restore(&mut self, all: Before) {
         for (name, old) in all.into_iter().rev() {
             match old {
@@ -330,9 +347,25 @@ pub struct Env {
     /// Somebody looks at how it went, so `set -e` doesn't count.
     asked: bool,
     depth: usize,
+    /// `Ctx::guard`
+    guard: Option<Rc<Guard>>,
 }
 
 type Going = Pin<Box<dyn Future<Output = Flow>>>;
+
+/// Also if the line is stopped.
+struct Back {
+    state: Rc<RefCell<State>>,
+    was: State,
+}
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.is_as(&self.was);
+        }
+    }
+}
 
 /// A typed line, from beginning to end.
 pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
@@ -353,7 +386,8 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         // At the prompt it only counts for its line.
         s.turned = None;
     }
-    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks, asked: false, depth: 0 };
+    let _back = ctx.guard.is_some().then(|| Back { was: state.borrow().clone(), state: state.clone() });
+    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks, asked: false, depth: 0, guard: ctx.guard };
     run(env, Rc::new(list)).await;
     Ok(())
 }
@@ -364,7 +398,7 @@ pub async fn startup(ctx: Ctx, state: Rc<RefCell<State>>, file: String) -> Res<(
         let mut s = state.borrow_mut();
         (s.folder, s.fatal, s.steps, s.sure) = (ctx.folder.clone(), false, 0, true);
     }
-    let env = Env { port: ctx.port, columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks: false, asked: false, depth: 0 };
+    let env = Env { port: ctx.port, columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks: false, asked: false, depth: 0, guard: ctx.guard };
     let list = load(&env, &file).await?.0;
     state.borrow_mut().tells = Some(path::name(&file).into());
     run(env, list.it.clone()).await;
@@ -387,7 +421,7 @@ const MOST_SHOWN: usize = 200;
 pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
     let list = Rc::new(syntax::parse(&line, true)?);
     let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), turned: None, ..state.borrow().copy()? }));
-    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Elsewhere, others: Vec::new(), into: None, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
+    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Elsewhere, others: Vec::new(), into: None, elsewhere: true, apart: true, talks: false, asked: false, depth: 0, guard: ctx.guard.clone() };
     let mut running = Running::new(env, |env| run(env, list));
     // Bytes may end within a line.
     let (mut begun, mut shown) = (String::new(), 0);
@@ -448,14 +482,16 @@ pub struct Seen {
     pub is_whole: bool,
 }
 
-/// What a line says that only looks, for somebody who isn't here: it has nothing of the prompt, and ends after `most` bytes or at this time. Whoever calls it has
-/// made sure that it only looks.
+/// What a line says that only looks, for somebody who isn't here: it has nothing of the prompt, and ends after `most` bytes or at this time. Whatever the line is,
+/// nothing changes by it.
 pub async fn seen(ctx: &Ctx, line: &str, settings: &'static [&'static str], most: usize, until: u64) -> Res<Seen> {
     let list = Rc::new(syntax::parse(line, true)?);
-    let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, shy: true, settings, ..State::new() }));
-    let env = Env { port: ctx.port.clone(), columns: 80, state, sink: None, file: None, turned: None, input: None, errors: Errors::Out, others: Vec::new(), into: None, elsewhere: false, apart: true, talks: false, asked: false, depth: 0 };
+    let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, settings, ..State::new() }));
+    let guard = Rc::new(Guard::looks());
+    let env = Env { port: ctx.port.clone(), columns: 80, state, sink: None, file: None, turned: None, input: None, errors: Errors::Out, others: Vec::new(), into: None, elsewhere: false, apart: true, talks: false, asked: false, depth: 0, guard: Some(guard.clone()) };
     let mut running = Running::new(env.with_input(Some(Fixed::of(core::iter::empty()))), |env| run(env, list));
     let (mut all, mut is_whole, mut rows) = (Vec::new(), false, 0);
+    let behind = ctx.port.borrow().follow.len();
     loop {
         let mut next = running.next();
         let is_over = || { let port = ctx.port.borrow(); port.now >= until || port.escape == Some(true) };
@@ -477,6 +513,16 @@ pub async fn seen(ctx: &Ctx, line: &str, settings: &'static [&'static str], most
             },
         }
     }
+    // `open` leaves a line to be run after this one.
+    let leaves = {
+        let follow = &mut ctx.port.borrow_mut().follow;
+        let leaves = follow.len() > behind;
+        follow.truncate(behind);
+        leaves
+    };
+    if leaves || guard.broke.get() {
+        return Err(crate::guard::LOOKS.into());
+    }
     if streams::is_binary(&all) {
         return Ok(Seen { said: "(that isn't text)".into(), rows: 0, cut: false, is_whole });
     }
@@ -497,7 +543,7 @@ impl Env {
 
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, shy: s.shy, moved: Rc::default(), inner: None }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, guard: self.guard.clone(), moved: Rc::default(), inner: None }
     }
 
     /// Changes in there stay in there.
@@ -944,6 +990,7 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) ->
     {
         env.port.borrow_mut().code = None;
         let (mut words, held) = words(env, all, commands::finds_files).await?;
+        looks(env, &mut words)?;
         let known = table::resolve(&mut words, false).ok_or("a command is missing")?;
         let input = input.or_else(|| shared(env, &words[0].text));
         let result = stream(env, words, input, false, false).await;
@@ -999,15 +1046,34 @@ fn runs(env: &Env) -> Runs {
     })
 }
 
+/// Of whoever may only look: with all values in it the command has to do so, too, and nobody's script gets in between. Its name may be another one then.
+fn looks(env: &Env, words: &mut Vec<parse::Word>) -> Res<()> {
+    let Some(guard) = env.guard.as_ref().filter(|g| g.only_looks()) else { return Ok(()) };
+    // A test wants to see what the guard does by itself.
+    let is_bare = env.port.borrow().trial == Some(false);
+    if is_bare || crate::deed::looks_now(words, env.state.borrow().settings) {
+        return Ok(());
+    }
+    guard.broke.set(true);
+    Err(crate::guard::LOOKS.into())
+}
+
 /// One of the shell's own commands, and what it changed.
 async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: bool, shown: bool) -> Res<Input> {
     let inner = (words[0].text == "awk").then(|| Inner { runs: runs(env), exported: exported(env, true) });
     let ctx = env.ctx();
     let ctx = Ctx { screen: shown && !ctx.sure, shown, before: !last, inner, ..ctx };
     let old = table::old(&words);
+    // It doesn't work any more, and this is how it does.
+    let is_now = |new: &str| ctx.misused(format!("{}: that is now {new}", new.split(' ').next().unwrap_or_default()));
+    if let Some((new, file)) = old.and_then(|new| Some((new, table::first_file(&words)?)))
+        && ctx.look(&ctx.whole(&file)).await.is_ok_and(|f| f.is_none())
+    {
+        // With the files behind it that one would only be missing, and the rest be taken in another way than it was meant.
+        return is_now(new);
+    }
     let result = commands::stage(&ctx, words, input, last).await.or_else(|why| match old {
-        // It doesn't work any more, and this is how it does.
-        Some(new) => ctx.misused(format!("{}: that is now {new}", new.split(' ').next().unwrap_or_default())),
+        Some(new) => is_now(new),
         None => Err(why),
     });
     if let Some(folder) = ctx.moved.take() {
@@ -1705,6 +1771,7 @@ impl Stream for Told {
 }
 
 async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
+    looks(env, &mut words)?;
     let purse = env.state.borrow().purse.clone();
     let args = |words: &[parse::Word]| words[1..].iter().map(|w| w.text.clone()).collect::<Vec<_>>();
     if let Some(f) = function {

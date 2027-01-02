@@ -2,7 +2,7 @@
 //! time, and what it has to say goes there, too. A question to the `World` is asked until it is answered, even if the command was
 //! stopped in between.
 
-use crate::{path, text};
+use crate::{guard::{Guard, Guarded}, path, text};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{
     cell::{Cell, RefCell},
@@ -148,8 +148,18 @@ pub struct Port {
     pub escape: Option<bool>,
     /// Short names and functions of the person, for whoever looks at a line before it runs.
     pub own: Vec<String>,
+    /// The folders of their `$PATH`.
+    pub places: Vec<String>,
+    /// Scripts and folders of theirs that lines of his have moved away: nothing of his gets such a name, or it would run instead.
+    pub vacant: Rc<RefCell<Vec<String>>>,
     /// Lines that Stan has thought of: at their questions the button that loses nothing is chosen.
     pub his: Vec<String>,
+    /// The one of them that runs next, and that no person has said yes to.
+    pub unasked: bool,
+    /// The line that ran last has read a key or a password: nobody else hears what it said.
+    pub had_key: bool,
+    /// For tests: the next line only looks, and whether somebody judges it first.
+    pub trial: Option<bool>,
     /// Commands that Stan has for the line.
     pub offers: Vec<String>,
     /// The first of them may run with Enter as it stands there, and somebody has pressed that.
@@ -175,7 +185,7 @@ pub struct Port {
     /// What came for a line from elsewhere.
     pub piped: crate::stan::Piped,
     pub line: Option<String>,
-    ask: Option<Ask>,
+    ask: Option<(Ask, Option<Rc<Guard>>)>,
     pub out: Vec<Out>,
     pub answer: Option<usize>,
     /// Until then nobody can have read the question.
@@ -267,7 +277,16 @@ impl Port {
     /// Asks the `World` once.
     pub fn turn(port: &RefCell<Self>, world: &mut dyn World) {
         let Some(mut ask) = port.borrow_mut().ask.take() else { return };
-        if !ask(world) {
+        let is_done = match &ask.1 {
+            None => ask.0(world),
+            Some(guard) => {
+                let mut guarded = Guarded::new(world, guard);
+                let is_done = ask.0(&mut guarded);
+                guarded.end();
+                is_done
+            }
+        };
+        if !is_done {
             port.borrow_mut().ask = Some(ask);
         }
     }
@@ -302,8 +321,8 @@ pub struct Ctx {
     pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
-    /// What it reads goes to somebody else: nothing out of a file that is called like a secret.
-    pub shy: bool,
+    /// Somebody else has thought of it, and no person has said yes: what it may do.
+    pub guard: Option<Rc<Guard>>,
     /// For commands that run others.
     pub inner: Option<crate::outlet::Inner>,
 }
@@ -357,7 +376,7 @@ impl Found {
 /// A question until it is answered. There are hundreds of them, so this is no `async fn`: each would be a program of its own.
 pub struct Asked<'a, T> {
     port: &'a RefCell<Port>,
-    ask: Option<Ask>,
+    ask: Option<(Ask, Option<Rc<Guard>>)>,
     slot: Rc<Cell<Option<T>>>,
 }
 
@@ -375,7 +394,7 @@ impl<T> Future for Asked<'_, T> {
 
 /// Somebody else's question may still be open.
 #[inline(never)]
-fn put(port: &RefCell<Port>, ask: &mut Option<Ask>) {
+fn put(port: &RefCell<Port>, ask: &mut Option<(Ask, Option<Rc<Guard>>)>) {
     let mut port = port.borrow_mut();
     if port.ask.is_none() && ask.is_some() {
         port.ask = ask.take();
@@ -399,7 +418,7 @@ impl Ctx {
             }
             Pending => false,
         });
-        Asked { port: &self.port, ask: Some(ask), slot }
+        Asked { port: &self.port, ask: Some((ask, self.guard.clone())), slot }
     }
 
     /// For what is answered at once.
@@ -446,9 +465,6 @@ impl Ctx {
             }
             _ => (),
         }
-        if self.shy && crate::deed::is_secret(path) {
-            return Err(format!("{}: nobody gets to hear what is in there", path::shown(path)));
-        }
         let (p, mut buffer) = (String::from(path), vec![0; len]);
         let read = self.world(move |w| {
             w.read(&p, from, &mut buffer).map_ok(|n| {
@@ -485,6 +501,11 @@ impl Ctx {
 
     pub async fn remove(&self, path: &str) -> Res<()> {
         self.with(path, |w, p| w.remove(p)).await.map_err(|f| says(path, &f))
+    }
+
+    /// Says that what is at `from` is at `to` now, whole, before it is removed.
+    pub fn gives(&self, from: &str, to: &str) -> Res<()> {
+        self.guard.as_ref().map_or(Ok(()), |guard| guard.gives(from, to)).map_err(|f| says(from, &f))
     }
 
     pub async fn rename(&self, from: &str, to: &str) -> Res<()> {
@@ -616,12 +637,17 @@ impl Ctx {
             port.answer = None;
             port.deaf = port.now.saturating_add(us);
         }
+        let asked = self.guard.is_some().then(|| text.clone());
         self.out(Out::Question { text, buttons: buttons.iter().map(|b| String::from(*b)).collect() });
-        poll_fn(|_| match self.port.borrow_mut().answer.take() {
+        let answer = poll_fn(|_| match self.port.borrow_mut().answer.take() {
             _ if !is_wanted() => Ready(None),
             None => Pending,
             answer => Ready(answer),
-        }).await
+        }).await;
+        if let (Some(guard), Some(asked), Some(button)) = (&self.guard, asked, answer.and_then(|i| buttons.get(i))) {
+            guard.answered(&asked, button);
+        }
+        answer
     }
 }
 

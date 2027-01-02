@@ -87,7 +87,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     })?;
     let talks = command == "ask" && (job.words.is_empty() || job.about.as_ref().is_some_and(|a| a.talks));
     let mut errand = Errand {
-        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed, disk: None, image: None,
+        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, asked: None, time: now, handed, disk: None, image: None,
     };
     match errand.step().await? {
         Step::Began(begun) => {
@@ -195,6 +195,8 @@ struct Errand {
     ways: Ways,
     made: Rc<RefCell<Made>>,
     looks: Looks,
+    /// Its question, and the buttons of that, if somebody wants to know what a person says.
+    asked: Option<(String, Vec<String>)>,
     /// What is on its screen.
     cells: Option<Arc<Cells>>,
     state: State,
@@ -379,6 +381,11 @@ impl Errand {
                 None => Did::Menu,
             }));
         hear.answer = port.answer.take();
+        if let (Some(guard), Some(at)) = (&self.ctx.guard, hear.answer)
+            && let Some((question, buttons)) = self.asked.take()
+        {
+            guard.answered(&question, buttons.get(at).map_or("", |b| b));
+        }
         hear.line = port.line.take();
         hear.escape = port.escape == Some(true);
         port.escape = port.escape.map(|_| false);
@@ -442,6 +449,7 @@ impl Errand {
                 Tell::Status(words) => Out::Status(words),
                 Tell::Question(text, buttons) => {
                     ctx.port.borrow_mut().answer = None;
+                    self.asked = ctx.guard.is_some().then(|| (text.clone(), buttons.clone()));
                     Out::Question { text, buttons }
                 }
                 Tell::Cells(cells) if fits(&cells) => {

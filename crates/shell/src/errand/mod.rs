@@ -16,7 +16,7 @@ pub mod talk;
 pub mod there;
 
 use crate::work::{Ctx, Res};
-pub(crate) use leave::{is_beams, starts, stem};
+pub(crate) use leave::{is_beams, leads, starts, stem};
 use alloc::{string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll::{Pending, Ready}};
 use flyback_home::{Ipv4Addr, SocketAddrV4};

@@ -384,6 +384,11 @@ fn key(path: &str) -> String {
     path.to_lowercase()
 }
 
+/// In `/usb` and `/net` are disks, and nothing else.
+fn no_disk(path: &str) -> Result<(), Fault> {
+    if matches!(parent(&key(path)), "/usb" | "/net") { Err(Fault::ReadOnly) } else { Ok(()) }
+}
+
 fn stick(path: &str) -> Option<String> {
     let key = key(path);
     let (all, rest) = ["/usb/", "/net/"].iter().find_map(|all| Some((all, key.strip_prefix(all)?)))?;
@@ -734,6 +739,7 @@ impl World for Fake {
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
         let sum = data.iter().fold(7u64, |s, b| s.wrapping_mul(31).wrapping_add(*b as u64));
         slowly!(self, "write {path} {from} {} {sum}", data.len());
+        no_disk(path)?;
         self.folder(parent(path))?;
         if data.len() > self.room {
             return Poll::Ready(Err(Fault::Full));
@@ -760,6 +766,7 @@ impl World for Fake {
 
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "make {path}");
+        no_disk(path)?;
         self.folder(parent(path))?;
         if self.has(path) {
             return Poll::Ready(Err(Fault::Exists));
@@ -770,8 +777,11 @@ impl World for Fake {
 
     fn remove(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "remove {path}");
-        assert!(self.sticks.is_empty() || self.unstored.iter().all(|p| p == path), "{path} goes before {:?} is stored", self.unstored);
+        no_disk(path)?;
         self.node(path)?;
+        // What was only half written is no loss.
+        let is_half = |p: &str| p.ends_with('~') && p.contains(".new");
+        assert!(self.sticks.is_empty() || is_half(path) || self.unstored.iter().all(|p| p == path || is_half(p)), "{path} goes before {:?} is stored", self.unstored);
         if !self.inside(path).is_empty() {
             return Poll::Ready(Err(Fault::NotEmpty));
         }
@@ -792,6 +802,7 @@ impl World for Fake {
 
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
         slowly!(self, "rename {from} {to}");
+        no_disk(from).and(no_disk(to))?;
         self.node(from)?;
         self.folder(parent(to))?;
         assert_eq!(from.starts_with("/c64"), to.starts_with("/c64"), "not on the same card");
@@ -813,6 +824,7 @@ impl World for Fake {
 
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
         slowly!(self, "replace {from} {to}");
+        no_disk(from).and(no_disk(to))?;
         let new = self.node(from)?.clone();
         assert!(!to.starts_with("/c64") && new.kind != Kind::Folder, "only files on the card");
         if self.node(to).is_ok_and(|n| n.kind == Kind::Folder) {

@@ -11,7 +11,7 @@ pub enum Given {
     No(String),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gift {
     /// Of the app.
     pub title: String,

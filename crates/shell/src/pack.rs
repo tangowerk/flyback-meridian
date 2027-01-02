@@ -248,6 +248,7 @@ async fn beside(ctx: &Ctx, file: &Found, how: &How, several: bool, done: &mut Do
     // The new one has to be there to stay before the old one goes.
     ctx.settle(&to).await?;
     if !how.keep {
+        ctx.gives(&file.path, &to)?;
         ctx.remove(&file.path).await?;
     }
     Ok(Some(path::name(&to).into()))

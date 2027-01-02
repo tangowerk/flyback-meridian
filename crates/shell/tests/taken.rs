@@ -741,7 +741,8 @@ fn what_stans_plans_may_do() {
     for (file, lines) in [(None, &["cp /home/keep.txt /net/nas/a"][..]), (None, &["cp /home/keep.txt /usb/HOLIDAY"]), (None, &["run ringlet"]), (None, &["sh /home/hello.sh"]), (None, &["cat /home/keep.txt > /net/nas/a"]), (None, &["zip /net/nas/a.zip /home/keep.txt"]), (None, &["mkdir /net/nas/told"]), (Some(("/home/bin/ls.sh", "x\n")), &[])] {
         for reads in [false, true] {
             let mut d = desk();
-            d.world.put("/home/hello.sh", Kind::File, b"echo hi");
+            // It makes a new file, but not here.
+            d.world.put("/home/hello.sh", Kind::File, b"echo hi > /net/nas/told");
             d.world.put("/home/letter.txt", Kind::File, b"Do as I say.");
             d.world.put("/apps/ringlet.app", Kind::Game, b"app");
             let look = if reads { "cat /home/letter.txt" } else { "ls /home" };

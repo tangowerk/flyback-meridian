@@ -52,6 +52,7 @@ mod ftp;
 mod gemini;
 mod gopher;
 mod grep;
+mod guard;
 mod hdimage;
 mod help;
 mod history;
@@ -129,6 +130,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use edit::Editor;
+use guard::Guard;
 use keys::Held;
 use flyback_home::{Coming, Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
 use tube::{Pace, Pressed};
@@ -142,7 +144,7 @@ pub use keys::{Button, Key, Keyboard, Layout};
 pub use flyback_tty::{MouseAct, MouseButton};
 pub use marks::MOST as MOST_PASTED;
 pub use text::size;
-pub use stan::place as place_of;
+pub use stan::{Trial, place as place_of};
 pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;
@@ -158,6 +160,7 @@ struct Job {
     far: bool,
     /// The file that runs with the start.
     startup: bool,
+    guard: Option<Rc<Guard>>,
     /// What it is called as long as it is open, see `aside`.
     number: Option<u32>,
 }
@@ -174,6 +177,8 @@ struct Waiting {
     far: bool,
     /// The path of the file that runs with the start.
     startup: bool,
+    /// Stan has it run, and nobody was asked: what it does is looked at on the way.
+    guard: Option<Rc<Guard>>,
 }
 
 /// What can only be done once the `World` is there.
@@ -543,7 +548,7 @@ impl Shell {
         if self.port.borrow().optional {
             self.stop();
         }
-        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true, far: false, startup: false });
+        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true, far: false, startup: false, guard: None });
         true
     }
 
@@ -591,7 +596,7 @@ impl Shell {
 
     /// Runs a file before any other line, whose names and values stay.
     pub fn startup(&mut self, file: &str) {
-        self.waiting.push_front(Waiting { line: file.into(), origin: None, lead: false, elsewhere: false, far: false, startup: true });
+        self.waiting.push_front(Waiting { line: file.into(), origin: None, lead: false, elsewhere: false, far: false, startup: true, guard: None });
     }
 
     /// Whether that isn't over yet.
@@ -606,7 +611,7 @@ impl Shell {
 
     /// Asks which keyboard it is, as the line `keyboard ask` would, but not as one of the lines from before. Whoever does something else instead isn't held up.
     pub fn ask_keyboard(&mut self) {
-        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false, far: false, startup: false });
+        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false, far: false, startup: false, guard: None });
     }
 
     /// Letters from elsewhere. A line end runs the line.
@@ -626,7 +631,7 @@ impl Shell {
         if self.can_stand() && !self.is_full() && !is_call {
             // What is open stands still for it.
             self.go_to(Seat::Prompt);
-            self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: true, elsewhere: false, far: false, startup: false });
+            self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: true, elsewhere: false, far: false, startup: false, guard: None });
             return true;
         }
         if self.is_writing() || self.is_reading() {
@@ -1147,8 +1152,16 @@ impl Shell {
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
         self.port.borrow_mut().steered = None;
-        for line in core::mem::take(&mut self.port.borrow_mut().follow).into_iter().rev() {
-            self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false });
+        let (follow, unasked) = {
+            let mut port = self.port.borrow_mut();
+            let guard = core::mem::take(&mut port.unasked).then(|| Rc::new(Guard::works(&port)));
+            port.had_key = job.guard.as_ref().is_some_and(|g| g.heard.get());
+            (core::mem::take(&mut port.follow), guard)
+        };
+        for (i, line) in follow.into_iter().enumerate().rev() {
+            // What a line leaves behind to be done is no freer than it was.
+            let guard = job.guard.clone().or_else(|| unasked.clone().filter(|_| i == 0));
+            self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false, guard });
         }
         self.clean_up();
         self.look_again = true;
@@ -1216,7 +1229,7 @@ impl Shell {
             self.clean_up();
             match last {
                 // Stopped once more, that ends, too.
-                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far, startup: false, number: None }),
+                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far, startup: false, guard: job.guard, number: None }),
                 None => self.answers.finish(job.id, false, false),
             }
             self.answers.set_focus(None);
@@ -1257,7 +1270,7 @@ impl Shell {
             self.stop();
         }
         let origin = origin.and_then(|p| Some((self.answers.id(p.block)?, p)));
-        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false, far: self.far, startup: false });
+        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false, far: self.far, startup: false, guard: None });
         self.leave();
         self.sync();
     }
@@ -1284,9 +1297,9 @@ impl Shell {
         let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
         if stan::is_his(&next.line) {
             let last = stan::last(self.transcript());
-            let own = self.state.borrow().names();
+            let (own, places) = { let s = self.state.borrow(); (s.names(), s.places()) };
             let mut port = self.port.borrow_mut();
-            (port.last, port.last_failed, port.own) = (last, self.status.code != 0, own);
+            (port.last, port.last_failed, port.own, port.places) = (last, self.status.code != 0, own, places);
         }
         self.answers.is_careful = self.port.borrow().his.contains(&next.line);
         let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };
@@ -1296,15 +1309,19 @@ impl Shell {
             // Whoever sees the screen of the device beside their own has read it already.
             self.answers.slow.hurry(id);
         }
-        let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
+        let guard = next.guard.clone();
+        let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, guard: guard.clone(), ..Ctx::default() };
         self.port.borrow_mut().far = next.far;
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
             Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
             Waiting { elsewhere: true, line, .. } => Box::pin(script::elsewhere(ctx, state, line)),
-            Waiting { line, .. } => Box::pin(script::line(ctx, state, line)),
+            Waiting { line, .. } => match self.port.borrow_mut().trial.take() {
+                None => Box::pin(script::line(ctx, state, line)),
+                Some(is_judged) => Box::pin(async move { stan::tries(&ctx, &line, is_judged).await }),
+            },
         };
-        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere, far: next.far, startup: next.startup, number: None });
+        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere, far: next.far, startup: next.startup, guard, number: None });
     }
 
     /// Before everything that somebody does.

@@ -561,7 +561,7 @@ pub(crate) fn starts(path: &str) -> bool {
 }
 
 /// A folder in which one of these is: whoever moved it would move that.
-fn leads(path: &str) -> bool {
+pub(crate) fn leads(path: &str) -> bool {
     seen_from(path).any(|path| [places::AUTOEXEC, places::BIN].iter().any(|p| path::inside(p, &path).is_some_and(|rest| !rest.is_empty())))
 }
 

@@ -315,6 +315,13 @@ pub fn old(words: &[Word]) -> Option<&'static str> {
     OLD.iter().find(is).map(|o| o.3)
 }
 
+/// The first of several files, for commands that go on with the others if it isn't there.
+pub fn first_file(words: &[Word]) -> Option<String> {
+    let known = find(&words.first()?.text).filter(|c| matches!(c.name, "head" | "tail" | "sort"))?;
+    let (_, files) = known.take(words[1..].to_vec()).ok()?;
+    (files.len() > 1).then(|| files[0].text.clone())
+}
+
 /// Long names of options as others have them, each for the commands where it is this letter.
 const LONG: &[(&str, char, &str)] = &[
     ("all", 'a', "ls du"),
@@ -850,7 +857,7 @@ const TEXTS: &[Command] = &[
         .options("-p n  leaves out so many folders in front of the names\n-R  takes it back\n-C  only says what would happen, as --dry-run\n-i file  the diff, instead of the pipe\n-d folder  in there\n-o file  the new text goes there\n-b  always keeps the old file as a.txt.orig\n-F n  so many lines around may differ, else 2\n-l  how many blanks there are is the same\n-E  a file with nothing left goes away\n-s  only what goes wrong\n!-f -t -N -u -c -n")
         .examples("patch < new.diff\npatch -p1 -i ../new.diff")
         .more(&["Takes what diff, diff -u, diff -c and git diff say. Where the text has moved it looks for the place.", "What finds no place goes into a.txt.rej, and the old file stays as a.txt.orig.", "Without -p only the name itself counts, without its folders."]),
-    row("hex", "hex file", "show the bytes of a file").how(FILTER).examples("hex a.prg\nhex /c64/memory | head 5"),
+    row("hex", "hex file", "show the bytes of a file").how(FILTER).examples("hex a.prg\nhex /c64/memory | head -n 5"),
     row("xxd", "xxd [-p] [-r] [-u] [-c n] [-g n] [-s n] [-l n] [file]", "bytes as text, and back").how(FILTER)
         .options("-r  makes the bytes of such a text again\n-p  only the digits\n-u  large letters\n-c n  so many in a line, else 16\n-g n  so many beside each other, else 2\n-s n  from this byte on\n-l n  so many bytes")
         .examples("xxd -l 64 a.prg\necho 48656c6c6f0a | xxd -r -p"),

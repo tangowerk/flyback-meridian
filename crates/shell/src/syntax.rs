@@ -1209,19 +1209,48 @@ impl Parser {
 /// Stands for what only the run knows.
 pub const UNKNOWN: char = '\u{FFFC}';
 
-/// Its letters. A value or what another command says stands there as a sign that no word has.
+/// Whether a word counts as quoted, by its letters and whether each was in quotes: `-d' '` is an option all the same. `""` has no letters, and is `quoted`.
+pub fn is_quoted(quoted: bool, letters: impl IntoIterator<Item = (char, bool)>) -> bool {
+    quoted && letters.into_iter().next() != Some(('-', false))
+}
+
+/// Its letters. A value or what another command says stands there as a sign that no word has. Such a word only counts as quoted if it stays one word, and no option,
+/// whatever comes out of it.
 pub fn said(word: &Word) -> crate::parse::Word {
-    let mut all = crate::parse::Word { text: String::new(), quoted: false };
+    said_with(word, None)
+}
+
+/// `home`: what `$HOME` is, if that is known. It has neither blanks nor signs that stand for others.
+pub fn said_with(word: &Word, home: Option<&str>) -> crate::parse::Word {
+    let (mut text, mut any, mut is_bare, mut is_wild) = (String::new(), false, false, false);
+    let mut letters = Vec::new();
     for piece in word {
         match piece {
-            Piece::Text { text, quoted } => {
-                all.text += text;
-                all.quoted |= quoted;
+            Piece::Text { text: some, quoted } => {
+                text += some;
+                any |= quoted;
+                is_wild |= !quoted && some.contains(['*', '?', '[']);
+                letters.extend(some.chars().next().map(|c| (c, *quoted)));
             }
-            _ => all.text.push(UNKNOWN),
+            Piece::Value { name, how: How::Plain, quoted } if name == "HOME" && let Some(home) = home => {
+                text += home;
+                any |= quoted;
+                letters.extend(home.chars().next().map(|c| (c, *quoted)));
+            }
+            Piece::Run { quoted, .. } | Piece::Math { quoted, .. } | Piece::Value { quoted, .. } => {
+                text.push(UNKNOWN);
+                any |= quoted;
+                is_bare |= !quoted;
+            }
         }
     }
-    all
+    // A value may be empty: then what stands behind it is the first letter.
+    let quoted = !is_bare && is_quoted(any, letters);
+    if any && is_wild {
+        // Which of the letters stand for others can't be seen any more.
+        text.push(UNKNOWN);
+    }
+    crate::parse::Word { text, quoted }
 }
 
 #[cfg(test)]

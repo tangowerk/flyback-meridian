@@ -340,6 +340,60 @@ pub struct Task {
     steers: Option<Rc<Grant>>,
 }
 
+/// How a line runs that a test has made up in his place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trial {
+    /// He looks at something, or does it: as if he had written it.
+    Looks,
+    Does,
+    /// The same, but nobody judges the line, neither before it runs nor on the way.
+    LooksUnjudged,
+    DoesUnjudged,
+}
+
+impl Shell {
+    /// Runs it at the prompt, without him.
+    #[doc(hidden)]
+    pub fn try_his(&mut self, line: &str, how: Trial) {
+        let mut next = String::from(line);
+        {
+            let mut port = self.port.borrow_mut();
+            match how {
+                Trial::Does => {
+                    port.task = Some(Task { does: true, plan: Plan { lines: [next].into(), does: true, ..Plan::default() }, ..Task::default() });
+                    next = format!("{COMMAND} {NEXT}");
+                }
+                Trial::DoesUnjudged => (),
+                Trial::Looks | Trial::LooksUnjudged => port.trial = Some(how == Trial::Looks),
+            }
+        }
+        self.run(&next);
+        self.port.borrow_mut().places = self.state.borrow().places();
+        if let Some(last) = self.waiting.back_mut() {
+            last.guard = (how == Trial::DoesUnjudged).then(|| Rc::new(crate::guard::Guard::works(&self.port.borrow())));
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn reads_foreign(&mut self, foreign: bool) {
+        self.port.borrow_mut().foreign = foreign;
+    }
+}
+
+pub(crate) async fn tries(ctx: &Ctx, line: &str, is_judged: bool) -> Res<()> {
+    let said = if is_judged {
+        see(ctx, line).await?
+    } else {
+        let settings = ctx.now(|w| w.settings()).await;
+        ctx.port.borrow_mut().trial = Some(false);
+        let seen = Box::pin(script::seen(ctx, line, settings, SEEN, u64::MAX)).await;
+        ctx.port.borrow_mut().trial = None;
+        seen?.said
+    };
+    ctx.out(Out::Lines(said.lines().map(|l| text::line(Ink::Normal, l)).collect()));
+    Ok(())
+}
+
 /// Steps without a person who says that it may go on.
 const STEPS: usize = 12;
 pub const NEXT: &str = "next";
@@ -372,7 +426,8 @@ async fn goes_further(ctx: &Ctx) -> Res<bool> {
             return Ok(false);
         }
         has_read(ctx, &line);
-        let said = last.filter(|l| l.0 == line).map_or(String::new(), |l| l.1);
+        let is_private = ctx.port.borrow().had_key || deed::names_private(&line, &ctx.folder);
+        let said = if is_private { String::from("(A key or a password is in what was read. Only the person sees what the line said, and it goes into no file under another name.)\n") } else { last.filter(|l| l.0 == line).map_or(String::new(), |l| l.1) };
         task.done.push((line, if failed { format!("{said}(It failed.)") } else { said }));
         // What was to come behind it may make no sense any more.
         if !failed {
@@ -488,12 +543,14 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     // After a game nobody waits for him.
     let goes_on = (!weighed.leaves || task.steers.is_some()) && (task.does || task.plan.more || !task.plan.lines.is_empty());
     let mut line = line;
+    let mut said_yes = false;
     if weighed.deed == Deed::Grave || weighed.deed == Deed::Changes && !task.does {
         let buttons = if weighed.losses.is_empty() && weighed.deed != Deed::Grave && !foreign { ["Run it", "No"] } else { ["No", "Run it"] };
         if buttons[asks_first(ctx, format!("Stan wants to run: {line}"), &buttons).await] == "No" {
             left(ctx);
             return Ok(false);
         }
+        said_yes = true;
         // It would ask the same once more.
         if let Some(what) = weighed.asks_again.then(|| line.strip_prefix("rm ")).flatten() {
             line = format!("rm -f {what}");
@@ -501,6 +558,7 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     }
     let mut port = ctx.port.borrow_mut();
     port.follow = [line.clone()].into();
+    port.unasked = !said_yes;
     proposes(&mut port, core::slice::from_ref(&line));
     if goes_on {
         port.follow.push(format!("{COMMAND} {NEXT}"));
@@ -540,7 +598,8 @@ async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool, is_his: bool) ->
     let there = deed::is_there(ctx, path).await;
     // A new one harms nobody, unless it has the name of a command or runs by itself.
     let is_quiet = !deed::is_kept(path) || path::inside(path, places::BIN).is_some() && !ctx.port.borrow().foreign;
-    if does && (there.is_none() || is_his) && is_quiet {
+    let plants = Box::pin(deed::plants(ctx, path, false)).await;
+    if does && (there.is_none() || is_his) && is_quiet && plants.is_none() {
         ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan writes {}", path::shown(path)))].into()));
         return stores(ctx, path, words, there.is_some()).await.map(|()| true);
     }
@@ -549,6 +608,7 @@ async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool, is_his: bool) ->
     if let Some(name) = &there {
         lines.push(text::line(Ink::Normal, format!("! {name} is there already: what is in it is gone then.")));
     }
+    lines.extend(plants.map(|why| text::line(Ink::Normal, format!("! {why}"))));
     if path::same(path, places::AUTOEXEC) {
         lines.push(text::line(Ink::Normal, "! It runs by itself at every start."));
     }

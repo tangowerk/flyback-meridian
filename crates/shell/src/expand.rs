@@ -6,7 +6,7 @@ use crate::{
     path,
     purse::{Args, EACH, Held, MOST_TEXT},
     script::{Env, State, capture},
-    syntax::{Assign, How, Piece, Word, is_name},
+    syntax::{Assign, How, Piece, Word, is_name, is_quoted},
     text,
     work::{Res, pause},
 };
@@ -384,8 +384,7 @@ pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res
             return Err(format!("more than {MOST_WORDS} words"));
         }
         for mut field in out.done {
-            // `-d' '` is an option all the same.
-            field.quoted &= field.letters.first() != Some(&('-', false));
+            field.quoted = is_quoted(field.quoted, field.letters.first().copied());
             let as_text = |l: &[Letter]| l.iter().map(|l| l.0).collect::<String>();
             let typed = as_text(&field.letters);
             let last = typed.rfind('/').map_or(0, |i| typed[..=i].chars().count());

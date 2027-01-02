@@ -43,7 +43,7 @@ impl core::fmt::Debug for Share {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Door {
     /// The card was read: before that nobody knows anything.
     pub ready: bool,
