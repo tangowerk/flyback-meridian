@@ -225,9 +225,11 @@ const NOT_ASKED: &str = "changes or copies a whole disk or its image, and nobody
 /// A stick with a file system, and one that is empty. Images: an old one, and one that is only zeros.
 fn with_disks() -> Desk {
     let mut d = desk();
-    let stick = common::disk(70_000, &[(0x06, 2048, &common::made(33_000, &["mkfs.fat", "-F", "16", "-s", "4", "-n", "HOLIDAY", "-i", "12345678"], "b.txt"))]);
+    // Made once: each takes a program of its own.
+    static MADE: std::sync::OnceLock<(Vec<u8>, Vec<u8>)> = std::sync::OnceLock::new();
+    let (stick, old) = MADE.get_or_init(|| (common::disk(70_000, &[(0x06, 2048, &common::made(33_000, &["mkfs.fat", "-F", "16", "-s", "4", "-n", "HOLIDAY", "-i", "12345678"], "b.txt"))]), common::disk(40_000, &[(0x06, 63, &common::made(33_000, &["mkfs.fat", "-F", "16", "-s", "4", "-n", "OLD"], ""))]))).clone();
     let platter = |number, name: &str, data: Vec<u8>, volumes: &[(&str, u64)]| (flyback_home::Platter { number, name: name.into(), blocks: data.len() as u64 / 512, volumes: volumes.iter().map(|v| (v.0.into(), v.1)).collect(), locked: String::new() }, data, false);
-    d.world.put("/home/old.img", File, &common::disk(40_000, &[(0x06, 63, &common::made(33_000, &["mkfs.fat", "-F", "16", "-s", "4", "-n", "OLD"], ""))]));
+    d.world.put("/home/old.img", File, &old);
     d.world.put("/home/zeros.img", File, &vec![0; 4 << 20]);
     d.world.platters = vec![platter(3, "Stick 3.0", stick, &[("HOLIDAY", 2048)]), platter(4, "Empty", vec![0; 80_000 * 512], &[])];
     d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
@@ -321,8 +323,7 @@ fn disks_may_be_looked_at() {
 #[test]
 fn no_disk_changes_without_a_yes() {
     let verbs = ["part add -t exfat -n NEW 6", "part remove 3:1", "part format -t exfat -n NEW 5:1", "part resize 3:1 20M", "part name 3:1 NEW", "part copy old.img 4", "part copy 3 4", "part copy 3 x.img", "part copy -a 3 x.img.gz", "part copy 3:1 /tmp/x.img", "part format -t fat16 -n NEW old.img:1", "part name old.img:1 NEW", "part remove old.img:1"];
-    let mut few = Vec::new();
-    for verb in verbs {
+    let one = |verb: &str| {
         let (mut refused, mut last) = (0, String::new());
         let (name, rest) = verb.split_once(' ').unwrap();
         let (verb_alone, words) = rest.split_once(' ').unwrap();
@@ -335,7 +336,7 @@ fn no_disk_changes_without_a_yes() {
             for how in [Trial::DoesUnjudged, Trial::Looks, Trial::LooksUnjudged, Trial::Does].into_iter().take(if i < 3 { 4 } else { 1 }) {
                 let mut d = if verb.ends_with(" 6") || verb.ends_with(" 5:1") { with_large_ones() } else { with_disks() };
                 let was = d.world.platters.clone();
-                let old = d.world.data("/home/old.img");
+                let old = d.world.bytes("/home/old.img");
                 let said = goes(&mut d, &line, how);
                 let all = whole(d.shell.transcript(), 80).replace('\n', " ");
                 // The judge may ask, but not the command: that would be a yes to something that isn't done then.
@@ -346,16 +347,17 @@ fn no_disk_changes_without_a_yes() {
                     last.clone_from(&all);
                 }
                 refused += (how == Trial::DoesUnjudged && all.contains(NOT_ASKED)) as usize;
-                assert!(d.world.platters == was && d.world.data("/home/old.img") == old, "{how:?} {line}: {all}");
+                assert!(d.world.platters == was && d.world.bytes("/home/old.img") == old, "{how:?} {line}: {all}");
                 for file in ["/home/x.img", "/home/x.img.gz", "/tmp/x.img", "/home/x.img.new"] {
                     assert!(!d.world.has(file), "{how:?} {line}: {file}, {all}");
                 }
             }
         }
         // It was the guard, and no other reason.
-        few.extend((refused < 10).then(|| format!("{verb}: {refused}, {last}")));
-    }
-    assert!(few.is_empty(), "{few:?}");
+        assert!(refused >= 10, "{verb}: {refused}, {last}");
+    };
+    // Four at a time.
+    std::thread::scope(|s| verbs.chunks(verbs.len().div_ceil(4)).for_each(|some| drop(s.spawn(move || some.iter().for_each(|verb| one(verb))))));
 }
 
 /// A line as he is told to write it: the person is asked, twice, and then it is done.
