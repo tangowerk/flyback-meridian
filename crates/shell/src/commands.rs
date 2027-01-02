@@ -2228,7 +2228,7 @@ async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
     result.map_err(|f| says(&to, &f))?;
     if let Some(flags) = formats {
         let words = ["format", &to].map(|w| Word { text: w.into(), quoted: true });
-        let said = Box::pin(crate::errand::here::run(ctx, "part", flags, words.into(), None)).await;
+        let said = Box::pin(crate::errand::here::run_on(ctx, "part", flags, words.into(), None, Some(to.clone()))).await;
         if said.is_err() {
             _ = ctx.world(move |w| w.remove(&to)).await;
         }

@@ -40,7 +40,12 @@ const PIPED: usize = 64 << 10;
 const DOOR_US: u64 = 8_000_000;
 
 /// Runs a command that isn't in the kernel, as if it were.
-pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>) -> Res<Input> {
+pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, input: Option<Input>) -> Res<Input> {
+    run_on(ctx, command, flags, words, input, None).await
+}
+
+/// `fresh`: a file that whoever calls this has just made, for it. Nobody has anything in there yet.
+pub(crate) async fn run_on(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>, fresh: Option<String>) -> Res<Input> {
     let name = if command == STORY { "run" } else { command };
     let gift = flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| f.1.clone());
     let file = match (file(ctx, name).await, &gift) {
@@ -87,7 +92,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     })?;
     let talks = command == "ask" && (job.words.is_empty() || job.about.as_ref().is_some_and(|a| a.talks));
     let mut errand = Errand {
-        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, asked: None, time: now, handed, disk: None, image: None,
+        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, asked: None, time: now, handed, disk: None, image: None, fresh,
     };
     match errand.step().await? {
         Step::Began(begun) => {
@@ -227,6 +232,8 @@ struct Errand {
     disk: Option<u32>,
     /// The image that it may write.
     image: Option<String>,
+    /// See `run_on`.
+    fresh: Option<String>,
 }
 
 impl Drop for Errand {
@@ -686,8 +693,6 @@ impl Errand {
     /// Nobody changes a disk before a person has read which one, and has typed its name. All of that is the shell's own: the program only says what it means to do.
     /// Asks whether an image may be changed.
     async fn alters(&mut self, path: String, what: &str) -> Res<()> {
-        /// Whoever has anything on a disk has something here.
-        const BEGINNING: usize = 128 << 10;
         let ctx = self.ctx.clone();
         // Nobody is asked about what won't be done.
         if let Some(guard) = &ctx.guard {
@@ -698,15 +703,8 @@ impl Errand {
         }
         is_free(&ctx, &path).map_err(|why| why.to_string())?;
         let Some(file) = ctx.look(&path).await?.filter(|f| !f.is_folder()) else { return Err("it isn't there any more".into()) };
-        let (mut beginning, most) = (Vec::new(), BEGINNING.min(file.entry.size as usize));
-        while beginning.len() < most {
-            let some = ctx.read(&path, beginning.len() as u64, most - beginning.len()).await?;
-            if some.is_empty() {
-                break;
-            }
-            beginning.extend(some);
-        }
-        if beginning.iter().any(|b| *b != 0) {
+        let is_fresh = self.fresh.as_ref().is_some_and(|f| crate::path::same(f, &path));
+        if !is_fresh && !self.is_blank(&path, file.entry.size).await? {
             if !ctx.screen || ctx.sure {
                 return Err(format!("{}: something is on it, and only a person can change that, not a script", self.name));
             }
@@ -719,6 +717,32 @@ impl Errand {
         ctx.world(move |w| w.patch(&p, 0, &[])).await.map_err(|why| why.to_string())?;
         self.image = Some(path);
         Ok(())
+    }
+
+    /// Whether there are only zeros in it, from its beginning to its end. A person is rather asked than kept waiting for a large one.
+    async fn is_blank(&self, path: &str, size: u64) -> Res<bool> {
+        const PIECE: usize = 128 << 10;
+        const SOON: u64 = 256 << 20;
+        let ctx = &self.ctx;
+        if size > SOON && ctx.screen && !ctx.sure {
+            return Ok(false);
+        }
+        let mut at = 0;
+        while at < size {
+            let some = ctx.read(path, at, PIECE.min((size - at) as usize)).await?;
+            if some.is_empty() || some.iter().any(|b| *b != 0) {
+                return Ok(false);
+            }
+            at += some.len() as u64;
+            if at.is_multiple_of(8 << 20) {
+                ctx.status(format!("Looking whether it is empty  {} of {}", text::size(at), text::size(size)));
+            }
+            if ctx.port.borrow().escape == Some(true) {
+                return Err("stopped".into());
+            }
+            pause().await;
+        }
+        Ok(true)
     }
 
     async fn takes(&mut self, number: u32, what: &str) -> Res<()> {
