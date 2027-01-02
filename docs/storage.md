@@ -52,7 +52,7 @@ states: see [Starting without a card](#starting-without-a-card). Windows, macOS 
 
 ## Partitions, and copies of whole disks
 
-`part` shows all disks down to their partitions, `part screen` the same on the whole screen, where Enter on a line tells what can be done with it:
+`part` shows all disks down to their partitions, `part screen` the same between menu bar and status line, where Enter on a line tells what can be done with it and O opens an image:
 
 ```
 ~ part
@@ -79,6 +79,18 @@ If the power goes in the middle, `add`, `remove`, `name` and `resize` leave the 
 takes the partition for anything, and `part finish 1` brings it to its end. A copy of what matters is wise all the same.
 
 What `part` doesn't change: what Flyback was started from, its home, a disk with an open game, disks with a GPT (they are read), and logical partitions (from 5 on). `format` makes a whole disk new, whatever is on it.
+
+**Images of hard disks** change with the same words, with the name of the file in the place of the number: `part add -n Games work.hdf`, `part remove dos.img:2`, `part resize win.img:1`. An empty one comes from `mkdisk`:
+
+| | |
+|-|-|
+| `mkdisk -s 20M -n Work work.hdf` | for the Amiga, one volume with its old file system (OFS), as Flyback's Amiga and most emulators take it. `-t ffs`: the fast one, which Kickstart 1.3 (and so Flyback's Amiga) doesn't know by itself |
+| `mkdisk -s 100M big.hdf`, then `part add -n Workbench -s 20M big.hdf`, `part add -n Games big.hdf` | for the Amiga with several partitions: a table (RDB), DH0, DH1 and so on. Flyback's own Amiga has only one of them, the one that it is meant to start from, as DH0 |
+| `mkdisk -s 200M -n GAMES dos.img` | for a PC: a partition with FAT16 (up to 2 GB), or with `-t fat32`. A PC starts from it as soon as a DOS is on it: start from a floppy, `SYS C:`. DOS before Windows 95 sees no more than the first 504 MB of a disk |
+| `mkdisk -s 500M disk.img` | for a Macintosh, without a name: the Macintosh's own program prepares it, because such a disk needs a driver from Apple |
+
+Changing an image asks once, and not at all as long as nothing is on it. It can't be changed while a game has it open, and states of a game from before don't fit it any more: they belong to the disk as it was. Images in the network
+and packed ones are only read, floppy disks are made new with `mkdisk`, and real disks of an Amiga are only read, too.
 
 ## Flyback's home on a USB disk
 

@@ -1284,7 +1284,7 @@ impl Play {
     }
 
     /// Whether one that is open, or being opened, has this file as its own. `whose`: see `Own`, if it is known.
-    pub fn holds(&self, path: &str, whose: Option<u64>) -> bool {
+    pub fn has_open(&self, path: &str, whose: Option<u64>) -> bool {
         let is_it = |p: &str| p.eq_ignore_ascii_case(path);
         let has = |own: &Option<Own>, choice: &Option<Choice>| own.as_ref().is_some_and(|o| is_it(&o.path) || Some(o.whose) == whose) || matches!(choice, Some(Choice::File(p)) if is_it(p));
         !matches!(self.stage, Stage::Idle) && has(&self.memory.own, &self.game) || has(&None, &self.wanted) || self.parked.iter().any(|p| has(&p.memory.own, &p.choice))

@@ -4307,6 +4307,25 @@ def harddisk(folder, step, qmp_path, wait, port):
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
         quiet(answered)
+        # With a file system, and with partitions: what the shell has only as an app.
+        press(*typed("mkdisk -s 2M -n Work /made.hdf; mkdisk -s 8M /parts.hdf; part add -n One -s 3M /parts.hdf; mkdisk -s 20M -n GAMES /dos.img; > /all.txt"), "=28")
+        end = time.monotonic() + 120
+        while not answered("entry|/all.txt", "Ok", timeout=1):
+            assert time.monotonic() < end, "no formatted disks"
+        quiet(answered)
+        # An image that a game has open stays as it is, in front and behind, and nobody else may change one.
+        ask("patch|/games/amiga/hard/Work.hdf|0|", 'Ok("done")')
+        ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        # It is another disk now than the one of the state.
+        until(3)
+        assert value("d5") < 50, "the state of the disk as it was before"
+        for path in ("/games/amiga/hard/Work.hdf", "/games/amiga/HARD/work.HDF"):
+            ask(f"patch|{path}|0|", 'Err(Other("a game has it open: end that first"))')
+            quiet(answered)
+        ask("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("Probe goes on", 2, timeout=20), "no other game"
+        ask("patch|/games/amiga/hard/Work.hdf|512|x", 'Err(Other("a game has it open: end that first"))')
+        leave()
         # A disk is read while others write, which throws away what is known of its place: far into it all of the way is gone again.
         begun, played = wait.log().count("game in "), wait.log().count("play /games/amiga/Heard.scp")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -4649,6 +4668,7 @@ HARD_CARD = ROOT / "target/test-hard-card.img"
 
 def test_harddisk():
     fill_states(HARD_CARD, 128)
+    add_commands(HARD_CARD)
     subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
@@ -4689,6 +4709,11 @@ def test_harddisk():
                 assert (tmp / "now.hdf").read_bytes() == (tmp / "after.hdf").read_bytes(), "something else is on the hard disk"
         image("mcopy", "-n", "-o", "::new.adf", "::new.hdf", tmp)
         assert (tmp / "new.adf").read_bytes().startswith(b"DOS\0") and b"\5Games" in (tmp / "new.adf").read_bytes() and (tmp / "new.hdf").read_bytes() == bytes(1 << 20)
+        image("mcopy", "-n", "-o", "::made.hdf", "::parts.hdf", "::dos.img", tmp)
+        made, parts, dos = ((tmp / name).read_bytes() for name in ("made.hdf", "parts.hdf", "dos.img"))
+        assert made[:4] == b"DOS\0" and made[1 << 20:][:4] == bytes((0, 0, 0, 2)) and b"\4Work" in made[1 << 20:][:512]
+        assert parts[:4] == b"RDSK" and parts[512:516] == b"PART" and parts[128 * 512:][:4] == b"DOS\0" and len(parts) == 8 << 20
+        assert dos[510:512] == b"\x55\xaa" and "GAMES" in subprocess.run(["mdir", "-i", f"{tmp / 'dos.img'}@@32256", "::"], check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
 def bring_app(card, *names):
@@ -11238,7 +11263,7 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 else:
-    commands = ["commands"] if {"autoexec", "classics", "floppy", "parts", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
+    commands = ["commands"] if {"autoexec", "classics", "floppy", "harddisk", "parts", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
 for name in {"vectrex", "a2600", "spectrum", "md"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", name], check=True, stdout=subprocess.DEVNULL)

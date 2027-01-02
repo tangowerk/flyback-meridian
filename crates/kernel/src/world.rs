@@ -750,8 +750,10 @@ impl World for Turn<'_> {
         if !matches!(self.place(there), Place::Card) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
-        let whose = if data.is_empty() { Some(self.shelf.whose(&ready!(self.shelf.find(self.user, there))?, there)) } else { None };
-        if self.play.holds(there, whose) {
+        // Under any other name, too; once is enough.
+        let found = if data.is_empty() { Some(ready!(self.shelf.find(self.user, there))?) } else { None };
+        let whose = found.map(|f| self.shelf.whose(&f, there));
+        if self.play.has_open(there, whose) {
             return Poll::Ready(Err(Fault::Other("a game has it open: end that first".into())));
         }
         self.change(there, |t, p| t.patch(p, from, data))
@@ -1822,6 +1824,7 @@ impl Test {
             "remove" => w.remove(path).map(small),
             "rename" => w.rename(path, a).map(small),
             "replace" => w.replace(path, a).map(small),
+            "patch" => w.patch(path, from, parts.next().unwrap_or("").as_bytes()).map(small),
             #[cfg(feature = "usb-sim")]
             "plug" => Poll::Ready(crate::usb_sim::plug(w.shelf.sticks, path.parse().unwrap_or(9), from).map(|()| "done".to_string()).ok_or(Fault::NotFound)),
             #[cfg(feature = "usb-sim")]

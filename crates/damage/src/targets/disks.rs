@@ -4,6 +4,7 @@ use super::{Input, MB};
 use crate::Target;
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use flyback_files::{Answer as Ask, Device, Error as Trouble, Files, Found, exfat};
+use flyback_platter::{Medium, change::{Form, New}};
 use flyback_storage::{Answer, Broken, Data, Disk, Drive, Error, Job, Look, Outcome, Part, STATUS, Stage, What, Why};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -26,6 +27,9 @@ pub const ALL: &[Target] = &[
     Target { name: "part-fat32", seeds: || seeds(&FAT32), run: |d| part(&FAT32, d), longest: LONGEST, memory: 32 * MB, cases: 200 },
     Target { name: "part-exfat", seeds: || seeds(&EXFAT), run: |d| part(&EXFAT, d), longest: LONGEST, memory: 32 * MB, cases: 300 },
     Target { name: "part-cut", seeds: || seeds(&CUT), run: |d| part(&CUT, d), longest: LONGEST, memory: 32 * MB, cases: 200 },
+    Target { name: "part-amiga", seeds: || seeds(&RIGID), run: |d| remade(&RIGID, d), longest: LONGEST, memory: 32 * MB, cases: 1000 },
+    Target { name: "part-volume", seeds: || seeds(&AMIGA), run: |d| remade(&AMIGA, d), longest: LONGEST, memory: 32 * MB, cases: 1000 },
+    Target { name: "part-dos", seeds: || seeds(&DOS), run: |d| remade(&DOS, d), longest: LONGEST, memory: 32 * MB, cases: 600 },
     Target { name: "grow", seeds: || seeds(&CARD), run: grow, longest: LONGEST, memory: 64 * MB, cases: 40 },
 ];
 
@@ -191,6 +195,71 @@ static CUT: LazyLock<Base> = LazyLock::new(|| {
     let data = Arc::new(data);
     Base { data, blocks: [0, b as u32, b as u32 + 1, b as u32 + 2, b as u32 + 3, 8192, 8193].into() }
 });
+
+/// As `part` and `mkdisk` make it, and of its blocks the first 48.
+fn made(blocks: usize, parts: &[(Form, u64)]) -> Base {
+    use flyback_platter::{Table, change};
+    let m = Whole(Memory { base: Arc::new(vec![0; blocks * 512]), changed: Rc::default() }, 0);
+    let new = |form: Form| New { form, label: "Work".into(), serial: 7, now: 1_798_893_005 };
+    at_once(async {
+        if let [(form, 0)] = parts {
+            return change::whole(&m, &new(*form), &mut |_, _| ()).await;
+        }
+        Table::blank(&m, parts[0].0.is_amiga(), 7)?.store(&m).await?;
+        for (form, len) in parts {
+            let table = Table::of(&m).await?;
+            let from = table.gaps()[0].0;
+            change::add(&m, (from, table.round(from, *len)), &new(*form), &mut |_, _| ()).await?;
+        }
+        Ok(())
+    }).unwrap();
+    let mut base = base(m.0.all());
+    base.blocks.truncate(48);
+    base
+}
+
+static RIGID: LazyLock<Base> = LazyLock::new(|| made(12_000, &[(Form::Ofs, 2048), (Form::Ffs, 3200), (Form::Ofs, 2048)]));
+static AMIGA: LazyLock<Base> = LazyLock::new(|| made(9000, &[(Form::Ofs, 0)]));
+static DOS: LazyLock<Base> = LazyLock::new(|| made(60_000, &[(Form::Fat16, 20_160), (Form::Fat16, 20_160)]));
+
+/// An image that somebody else has made, and everything that changes one.
+fn remade(base: &'static Base, data: &[u8]) {
+    use flyback_platter::{Table, change, image as images, volume::volume};
+    BLOCKS.set(0);
+    let m = Whole(image(base, data).0, 0);
+    at_once(async {
+        _ = images::look(&m, m.blocks()).await;
+        let Ok(table) = Table::of(&m).await else { return };
+        let amiga = base.data.starts_with(b"RDSK") || base.data.starts_with(b"DOS");
+        let new = |form: Form| New { form, label: "New".into(), serial: 9, now: 0 };
+        let (one, other) = if amiga { (Form::Ofs, Form::Ffs) } else { (Form::Fat16, Form::Fat32) };
+        for p in table.parts.iter().take(4) {
+            _ = (table.reach(p), table.with(p.number, None));
+            _ = volume(&m, p.from, p.len, true).await;
+            _ = change::name(&m, p, "Other").await;
+        }
+        for form in [one, other, Form::Exfat] {
+            let Ok(table) = Table::of(&m).await else { return };
+            for (from, len) in table.gaps().into_iter().take(3) {
+                let len = table.round(from, len.min(9000));
+                if new(form).fits(&table, from, len).is_ok() {
+                    _ = change::add(&m, (from, len), &new(form), &mut |_, _| ()).await;
+                }
+            }
+        }
+        for number in [2, 1, 3] {
+            _ = change::format(&m, number, &new(one), &mut |_, _| ()).await;
+            _ = change::remove(&m, number).await;
+        }
+        if amiga {
+            _ = change::whole(&m, &new(other), &mut |_, _| ()).await;
+        }
+        // However damaged it was: made anew it is right.
+        Table::blank(&m, amiga, 7).unwrap().store(&m).await.unwrap();
+        let table = Table::of(&m).await.unwrap();
+        assert!(table.doubt.is_none() && table.parts.is_empty());
+    });
+}
 
 /// What `part` does with a disk: looks at all of it, and then changes it.
 fn part(base: &'static Base, data: &[u8]) {

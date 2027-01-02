@@ -160,8 +160,8 @@ An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings..
 In an Amiga the keys with the window are the Amiga keys, but for Flyback's own hotkeys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.
 
-A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk -s 20M work.hdf` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
-long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
+A hard disk for the Amiga is an image (HDF) of a single volume, or one with a table of partitions (RDB), of which the Amiga has the one that it is meant to start from. `mkdisk -s 20M -n Work work.hdf` makes an empty one that is formatted; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
+long as nothing is on the hard disk, up to eight can be changed with `disk`. Without `-n Work` it isn't formatted: under Workbench 1.3 `format drive dh0: name Work` in the CLI does that. Unlike a disk the image itself is written. A state brings back the hard
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
 
 ## The NES

@@ -27,9 +27,12 @@ The options are new {next}. [Until then](the-shell) name or size stand behind th
 ```sh
 mkdisk -n SAVES /games/c64/save.d64        # for the C64
 mkdisk -n Games /games/amiga/save.adf      # for the Amiga
-mkdisk -s 20M /games/amiga/os/work.hdf     # a hard disk for the Amiga
+mkdisk -s 20M -n Work /games/amiga/os/work.hdf   # a hard disk for the Amiga
+mkdisk -s 200M -n GAMES /games/pc/dos.img  # one for the PC, with FAT16
 mkdisk -s 500M /games/mac/disk.img         # a hard disk for the Macintosh
 ```
+
+With a name a hard disk is formatted, too {next}. `part` shows what is in such an image, and [changes its partitions](usb-disks#partitions-and-copies-next).
 
 ### What a game writes
 
