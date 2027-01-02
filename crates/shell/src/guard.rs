@@ -18,9 +18,12 @@ const GONE: &str = "would be gone, and nobody was asked. rm asks the person";
 const LOST: &str = "would be gone when the power goes off, and nobody was asked. Copy it, or name the folder in /tmp in the line";
 const OUT: &str = "that takes something out of this device after a text that isn't the person's, and nobody was asked. A line with this very path as its last word asks them";
 const KEY: &str = "a key or a password would be in there, under a name that doesn't say so. Only the person does that";
+const SECRET: &str = "nobody gets to hear what is in there";
 const HISTORY: &str = crate::history::FILE;
 const PLANT: &str = "the person may start that, or Flyback goes by what is in it, and nobody was asked. A line with this very path as its last word asks the person";
 const NAME: &str = "that name means something else until now, and nobody was asked. Take another one, or a line with this very path as its last word asks the person";
+const WAS_KEY: &str = "a key or a password was read before, and may be in there. Only the person does that";
+const OTHER: &str = "that may be another name of a file that is there, and nobody was asked. Write the name as ls says it";
 const MORE: &str = "nobody was asked about that. Write it as a line of its own";
 
 #[derive(Default)]
@@ -43,8 +46,8 @@ pub struct Guard {
     games: RefCell<Option<Hunt>>,
     /// What it has asked on the way to this one call. A question to the `World` is asked until it has its answer, and then not again.
     asked: RefCell<Asked>,
-    /// Files and folders that were written since it began, and whether they are new.
-    known: RefCell<BTreeMap<String, bool>>,
+    /// Whose the files and folders are that it has touched, by what they are called on any disk.
+    known: RefCell<BTreeMap<String, Vec<Mark>>>,
     /// What was copied, and may go now.
     given: RefCell<Vec<String>>,
     /// The question to which a person has said yes, and whether that was for all that follow.
@@ -54,13 +57,45 @@ pub struct Guard {
     pub broke: Cell<bool>,
     /// A key or a password was read: what the line says isn't for him.
     pub heard: Cell<bool>,
-    /// The same, and not only the lines from before. The file that was read last.
+    /// The same, and not only the lines from before. From then on it may be in all that is written, whatever is read behind it.
     has_key: Cell<bool>,
-    from: RefCell<String>,
 }
+
+/// Of a file or a folder, and not of its name: it goes where that goes.
+#[derive(Clone)]
+struct Mark {
+    path: String,
+    /// Made by this line. Else it was there, and is where this line has put it, or gets more lines from it.
+    mine: bool,
+    /// It was looked at, and may get more behind its end.
+    open: bool,
+}
+
+/// One file that is copied as it is, and the path that it gets: whoever has this reads nothing else, and writes nothing else.
+pub type Copies = Rc<(String, String)>;
 
 fn key(path: &str) -> String {
     places::plain(path).to_lowercase()
+}
+
+/// The same from the root of its disk on: where two of these are the same it may be one file.
+pub fn bare(path: &str) -> String {
+    crate::program::seen_from(path).last().unwrap_or_default().to_lowercase()
+}
+
+/// Whether one of its names may mean a file that is called otherwise: a card has short ones like LONGNA~1.TXT, and some disks don't count a dot at the end.
+pub fn is_odd(path: &str) -> bool {
+    path.split('/').any(|name| {
+        if name.ends_with(['.', ' ']) {
+            return true;
+        }
+        let end = name.rfind('~').map(|at| name[at + 1..].split('.').next().unwrap_or_default());
+        end.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+fn overlaps(a: &str, b: &str) -> bool {
+    path::inside(a, b).is_some() || path::inside(b, a).is_some()
 }
 
 /// What a file will be called once it is whole.
@@ -92,10 +127,22 @@ impl Guard {
         *self.yes.borrow_mut() = if is_all || button == "Replace" { question.into() } else { String::new() };
     }
 
-    /// It is somewhere else now, and was looked at there.
+    /// The next command begins: a yes was for the one before it.
+    pub fn next(&self) {
+        self.all.set(false);
+        self.yes.borrow_mut().clear();
+    }
+
+    /// It is somewhere else now, and was looked at there. That one is the only one then.
     pub fn gives(&self, path: &str, to: &str) -> Result<(), Fault> {
         self.leaves(path)?;
         self.stays(path, to)?;
+        if !self.is_all_mine(path) {
+            let all = self.under(to);
+            self.forget(to);
+            all.into_iter().filter(|m| path::inside(&m.path, &key(to)).is_some()).for_each(|m| self.marks(&m.path, false));
+            self.marks(to, false);
+        }
         self.given.borrow_mut().push(key(path));
         Ok(())
     }
@@ -109,16 +156,92 @@ impl Guard {
         if self.looks { self.no(LOOKS) } else { Ok(()) }
     }
 
-    fn is_new(&self, path: &str) -> bool {
-        self.known.borrow().get(&key(path)) == Some(&true)
+    fn mark(&self, path: &str) -> Option<Mark> {
+        let path = key(path);
+        self.known.borrow().get(&bare(&path))?.iter().find(|m| m.path == path).cloned()
     }
 
-    fn knows(&self, path: &str, new: bool) {
+    fn is_new(&self, path: &str) -> bool {
+        self.mark(path).is_some_and(|m| m.mine)
+    }
+
+    /// Nor is something in there that this line has only brought there.
+    fn is_all_mine(&self, path: &str) -> bool {
+        self.is_new(path) && self.under(path).iter().all(|m| m.mine)
+    }
+
+    /// All that is known of it and of what is in it, whatever disk that is on.
+    fn under(&self, path: &str) -> Vec<Mark> {
+        let (known, bare) = (self.known.borrow(), bare(path));
+        // 0 comes behind /.
+        let inside = known.range(format!("{bare}/")..format!("{bare}0")).flat_map(|m| m.1);
+        known.get(&bare).into_iter().flatten().chain(inside).cloned().collect()
+    }
+
+    fn forget(&self, path: &str) {
+        let all = self.under(path);
+        let mut known = self.known.borrow_mut();
+        for mark in all {
+            known.remove(&bare(&mark.path));
+        }
+    }
+
+    fn marks(&self, path: &str, mine: bool) {
+        self.puts(Mark { path: key(path), mine, open: false });
+    }
+
+    fn puts(&self, mark: Mark) {
         let mut known = self.known.borrow_mut();
         if known.len() >= MOST {
             known.clear();
         }
-        known.insert(key(path), new);
+        let all = known.entry(bare(&mark.path)).or_default();
+        all.retain(|m| m.path != mark.path);
+        all.push(mark);
+    }
+
+    /// Something is there now that wasn't before: what was known of this path is of something else, and what was copied from there isn't all any more.
+    fn arrives(&self, path: &str) {
+        let bare = bare(path);
+        self.given.borrow_mut().retain(|g| !overlaps(&self::bare(g), &bare));
+    }
+
+    /// It has another path now, with all that is in it.
+    fn moved(&self, from: &str, to: &str) {
+        let (old, new) = (key(from), key(to));
+        let is_mine = self.is_new(from);
+        let all: Vec<Mark> = self.under(from).into_iter().filter(|m| m.path != old && path::inside(&m.path, &old).is_some()).collect();
+        self.forget(from);
+        self.forget(to);
+        self.arrives(from);
+        self.arrives(to);
+        self.marks(to, is_mine);
+        for mark in all {
+            self.marks(&format!("{new}{}", &mark.path[old.len()..]), mark.mine);
+        }
+    }
+
+    /// Nobody knows how far it came: it may be the person's, at both places.
+    fn is_unsure(&self, from: &str, to: &str, why: &Fault) {
+        if !matches!(why, Fault::Exists | Fault::NotFound) {
+            self.loses(from);
+            self.loses(to);
+        }
+    }
+
+    /// It counts as the person's from now on, and the folder that it is in isn't this line's alone.
+    fn loses(&self, path: &str) {
+        self.forget(path);
+        self.arrives(path);
+        self.marks(path, false);
+    }
+
+    /// The file that the person was asked about has made way.
+    fn is_done(&self, path: &str) {
+        let asked = self.yes.borrow().split_once(" is there already").map(|q| path::whole("/home", q.0));
+        if asked.is_some_and(|a| path::same(&a, path)) {
+            self.yes.borrow_mut().clear();
+        }
     }
 
     fn was_asked(&self, path: &str) -> bool {
@@ -131,6 +254,9 @@ impl Guard {
     /// Whether something may come to this path.
     fn comes(&self, path: &str) -> Result<(), Fault> {
         self.may()?;
+        if is_odd(path) {
+            return self.no(OTHER);
+        }
         if deed::is_kept(path) {
             return self.no(KEPT);
         }
@@ -143,24 +269,29 @@ impl Guard {
     /// Whether what is at this path may go from there.
     fn leaves(&self, path: &str) -> Result<(), Fault> {
         self.may()?;
+        if is_odd(path) {
+            return self.no(OTHER);
+        }
         if !self.is_new(path) && (deed::is_kept(path) || errand::leads(path)) { self.no(KEPT) } else { Ok(()) }
     }
 
     /// Before something is read.
-    fn hears(&self, path: &str) {
+    fn hears(&self, path: &str, copies: Option<&Copies>) {
         if deed::is_private(path) {
             self.heard.set(true);
-            self.has_key.set(self.has_key.get() || !path::same(&places::plain(path), HISTORY));
-        }
-        if self.has_key.get() && *self.from.borrow() != path {
-            *self.from.borrow_mut() = path.into();
+            // What is only copied goes where `keeps_key` has looked.
+            let is_copied = copies.is_some_and(|c| c.0 == path || c.1 == finished(path));
+            self.has_key.set(self.has_key.get() || !is_copied && !path::same(&places::plain(path), HISTORY));
         }
     }
 
-    /// What a key is in goes into no file whose name doesn't say so: there he could read it. Whoever copies many takes one after the other.
-    fn keeps_key(&self, to: &str) -> Result<(), Fault> {
+    /// What a key is in goes into no file whose name doesn't say so: there he could read it. Once it was read it may be in any words, and so in a name, too.
+    fn keeps_key(&self, to: &str, copies: Option<&Copies>) -> Result<(), Fault> {
+        if self.has_key.get() {
+            return self.no(WAS_KEY);
+        }
         let to = finished(to);
-        if self.has_key.get() && !deed::is_private(to) && !path::same(path::name(&self.from.borrow()), path::name(to)) { self.no(KEY) } else { Ok(()) }
+        copies.filter(|c| c.1 == to).map_or(Ok(()), |c| self.keeps_name(&c.0, to))
     }
 
     fn keeps_name(&self, from: &str, to: &str) -> Result<(), Fault> {
@@ -169,22 +300,24 @@ impl Guard {
     }
 
     fn stays(&self, from: &str, to: &str) -> Result<(), Fault> {
-        let is_short = |p: &str| path::inside(p, places::TMP).is_some();
-        if is_short(to) && !is_short(from) && !self.is_new(from) { self.no(LOST) } else { Ok(()) }
+        let is_gone = |p: &str| path::inside(&bare(p), places::TMP).is_some();
+        if is_gone(to) && !is_gone(from) && !self.is_all_mine(from) { self.no(LOST) } else { Ok(()) }
     }
 
-    /// The same for a file that is written there: what is there is looked at once, before the first byte.
-    fn begins(&self, world: &mut dyn World, path: &str, over: bool) -> Answer<()> {
-        let was = self.known.borrow().get(&key(path)).copied();
-        if was == Some(true) || was == Some(false) && !over {
-            return Ready(Ok(()));
+    /// Before something is written at a place, `from` there on: what is there is looked at once. The answer: what is to be known of it when that is done, and
+    /// also if it isn't, as nothing was there before.
+    fn begins(&self, world: &mut dyn World, path: &str, from: u64) -> Answer<(Mark, bool)> {
+        let over = from == 0;
+        let known = self.mark(path).filter(|m| m.mine || m.open && !over);
+        if let Some(known) = known {
+            return Ready(Ok((known, false)));
         }
         self.comes(path)?;
-        let is_new = match ready!(self.entry(world, path)) {
-            Err(Fault::NotFound) => true,
-            Err(why) => return Ready(Err(why)),
+        let mark = |mine: bool| Mark { path: key(path), mine, open: true };
+        match ready!(self.entry(world, path)) {
+            Err(Fault::NotFound) => Ready(Ok((mark(true), true))),
+            Err(why) => Ready(Err(why)),
             Ok(there) => {
-                // A card knows a file by a short name, too.
                 let whole = path::join(path::parent(path), &there.name);
                 self.comes(&whole)?;
                 let is_file = !matches!(there.kind, Kind::Folder | Kind::Value);
@@ -192,6 +325,10 @@ impl Guard {
                     return Ready(self.no(THERE));
                 }
                 if !over && is_file {
+                    // Something else is there now than what it has begun to write.
+                    if there.size != from {
+                        return Ready(self.no(THERE));
+                    }
                     let mut start = [0; 4];
                     let n = if deed::is_runnable(&whole) { 0 } else { ready!(self.start(world, path, &mut start))? };
                     let is_in_place = !whole.contains('.') && self.is_place(path::parent(&whole));
@@ -199,11 +336,9 @@ impl Guard {
                         return Ready(self.no(PLANT));
                     }
                 }
-                over
+                Ready(Ok((mark(over && is_file), false)))
             }
-        };
-        self.knows(path, is_new);
-        Ready(Ok(()))
+        }
     }
 }
 
@@ -292,9 +427,21 @@ impl Guard {
         self.plants(world, to, &start[..n.min(4)])
     }
 
+    /// Whether it may get another path, as far as that is known without looking.
+    fn goes(&self, from: &str, to: &str, copies: Option<&Copies>) -> Result<(), Fault> {
+        self.leaves(from)?;
+        self.stays(from, to)?;
+        // What has such a name counts as half written: it would go with the line.
+        if safe::is_new(path::name(to)) {
+            return self.no(MORE);
+        }
+        self.keeps_name(from, to)?;
+        self.keeps_key(to, copies)
+    }
+
     /// Before something of the person's goes from there.
     fn vacates(&self, world: &mut dyn World, path: &str) -> Answer<()> {
-        if self.is_new(path) || deed::is_vacant(&self.vacant.borrow(), path) {
+        if self.is_all_mine(path) || deed::is_vacant(&self.vacant.borrow(), path) {
             return Ready(Ok(()));
         }
         let is_folder = matches!(ready!(self.entry(world, path)), Ok(e) if e.kind == Kind::Folder);
@@ -357,14 +504,15 @@ const OWN: &str = "/home/apps";
 pub struct Guarded<'a> {
     world: &'a mut dyn World,
     guard: &'a Guard,
+    copies: Option<&'a Copies>,
     /// Before somebody who only looks got it.
     door: Option<Box<Door>>,
     net: Shut,
 }
 
 impl<'a> Guarded<'a> {
-    pub fn new(world: &'a mut dyn World, guard: &'a Guard) -> Self {
-        Self { world, guard, door: None, net: Shut(None) }
+    pub fn new(world: &'a mut dyn World, guard: &'a Guard, copies: Option<&'a Copies>) -> Self {
+        Self { world, guard, copies, door: None, net: Shut(None) }
     }
 
     /// What was changed at the door is as before.
@@ -415,30 +563,58 @@ impl World for Guarded<'_> {
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
-        if self.guard.looks && deed::is_secret(path) {
-            return Ready(Err(Fault::Other("nobody gets to hear what is in there".into())));
+        let (guard, copies) = (self.guard, self.copies);
+        if !is_odd(path::name(path)) {
+            if guard.looks && deed::is_secret(path) {
+                return Ready(Err(Fault::Other(SECRET.into())));
+            }
+            guard.hears(path, copies);
+            return self.world.read(path, from, buffer);
         }
-        self.guard.hears(path);
-        self.world.read(path, from, buffer)
+        // The whole name says what it is.
+        guard.call(format!("read {path} {from}"), || {
+            if let Ok(there) = ready!(guard.entry(self.world, path)) {
+                let whole = path::join(path::parent(path), &there.name);
+                if guard.looks && deed::is_secret(&whole) {
+                    return Ready(Err(Fault::Other(SECRET.into())));
+                }
+                guard.hears(&whole, None);
+            }
+            self.world.read(path, from, buffer)
+        })
     }
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
-        let guard = self.guard;
+        let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("write {path} {from}"), || {
-            ready!(guard.begins(self.world, path, from == 0))?;
+            let (mark, is_first) = ready!(guard.begins(self.world, path, from))?;
             if from == 0 {
                 ready!(guard.plants(self.world, path, data))?;
             }
-            guard.keeps_key(path)?;
-            self.world.write(path, from, data)
+            guard.keeps_key(path, copies)?;
+            let done = ready!(self.world.write(path, from, data));
+            guard.arrives(path);
+            if done.is_ok() {
+                guard.is_done(path);
+            }
+            if done.is_ok() || is_first {
+                guard.puts(mark);
+            } else {
+                guard.loses(path);
+            }
+            Ready(done)
         })
     }
 
     fn make_folder(&mut self, path: &str) -> Answer<()> {
-        self.guard.comes(path)?;
+        let guard = self.guard;
+        guard.comes(path)?;
+        guard.keeps_key(path, None)?;
         let done = ready!(self.world.make_folder(path));
         if done.is_ok() {
-            self.guard.knows(path, true);
+            guard.arrives(path);
+            guard.forget(path);
+            guard.marks(path, true);
         }
         Ready(done)
     }
@@ -456,39 +632,46 @@ impl World for Guarded<'_> {
             ready!(guard.vacates(self.world, path))?;
             let done = ready!(self.world.remove(path));
             if done.is_ok() {
-                guard.known.borrow_mut().remove(&key(path));
+                guard.forget(path);
+                guard.given.borrow_mut().retain(|g| *g != key(path));
+                guard.is_done(path);
             }
             Ready(done)
         })
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
-        let guard = self.guard;
+        let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("rename {from} {to}"), || {
-            guard.leaves(from)?;
-            guard.stays(from, to)?;
-            guard.keeps_name(from, to)?;
+            guard.goes(from, to, copies)?;
             guard.comes(to)?;
             ready!(guard.brings(self.world, from, to))?;
             ready!(guard.vacates(self.world, from))?;
             let done = ready!(self.world.rename(from, to));
-            if done.is_ok() && guard.is_new(from) {
-                guard.knows(to, true);
+            match &done {
+                Ok(()) => guard.moved(from, to),
+                Err(why) => guard.is_unsure(from, to, why),
             }
             Ready(done)
         })
     }
 
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
-        let guard = self.guard;
+        let (guard, copies) = (self.guard, self.copies);
         guard.call(format!("replace {from} {to}"), || {
-            guard.leaves(from)?;
-            guard.stays(from, to)?;
-            guard.keeps_name(from, to)?;
-            ready!(guard.begins(self.world, to, true))?;
+            guard.goes(from, to, copies)?;
+            ready!(guard.begins(self.world, to, 0))?;
             ready!(guard.brings(self.world, from, to))?;
             ready!(guard.vacates(self.world, from))?;
-            self.world.replace(from, to)
+            let done = ready!(self.world.replace(from, to));
+            match &done {
+                Ok(()) => {
+                    guard.moved(from, to);
+                    guard.is_done(to);
+                }
+                Err(why) => guard.is_unsure(from, to, why),
+            }
+            Ready(done)
         })
     }
 
@@ -542,6 +725,9 @@ impl World for Guarded<'_> {
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
         self.may()?;
+        // Another disk may have its name then.
+        self.guard.known.borrow_mut().clear();
+        self.guard.given.borrow_mut().clear();
         self.world.eject(name)
     }
 
@@ -828,7 +1014,7 @@ impl World for Guarded<'_> {
     }
 
     fn net(&mut self) -> &mut dyn Net {
-        if !self.guard.looks && !self.guard.foreign {
+        if !self.guard.looks && !self.guard.foreign && !self.guard.has_key.get() {
             return self.world.net();
         }
         self.net = Shut(self.world.net().link_now());

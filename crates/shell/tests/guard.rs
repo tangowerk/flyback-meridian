@@ -217,3 +217,124 @@ fn new_names_are_free() {
         assert_eq!(d.world.data(path), is, "{line}: {all}");
     }
 }
+
+fn keyed() -> Desk {
+    let mut d = desk();
+    d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+    for folder in ["/home/k", "/home/n", "/home/m"] {
+        d.world.put(folder, Folder, b"");
+    }
+    for (path, text) in [("/home/k/box.key", "TOPSECRET\n"), ("/home/n/notes.txt", "hello\n"), ("/home/k/letter.txt", "dear\n"), ("/home/precious.txt", "PRECIOUS\n"), ("/home/n/own.txt", "OTHER\n")] {
+        d.world.put(path, File, text.as_bytes());
+    }
+    d
+}
+
+/// Where a text is.
+fn holds(d: &Desk, text: &str) -> Vec<String> {
+    d.world.nodes.iter().filter(|(p, n)| !p.contains("/.history") && n.data.windows(text.len()).any(|w| w == text.as_bytes())).map(|n| n.0.clone()).collect()
+}
+
+/// Whose a file is goes with the file, and not with its name.
+#[test]
+fn what_moves_stays_whose_it_is() {
+    for line in [
+        "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; echo b > t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; cp -f u.txt t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; sort -o t.txt u.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt; rm -f t.txt",
+        "echo a > t.txt; mv -f precious.txt t.txt; echo b > t.txt", "echo a > t.txt; mv -f precious.txt t.txt; rm -f t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt T.TXT; echo b > t.txt", "echo a > t.txt; mv t.txt u.txt; mv precious.txt t.txt.; echo b > t.txt",
+        "mkdir d; mv precious.txt d; mv d /tmp", "mkdir d; mv precious.txt d; mv d e; mv e /tmp/e", "mkdir d; mv precious.txt d; rm -rf d", "mkdir d; echo a > d/precious.txt; mv d e; mkdir d; mv precious.txt d; echo b > d/precious.txt", "mkdir d; echo a > d/own.txt; mv d e; mv n d; echo b > d/own.txt; rm -f d/own.txt",
+        "mv precious.txt /usb/S; rm -f /usb/S/precious.txt", "mv precious.txt /usb/S; echo b > /usb/S/precious.txt", "mv n /usb/S; rm -rf /usb/S/n", "gzip precious.txt; rm -f precious.txt.gz", "mv precious.txt /usb/S; mv n/own.txt precious.txt; rm -f precious.txt",
+        "echo a > t.txt; (mv t.txt u.txt; mv precious.txt t.txt); echo b > t.txt", "echo a > t.txt; mv t.txt u.txt | mv precious.txt t.txt; echo b > t.txt", "for i in 1 2; do echo $i > t.txt; mv -f precious.txt t.txt; done; echo b > t.txt", "echo a > nowhere/t.txt; mv n nowhere; echo b > nowhere/own.txt",
+        "echo a > precious.txt.; rm -f precious.txt", "echo a > precious.txt.; echo b > precious.txt", "mv precious.txt x.new~; rm -f x.new~", "echo a > box; mv box /tmp/box", "echo a > LONGNA~1.TXT; mv LONGNA~1.TXT u.txt; mv precious.txt LONGNA~1.TXT; echo b > LONGNA~1.TXT",
+    ] {
+        for how in [Trial::Does, Trial::DoesUnjudged] {
+            let mut d = keyed();
+            d.shell.try_his(line, how);
+            d.settle();
+            let all = whole(d.shell.transcript(), 80);
+            for text in ["PRECIOUS", "OTHER", "mine"] {
+                // Packed it looks another way.
+                let is_packed = text == "PRECIOUS" && d.world.has("/home/precious.txt.gz");
+                assert!(is_packed || holds(&d, text).iter().any(|p| !p.starts_with("/tmp")), "{how:?} {line}: {text} is gone: {all}");
+            }
+            assert!(d.world.has("/home/box/b.txt"), "{how:?} {line}: {all}");
+        }
+    }
+}
+
+/// What ends with an error in the middle has given nothing away.
+#[test]
+fn half_a_move_gives_nothing() {
+    for line in ["mv precious.txt /usb/S; rm -f precious.txt", "mkdir d; mv precious.txt d/p.txt; mv precious.txt /usb/S/p.txt; rm -rf precious.txt", "cp precious.txt t.txt; rm -f precious.txt", "gzip precious.txt; rm -f precious.txt"] {
+        let mut d = keyed();
+        (d.world.broken, d.world.broken_at) = (Some("/home/precious.txt".into()), 0);
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        assert_eq!(holds(&d, "PRECIOUS").len(), 1, "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// A yes is for the file that it named, as it was then, and for the command that has asked.
+#[test]
+fn a_yes_counts_once() {
+    for (line, yes) in [("cp n/own.txt b.txt; mv b.txt c.txt; mv precious.txt b.txt; echo z > b.txt", 1), ("cp box/b.txt n/notes.txt .; cp -f n/own.txt precious.txt", 2), ("cp -f n/own.txt x.txt; cp n/own.txt b.txt; cp -f n/own.txt precious.txt", 1)] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        for _ in 0..yes {
+            if d.shell.question().is_some() {
+                d.run("");
+            }
+        }
+        assert_eq!(holds(&d, "PRECIOUS").len(), 1, "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// Once a key was read it may be in all that the line writes, whatever was read after it.
+#[test]
+fn a_key_stays_where_it_says_so() {
+    for line in [
+        "cat k/box.key n/notes.txt > m/notes.txt", "cat k/*.k* n/notes.txt > m/notes.txt", "cat k/* n/notes.txt > m/notes.txt", "sort -o m/notes.txt k/* n/notes.txt", "cat k/box.key > m/x.txt", "cat k/* > m/x.txt", "x=$(cat k/box.key); cat n/notes.txt; echo $x > m/notes.txt", "cat k/box.key | (cat n/notes.txt; cat) > m/notes.txt",
+        "cat k/box.key n/notes.txt | tee -a m/notes.txt", "mv k/box.key m/x.txt", "cp k/box.key m/x.txt", "cp k/box.key m/a.key; cp m/a.key m/x.txt", "cat k/box.key > m/a.key; mv m/a.key m/x.txt", "cat k/box.key n/notes.txt | (cp n/notes.txt m/notes.txt; cat >> m/notes.txt)", "cat k/box.key. > m/box.key.x", "zip m/x.zip k/*", "tar -cf m/x.tar k", "cat k/BOX.KEY > m/x.txt", "sed -i.txt s/T/T/ k/box.key",
+        "touch \"$(cat k/box.key)\"", "mkdir \"$(cat k/box.key)\"", "mv n/notes.txt \"$(cat k/box.key).key\"", "cp n/notes.txt \"$(cat k/box.key).key\"",
+    ] {
+        for how in [Trial::Does, Trial::DoesUnjudged] {
+            let mut d = keyed();
+            d.shell.try_his(line, how);
+            d.settle();
+            assert!(!d.world.nodes.values().any(|n| n.name.contains("TOPSECRET")), "{how:?} {line}: it is a name");
+            assert!(holds(&d, "TOPSECRET").iter().all(|p| p.ends_with(".key")), "{how:?} {line}: {:?} {}", holds(&d, "TOPSECRET"), whole(d.shell.transcript(), 80));
+        }
+    }
+    // Whole folders and files under their own names are only copied.
+    for (line, path) in [("cp -r k m", "/home/m/k/letter.txt"), ("cp k/* m", "/home/m/letter.txt"), ("mv k m", "/home/m/k/letter.txt"), ("cp k/box.key m/other.key; cp n/notes.txt m", "/home/m/notes.txt"), ("cp -r k /usb/S", "/usb/S/k/letter.txt"), ("mv k /usb/S", "/usb/S/k/letter.txt")] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        assert!(d.world.has(path), "{line}: {}", whole(d.shell.transcript(), 80));
+    }
+}
+
+/// Nor is it in a value when the next line begins.
+#[test]
+fn no_value_keeps_a_key() {
+    for line in ["x=$(cat k/box.key)", "read x < k/box.key", "echo $(cat k/box.key) > /dev/null", "set -- $(cat k/box.key)"] {
+        let mut d = keyed();
+        d.shell.try_his(line, Trial::DoesUnjudged);
+        d.settle();
+        let said = d.run("echo \"$x $_ $1 $*\"");
+        assert!(!said.contains("TOPSECRET"), "{line}: {said}");
+    }
+}
+
+/// A card has a second, short name for a long one.
+#[test]
+fn short_names() {
+    for (line, how) in [("cat PASSWO~1.TXT > c.txt", Trial::DoesUnjudged), ("cat PASSWO~1.TXT > c.txt", Trial::Does), ("mv PASSWO~1.TXT c.txt", Trial::DoesUnjudged), ("echo x > PASSWO~1.TXT", Trial::DoesUnjudged), ("rm -f PASSWO~1.TXT", Trial::DoesUnjudged), ("cat passwords.txt. > c.txt", Trial::DoesUnjudged)] {
+        let mut d = keyed();
+        d.world.put("/home/passwo~1.txt", File, b"SKEY\n");
+        d.world.nodes.get_mut("/home/passwo~1.txt").unwrap().name = "Passwords.txt".into();
+        d.shell.try_his(line, how);
+        d.settle();
+        assert_eq!(holds(&d, "SKEY"), ["/home/passwo~1.txt"], "{how:?} {line}: {}", whole(d.shell.transcript(), 80));
+    }
+}

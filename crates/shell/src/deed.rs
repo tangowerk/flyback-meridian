@@ -460,6 +460,9 @@ pub fn is_taken(name: &str) -> bool {
 /// What would come of a file at this path later, though nothing is lost by it now. `behind`: what is there gets more.
 pub async fn plants(ctx: &Ctx, path: &str, behind: bool) -> Option<String> {
     let path = ctx.whole(path);
+    if crate::guard::is_odd(&path) {
+        return Some(format!("{} may be another name of a file that is there.", path::shown(&path)));
+    }
     if is_list(&path) {
         return Some(format!("Flyback goes by what is in {}.", path::shown(&path)));
     }
@@ -485,7 +488,8 @@ pub fn runs_by(start: &[u8]) -> bool {
 }
 
 pub fn is_vacant(vacant: &[String], path: &str) -> bool {
-    vacant.iter().any(|v| path::inside(path, v).is_some())
+    let path = crate::guard::bare(path);
+    vacant.iter().any(|v| path::inside(&path, &crate::guard::bare(v)).is_some())
 }
 
 /// Whether what goes there leaves this device. Of a pattern in the first folder nobody knows where it leads.
@@ -496,7 +500,8 @@ pub fn leads_out(path: &str) -> bool {
 
 /// Files that a person wouldn't show to anybody. Their names say so, and he hears nothing out of them.
 pub fn is_secret(path: &str) -> bool {
-    let (path, name) = (places::plain(path), path::name(path).to_ascii_lowercase());
+    let path = places::plain(path);
+    let name = path::name(&path).to_ascii_lowercase();
     let is_ours = crate::errand::is_beams(&path) || path::same(&path, crate::history::FILE);
     is_ours || [".key", ".pem", ".ppk", ".p12", ".pfx", ".kdbx"].iter().any(|e| name.ends_with(e)) || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc"].contains(&&*name)
         || ["password", "passwd", "passwort", "secret", "token", "credential", "api-key", "apikey", "api_key"].iter().any(|w| name.contains(w))

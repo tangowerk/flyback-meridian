@@ -1989,6 +1989,7 @@ async fn copy_value(ctx: &Ctx, from: &str, to: &str, done: &mut Done) -> Res<()>
 
 /// `over`: a file that is there makes way.
 pub(crate) async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done) -> Res<()> {
+    let ctx = &Ctx { copies: Some(alloc::rc::Rc::new((from.into(), to.into()))), ..ctx.clone() };
     let mut writer = Writer::on(ctx, to, over).await;
     let result = copy_pieces(ctx, from, to, &mut writer, done).await;
     if result.is_err() {

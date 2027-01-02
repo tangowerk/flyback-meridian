@@ -1161,16 +1161,16 @@ impl Shell {
             let guard = job.guard.clone().or_else(|| unasked.clone().filter(|_| i == 0));
             self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false, guard });
         }
-        self.clean_up();
+        self.clean_up(job.guard);
         self.look_again = true;
         self.listing = None;
         self.sync();
     }
 
-    fn clean_up(&mut self) {
+    fn clean_up(&mut self, guard: Option<Rc<Guard>>) {
         let (unfinished, wants) = aside::clean(&mut self.port.borrow_mut());
         self.wants.extend(wants);
-        self.remove_unfinished(unfinished);
+        self.remove_unfinished(unfinished, guard);
     }
 
     /// Whether Stan may have the screen's keys now. As soon as a person has pressed one that is over, and with it what he was doing.
@@ -1224,7 +1224,7 @@ impl Shell {
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
             self.status.code = STOPPED;
             let last = script::stopped(&self.port);
-            self.clean_up();
+            self.clean_up(job.guard.clone());
             match last {
                 // Stopped once more, that ends, too.
                 Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far, startup: false, guard: job.guard, number: None }),

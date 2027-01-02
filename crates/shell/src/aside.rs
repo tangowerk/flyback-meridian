@@ -391,6 +391,7 @@ impl Shell {
         let Aside { number, job, port, .. } = self.asides.all.remove(i);
         // First the command: what it has open goes to its port.
         drop::<Flow<Res<()>>>(job.flow);
+        let guard = job.guard;
         drop_lines(&port, world);
         let (unfinished, wants, rescued) = {
             let port = &mut *port.borrow_mut();
@@ -398,7 +399,7 @@ impl Shell {
             (unfinished, wants, core::mem::take(&mut port.clipboard))
         };
         self.wants.extend(wants);
-        self.remove_unfinished(unfinished);
+        self.remove_unfinished(unfinished, guard);
         if !rescued.is_empty() {
             self.port.borrow_mut().clipboard = rescued;
         }
@@ -407,11 +408,12 @@ impl Shell {
     }
 
     /// Files that are only there in part.
-    pub(crate) fn remove_unfinished(&mut self, files: Vec<String>) {
+    pub(crate) fn remove_unfinished(&mut self, files: Vec<String>, guard: Option<alloc::rc::Rc<crate::guard::Guard>>) {
         if files.is_empty() {
             return;
         }
-        let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
+        // Somebody else's may have such a path by now.
+        let ctx = Ctx { port: self.port.clone(), guard, ..Ctx::default() };
         let before = self.tidy.take();
         self.tidy = Some(Box::pin(async move {
             if let Some(before) = before {

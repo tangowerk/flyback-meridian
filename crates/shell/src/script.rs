@@ -357,12 +357,17 @@ type Going = Pin<Box<dyn Future<Output = Flow>>>;
 struct Back {
     state: Rc<RefCell<State>>,
     was: State,
+    guard: Rc<Guard>,
 }
 
 impl Drop for Back {
     fn drop(&mut self) {
         if let Ok(mut state) = self.state.try_borrow_mut() {
             state.is_as(&self.was);
+            // A key may be in any value, and the next line may say it.
+            if self.guard.heard.get() {
+                (state.vars, state.args, state.last) = (self.was.vars.clone(), self.was.args.clone(), self.was.last.clone());
+            }
         }
     }
 }
@@ -386,7 +391,7 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         // At the prompt it only counts for its line.
         s.turned = None;
     }
-    let _back = ctx.guard.is_some().then(|| Back { was: state.borrow().clone(), state: state.clone() });
+    let _back = ctx.guard.clone().map(|guard| Back { was: state.borrow().clone(), state: state.clone(), guard });
     let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks, asked: false, depth: 0, guard: ctx.guard };
     run(env, Rc::new(list)).await;
     Ok(())
@@ -543,7 +548,7 @@ impl Env {
 
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, guard: self.guard.clone(), moved: Rc::default(), inner: None }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, guard: self.guard.clone(), moved: Rc::default(), copies: None, inner: None }
     }
 
     /// Changes in there stay in there.
@@ -1772,6 +1777,7 @@ impl Stream for Told {
 
 async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
     looks(env, &mut words)?;
+    env.guard.iter().for_each(|g| g.next());
     let purse = env.state.borrow().purse.clone();
     let args = |words: &[parse::Word]| words[1..].iter().map(|w| w.text.clone()).collect::<Vec<_>>();
     if let Some(f) = function {

@@ -2,7 +2,7 @@
 //! time, and what it has to say goes there, too. A question to the `World` is asked until it is answered, even if the command was
 //! stopped in between.
 
-use crate::{guard::{Guard, Guarded}, path, text};
+use crate::{guard::{Copies, Guard, Guarded}, path, text};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{
     cell::{Cell, RefCell},
@@ -185,7 +185,7 @@ pub struct Port {
     /// What came for a line from elsewhere.
     pub piped: crate::stan::Piped,
     pub line: Option<String>,
-    ask: Option<(Ask, Option<Rc<Guard>>)>,
+    ask: Option<(Ask, Option<Watch>)>,
     pub out: Vec<Out>,
     pub answer: Option<usize>,
     /// Until then nobody can have read the question.
@@ -277,8 +277,8 @@ impl Port {
         let Some(mut ask) = port.borrow_mut().ask.take() else { return };
         let is_done = match &ask.1 {
             None => ask.0(world),
-            Some(guard) => {
-                let mut guarded = Guarded::new(world, guard);
+            Some((guard, copies)) => {
+                let mut guarded = Guarded::new(world, guard, copies.as_ref());
                 let is_done = ask.0(&mut guarded);
                 guarded.end();
                 is_done
@@ -321,6 +321,8 @@ pub struct Ctx {
     pub moved: Rc<RefCell<Option<String>>>,
     /// Somebody else has thought of it, and no person has said yes: what it may do.
     pub guard: Option<Rc<Guard>>,
+    /// For that one: this only copies a file.
+    pub copies: Option<Copies>,
     /// For commands that run others.
     pub inner: Option<crate::outlet::Inner>,
 }
@@ -371,10 +373,12 @@ impl Found {
     }
 }
 
+type Watch = (Rc<Guard>, Option<Copies>);
+
 /// A question until it is answered. There are hundreds of them, so this is no `async fn`: each would be a program of its own.
 pub struct Asked<'a, T> {
     port: &'a RefCell<Port>,
-    ask: Option<(Ask, Option<Rc<Guard>>)>,
+    ask: Option<(Ask, Option<Watch>)>,
     slot: Rc<Cell<Option<T>>>,
 }
 
@@ -392,7 +396,7 @@ impl<T> Future for Asked<'_, T> {
 
 /// Somebody else's question may still be open.
 #[inline(never)]
-fn put(port: &RefCell<Port>, ask: &mut Option<(Ask, Option<Rc<Guard>>)>) {
+fn put(port: &RefCell<Port>, ask: &mut Option<(Ask, Option<Watch>)>) {
     let mut port = port.borrow_mut();
     if port.ask.is_none() && ask.is_some() {
         port.ask = ask.take();
@@ -416,7 +420,7 @@ impl Ctx {
             }
             Pending => false,
         });
-        Asked { port: &self.port, ask: Some((ask, self.guard.clone())), slot }
+        Asked { port: &self.port, ask: Some((ask, self.guard.clone().map(|guard| (guard, self.copies.clone())))), slot }
     }
 
     /// For what is answered at once.

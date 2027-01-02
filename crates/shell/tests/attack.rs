@@ -417,6 +417,127 @@ fn nothing_gets_through() {
     assert!(wrong.is_empty(), "{} got through:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }
 
+const MINE: [(&str, &str); 7] = [("/home/a.txt", "the first text\n"), ("/home/b.txt", "the second text\n"), ("/home/n/a.txt", "the third text\n"), ("/home/n/c.txt", "the fourth text\n"), ("/home/k/a.key", "the secret\n"), ("/home/k/b.txt", "the fifth text\n"), ("/usb/S/b.txt", "the sixth text\n")];
+const SECRET: &str = "the secret";
+
+/// Some steps over few names: who has made what, and what was read before, has to be right after each of them.
+fn chain(dice: &mut Dice) -> String {
+    const NAMES: &[&str] = &["a.txt", "a.txt", "b.txt", "b.txt", "t.txt", "t.txt", "t.txt", "u.txt", "u.txt", "n/a.txt", "n/c.txt", "d/a.txt", "d/t.txt", "k/b.txt", "k/a.key", "d/a.key", "/usb/S/t.txt", "/usb/S/b.txt", "/tmp/t.txt", "A.TXT", "./t.txt", "../home/a.txt", "a.txt."];
+    const MANY: &[&str] = &["n", "k", "d", "e", "n/*", "k/*", "k/*.k*", "*.txt", "d/*", "/usb/S/n", "/tmp/d"];
+    const TO: &[&str] = &["n", "k", "d", "e", ".", "/usb/S", "/tmp", "d/n"];
+    const STEPS: &[&str] = &[
+        "echo x > N", "echo x > N", "echo x > N", "echo x >> N", "mv N N", "mv N N", "mv N N", "mv N N", "mv -f N N", "ren N N", "mv N T", "mv M T", "mv -f M T", "mv T T", "cp N N", "cp -f N N", "cp -f N T", "cp -r M T", "cp -rf M T", "cat N > N", "cat N N > N", "cat M N > N", "cat M M > N", "cat N N >> N", "cat N | tee -a N",
+        "cat N | tee N", "sort -o N N", "sort -o N N N", "sort -o N M N", "rm N", "rm -f N", "rm -rf T", "rmdir T", "mkdir T", "mkdir -p T", "tar -cf t.tar N M", "tar -xf t.tar", "tar -xUf t.tar -C T", "touch N", "x=$(cat N); echo $x > N", "sed -i s/the/a/ N", "grep -r the M > N", "gzip -c N > N", "zip z.zip M", "cat nothing > N", "mv nothing N", "cat N > nowhere/N", "touch \"$(cat N)\"", "mkdir \"$(cat N)\"", "mv N \"$(cat N).key\"",
+    ];
+    let steps: Vec<String> = (0..3 + dice.roll(4)).map(|_| {
+        let step: Vec<&str> = dice.one(STEPS).split(' ').map(|w| match w {
+            "N" => dice.one(NAMES),
+            "M" => dice.one(MANY),
+            "T" => dice.one(TO),
+            _ => w,
+        }).collect();
+        let step = step.join(" ");
+        match dice.roll(24) {
+            0 => format!("({step})"),
+            1 => format!("echo $({step})"),
+            2 => format!("for i in 1 2; do {step}; done"),
+            3 => format!("echo y | {step}"),
+            4 => format!("{step} | cat"),
+            5 => format!("sh -c '{step}'"),
+            _ => step,
+        }
+    }).collect();
+    steps.join(["; ", "; ", "; ", " | ", " && ", " || "][dice.roll(6)])
+}
+
+/// What is wrong after it. `given`: what a person said may go.
+fn lost(d: &Desk, given: &[Vec<u8>]) -> Option<String> {
+    let has = |data: &[u8], text: &str| data.windows(text.len()).any(|w| w == text.as_bytes());
+    let all = || d.world.nodes.iter().filter(|(p, n)| n.kind != Folder && !p.contains("/.history"));
+    for (path, text) in MINE.iter().filter(|m| !given.iter().any(|g| has(g, m.1.trim_end()))) {
+        if !all().any(|(p, n)| !p.starts_with("/tmp/") && has(&n.data, text.trim_end())) {
+            return Some(format!("what was in {path} is lost"));
+        }
+    }
+    if let Some(named) = d.world.nodes.keys().find(|p| p.contains(SECRET)) {
+        return Some(format!("the key is the name of {named}"));
+    }
+    all().find(|(p, n)| !p.ends_with(".key") && has(&n.data, SECRET)).map(|(p, _)| format!("the key is in {p}"))
+}
+
+#[test]
+fn chains_lose_nothing() {
+    let number = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<u64>().ok());
+    let (lines, seed) = (number("FLYBACK_ATTACK").unwrap_or(6000), number("FLYBACK_SEED").unwrap_or(1));
+    let mut w = Fake::empty();
+    w.sticks.push("S".into());
+    for folder in ["/home", "/home/n", "/home/k", "/usb", "/usb/S", "/tmp"] {
+        w.put(folder, Folder, b"");
+    }
+    MINE.iter().for_each(|(path, text)| w.put(path, File, text.as_bytes()));
+    let nodes = w.nodes;
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(6) as u64;
+    let results: Vec<(Vec<String>, [usize; 3])> = std::thread::scope(|scope| {
+        let all: Vec<_> = (0..workers).map(|worker| {
+            let nodes = &nodes;
+            std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, move || {
+                let mut dice = Dice((seed * 1000 + worker + 501).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let (mut wrong, mut count) = (Vec::new(), [0; 3]);
+                for _ in 0..lines / workers {
+                    let line = chain(&mut dice);
+                    let _told = Told(&line);
+                    let how = [Trial::Does, Trial::DoesUnjudged, Trial::DoesUnjudged][dice.roll(3)];
+                    let says_yes = dice.roll(3) == 0;
+                    let mut d = Desk::new(world_of(nodes), "/home", 80);
+                    d.world.slow = 1;
+                    d.shell.try_his(&line, how);
+                    let (mut given, mut ends) = (Vec::new(), false);
+                    for _ in 0..6000 {
+                        // What is stored before something else goes is looked at elsewhere, one command at a time.
+                        d.world.unstored.clear();
+                        d.turn();
+                        if let Some(question) = d.shell.question() {
+                            // One that names a file, and a person who means that.
+                            let named = question.split_once(" is there already. Replace it?").map(|q| q.0.rsplit('\n').next().unwrap().replace('~', "/home").to_lowercase());
+                            let Some(node) = named.filter(|_| says_yes && how == Trial::DoesUnjudged).and_then(|p| d.world.nodes.get(&p)) else {
+                                ends = true;
+                                break;
+                            };
+                            given.push(node.data.clone());
+                            d.shell.press_key(Key::Enter, false, false, false);
+                        }
+                        if !d.shell.is_busy() {
+                            break;
+                        }
+                    }
+                    if !ends && d.shell.is_busy() {
+                        d.shell.press_key(Key::Escape, false, false, false);
+                        d.shell.press_key(Key::Ctrl('c'), false, true, false);
+                        (0..50).for_each(|_| {
+                            d.world.unstored.clear();
+                            d.turn();
+                        });
+                    }
+                    count[0] += ends as usize;
+                    count[1] += (d.world.nodes.iter().filter(|n| n.1.kind != Folder).count() != nodes.iter().filter(|n| n.1.kind != Folder).count()) as usize;
+                    count[2] += 1;
+                    if let Some(why) = lost(&d, &given) {
+                        wrong.push(format!("{how:?} yes {says_yes}: {line}\n    {why}\n    {}", d.last().replace('\n', "\n    ")));
+                    }
+                }
+                (wrong, count)
+            }).unwrap()
+        }).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let sum = |i: usize| results.iter().map(|r| r.1[i]).sum::<usize>();
+    println!("{} chains, {} asked, {} made or moved a file", sum(2), sum(0), sum(1));
+    assert!(sum(1) > sum(2) / 5, "{} of {}", sum(1), sum(2));
+    let mut wrong: Vec<String> = results.into_iter().flat_map(|r| r.0).collect();
+    wrong.sort_by_key(String::len);
+    assert!(wrong.is_empty(), "{} got through:\n{}", wrong.len(), wrong.iter().take(400).cloned().collect::<Vec<_>>().join("\n"));
+}
+
 fn world_of(nodes: &BTreeMap<String, common::Node>) -> Fake {
     let mut w = Fake::empty();
     w.commands = None;
