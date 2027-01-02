@@ -9,7 +9,7 @@ use core::ops::Range;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::Poll;
-use flyback_gpu::{Effect, Job, Look, Patch, tiles};
+use flyback_gpu::{Effect, Job, Jobs, Look, Patch, tiles};
 
 /// The jobs' memory, free RAM on every Pi 4. Whoever has the `Gpu` may use it while it isn't busy.
 pub const GPU_MEMORY: Range<usize> = 0x2000_0000..0x2100_0000;
@@ -168,6 +168,8 @@ pub enum Progress {
 }
 
 pub struct Gpu {
+    /// Unpacked with the first picture that has an effect.
+    jobs: Option<Jobs>,
     /// `None`: not tried yet, or off since a job failed.
     works: Option<bool>,
     /// The last job did, and how many did one after the other.
@@ -189,7 +191,7 @@ const PIECE: u32 = 256 << 10;
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, failed: false, failures: 0, loaded: None, run: None, took: 0, holds: (0, 0), lent: None }
+        Self { jobs: None, works: None, failed: false, failures: 0, loaded: None, run: None, took: 0, holds: (0, 0), lent: None }
     }
 
     /// Version and MHz of the chip, `None`: it doesn't answer, as in QEMU. It is off again after that if it was before, so whoever needs it
@@ -220,13 +222,16 @@ impl Gpu {
     /// and what the CPU has read of it is old when it is done.
     pub fn start(&mut self, look: Look, picture: (usize, usize), screen: (usize, usize), page: (usize, usize), pixels: &[u32]) -> bool {
         assert!(self.run.is_none());
-        let Some(job) = Job::new(look.effect, screen) else { return false };
+        if look.effect == Effect::Off {
+            return false;
+        }
+        let Some(job) = self.jobs.get_or_insert_default().get(look.effect, screen) else { return false };
         if !self.take_back() || !*self.works.get_or_insert_with(power) {
             return false;
         }
-        if self.loaded.is_none_or(|(e, s, _)| (e, s) != (look.effect, screen)) {
+        if self.loaded.as_ref().is_none_or(|(e, s, _)| (*e, *s) != (look.effect, screen)) {
             load(&job);
-            (self.loaded, self.holds) = (Some((look.effect, screen, job)), (0, 0));
+            (self.loaded, self.holds) = (Some((look.effect, screen, job.clone())), (0, 0));
         }
         if self.holds != picture {
             // Black where the one before was larger.

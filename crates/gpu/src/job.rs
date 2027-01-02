@@ -5,10 +5,14 @@
 //! an address and which of `VALUES` goes there. Then the buffers: address, size, stored bytes, and these; the rest is zero.
 
 use crate::{Effect, VALUES};
+use alloc::{sync::Arc, vec::Vec};
+use flyback_zip::inflate::{Inflate, Source};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Job {
-    data: &'static [u8],
+    all: Arc<Vec<u8>>,
+    at: usize,
+    len: usize,
 }
 
 /// Four bytes to write, at any address.
@@ -20,23 +24,47 @@ pub struct Patch {
 
 const HEAD: usize = 16 * 4;
 
-macro_rules! jobs {
-    ($($effect:ident $name:literal),*) => {
-        &[$((Effect::$effect, [
-            include_bytes!(concat!("../jobs/", $name, "-480.job")),
-            include_bytes!(concat!("../jobs/", $name, "-576.job")),
-            include_bytes!(concat!("../jobs/", $name, "-720.job")),
-        ])),*]
-    };
+/// What build.rs has packed: the length of each, effect by effect with all sizes of a screen, then the jobs.
+static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/jobs"));
+const SIZE: usize = match usize::from_str_radix(env!("JOBS_SIZE"), 10) {
+    Ok(n) => n,
+    Err(_) => panic!(),
+};
+const EFFECTS: [Effect; 4] = [Effect::Tube, Effect::Monitor, Effect::Scanlines, Effect::Soft];
+const SCREENS: usize = 3;
+
+/// All of them, unpacked. Whoever draws keeps this.
+pub struct Jobs(Arc<Vec<u8>>);
+
+impl Default for Jobs {
+    /// It takes about a millisecond.
+    fn default() -> Self {
+        let mut packed = Source { data: PACKED, at: 0, end: PACKED.len() };
+        Self(Arc::new(Inflate::raw().take(SIZE, &mut packed).map(Vec::from).unwrap_or_default()))
+    }
 }
 
-static JOBS: &[(Effect, [&[u8]; 3])] = jobs!(Tube "tube", Monitor "monitor", Scanlines "scanlines", Soft "soft");
+impl Jobs {
+    /// `None` for `Off` and for screens nobody recorded jobs for.
+    pub fn get(&self, effect: Effect, screen: (usize, usize)) -> Option<Job> {
+        let first = EFFECTS.iter().position(|e| *e == effect)? * SCREENS;
+        let length = |i: usize| self.0.get(i * 4..)?.first_chunk().map(|b| u32::from_le_bytes(*b) as usize);
+        let mut at = EFFECTS.len() * SCREENS * 4;
+        for i in 0..first + SCREENS {
+            let len = length(i)?;
+            let job = Job { all: self.0.clone(), at, len };
+            if i >= first && (job.word(0) as usize, job.word(1) as usize) == screen {
+                return Some(job);
+            }
+            at += len;
+        }
+        None
+    }
+}
 
 impl Job {
-    /// `None` for `Off` and for screens nobody recorded jobs for.
-    pub fn new(effect: Effect, screen: (usize, usize)) -> Option<Self> {
-        let (_, sizes) = JOBS.iter().find(|(e, _)| *e == effect)?;
-        sizes.iter().map(|data| Self { data }).find(|j| (j.word(0) as usize, j.word(1) as usize) == screen)
+    fn data(&self) -> &[u8] {
+        &self.all[self.at..self.at + self.len]
     }
 
     fn word(&self, i: usize) -> u32 {
@@ -45,7 +73,7 @@ impl Job {
 
     fn word_at(&self, at: usize) -> u32 {
         let mut bytes = [0; 4];
-        bytes.copy_from_slice(&self.data[at..at + 4]);
+        bytes.copy_from_slice(&self.data()[at..at + 4]);
         u32::from_le_bytes(bytes)
     }
 
@@ -82,12 +110,12 @@ impl Job {
     }
 
     /// Address, size and content of each buffer.
-    pub fn buffers(&self) -> impl Iterator<Item = (usize, usize, &'static [u8])> + '_ {
+    pub fn buffers(&self) -> impl Iterator<Item = (usize, usize, &[u8])> + '_ {
         let mut at = HEAD + self.word(14) as usize * 8;
         (0..self.word(15)).map(move |_| {
             let (address, size, len) = (self.word_at(at) as usize, self.word_at(at + 4) as usize, self.word_at(at + 8) as usize);
             at += 12 + len;
-            (address, size, &self.data[at - len..at])
+            (address, size, &self.data()[at - len..at])
         })
     }
 }
@@ -108,12 +136,26 @@ mod tests {
         assert_eq!(format!("{hash:#x}"), include_str!("../jobs/sources").trim_end());
     }
 
+    #[test]
+    fn packed_and_back() {
+        let (jobs, mut n) = (Jobs::default(), 0);
+        for (effect, name) in [(Effect::Tube, "tube"), (Effect::Monitor, "monitor"), (Effect::Scanlines, "scanlines"), (Effect::Soft, "soft")] {
+            for screen in [(720, 480), (720, 576), (1280, 720)] {
+                let file = std::fs::read(format!("jobs/{name}-{}.job", screen.1)).unwrap();
+                assert!(jobs.get(effect, screen).unwrap().data() == file, "{name} {screen:?}");
+                n += file.len() + 4;
+            }
+        }
+        assert_eq!(n, SIZE);
+    }
+
     /// Every address a job writes to lies in one of its buffers, and none of them reaches into another or the texture.
     #[test]
     fn jobs_stay_in_their_memory() {
+        let jobs = Jobs::default();
         for effect in Effect::ALL.into_iter().skip(1) {
             for screen in [(720, 480), (720, 576), (1280, 720)] {
-                let job = Job::new(effect, screen).unwrap();
+                let job = jobs.get(effect, screen).unwrap();
                 let mut memory: Vec<_> = job.buffers().map(|(address, size, content)| (address, size.max(content.len()))).collect();
                 let holds = |p: Patch| memory.iter().any(|&(a, len)| (a..a + len - 3).contains(&p.address));
                 assert!(job.target(0x1000_0000, 5120).into_iter().all(holds));
@@ -127,6 +169,6 @@ mod tests {
                 assert!(memory[0].0 >= 0x2000_0000 && memory.iter().all(|&(a, len)| a + len <= 0x2100_0000));
             }
         }
-        assert!(Job::new(Effect::Off, (1280, 720)).is_none() && Job::new(Effect::Tube, (720, 240)).is_none());
+        assert!(jobs.get(Effect::Off, (1280, 720)).is_none() && jobs.get(Effect::Tube, (720, 240)).is_none());
     }
 }

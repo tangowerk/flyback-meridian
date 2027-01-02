@@ -7,8 +7,21 @@
 use alloc::{vec, vec::Vec};
 
 static PLAIN: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
-static WIDE: &str = include_str!("wide.txt");
-static NARROW: &str = include_str!("narrow.txt");
+static WIDE: &[Letter] = drawn!("wide.txt");
+static NARROW: &[Letter] = drawn!("narrow.txt");
+
+/// A letter and its lines, the left dot in the lowest bit.
+pub(crate) type Letter = (char, [u8; DOTS]);
+
+/// The letters of a file, read when this is built: as text they would take six times the room.
+macro_rules! drawn {
+    ($file:literal) => {{
+        const TEXT: &[u8] = include_bytes!($file);
+        static ALL: [$crate::font::Letter; $crate::font::count(TEXT)] = $crate::font::letters(TEXT);
+        &ALL
+    }};
+}
+pub(crate) use drawn;
 
 pub const SPACE: u8 = 0;
 /// For letters nobody drew.
@@ -88,23 +101,87 @@ impl Font {
     }
 }
 
-/// Groups of a line with the letters, then their dots side by side.
-fn read(text: &str, letters: &mut [[u8; DOTS]; COUNT]) {
-    each(text, |name, y, bits| letters[index(name) as usize][y] = bits);
+fn read(drawn: &[Letter], letters: &mut [[u8; DOTS]; COUNT]) {
+    for (name, lines) in drawn {
+        letters[index(*name) as usize] = *lines;
+    }
 }
 
-/// Letter, line and its dots, the left one in the lowest bit.
-pub fn each(text: &str, mut found: impl FnMut(char, usize, u8)) {
-    let mut names = "";
-    for (n, line) in text.lines().enumerate() {
-        let Some(y) = (n % (DOTS + 1)).checked_sub(1) else {
-            names = line;
-            continue;
-        };
-        for (name, dots) in names.chars().zip(line.split(' ')) {
-            found(name, y, dots.bytes().take(DOTS).enumerate().fold(0, |bits, (x, dot)| bits | ((dot == b'#') as u8) << x));
+/// Where a line ends.
+const fn end(text: &[u8], mut at: usize) -> usize {
+    while at < text.len() && text[at] != b'\n' {
+        at += 1;
+    }
+    at
+}
+
+/// The letter that begins there, and where the next one does. What isn't UTF-8 never gets here: these files are ours.
+const fn letter(text: &[u8], at: usize) -> (char, usize) {
+    let first = text[at] as u32;
+    let (mut code, len) = match first {
+        0..0x80 => (first, 1),
+        0..0xE0 => (first & 0x1F, 2),
+        0..0xF0 => (first & 0x0F, 3),
+        _ => (first & 7, 4),
+    };
+    let mut i = 1;
+    while i < len {
+        code = code << 6 | (text[at + i] & 0x3F) as u32;
+        i += 1;
+    }
+    match char::from_u32(code) {
+        Some(c) => (c, at + len),
+        None => panic!("no letter"),
+    }
+}
+
+/// How many letters are in a text of groups.
+pub(crate) const fn count(text: &[u8]) -> usize {
+    let (mut n, mut at) = (0, 0);
+    while at < text.len() {
+        let stop = end(text, at);
+        while at < stop {
+            (_, at) = letter(text, at);
+            n += 1;
+        }
+        let mut line = 0;
+        while line <= DOTS {
+            at = end(text, at) + 1;
+            line += 1;
         }
     }
+    n
+}
+
+/// Groups of a line with the letters, then their dots side by side.
+pub(crate) const fn letters<const N: usize>(text: &[u8]) -> [Letter; N] {
+    let (mut all, mut n, mut at) = ([('\0', [0; DOTS]); N], 0, 0);
+    while at < text.len() {
+        let (first, stop) = (n, end(text, at));
+        while at < stop {
+            (all[n].0, at) = letter(text, at);
+            n += 1;
+        }
+        let mut y = 0;
+        while y < DOTS {
+            at += 1;
+            let (stop, mut i, mut x) = (end(text, at), first, 0);
+            while at < stop {
+                if text[at] == b' ' {
+                    (i, x) = (i + 1, 0);
+                } else {
+                    if text[at] == b'#' && i < n && x < DOTS {
+                        all[i].1[y] |= 1 << x;
+                    }
+                    x += 1;
+                }
+                at += 1;
+            }
+            y += 1;
+        }
+        at += 1;
+    }
+    all
 }
 
 #[cfg(test)]
@@ -112,9 +189,22 @@ mod tests {
     use super::*;
     use alloc::string::String;
 
+    /// What is read when this is built is what stands in the files.
+    #[test]
+    fn letters_of_the_files() {
+        for (text, drawn) in [(include_str!("narrow.txt"), NARROW), (include_str!("wide.txt"), WIDE), (include_str!("ansi.txt"), crate::cells::ANSI), (include_str!("petscii.txt"), crate::cells::PETSCII)] {
+            let mut all = Vec::new();
+            for group in text.lines().collect::<Vec<_>>().chunks(9) {
+                let dots = |n: usize, y: usize| group[y + 1].split(' ').nth(n).unwrap().bytes().enumerate().fold(0, |bits, (x, dot)| bits | ((dot == b'#') as u8) << x);
+                all.extend(group[0].chars().enumerate().map(|(n, c)| (c, core::array::from_fn(|y| dots(n, y)))));
+            }
+            assert_eq!(all, drawn);
+        }
+    }
+
     #[test]
     fn letters_are_whole() {
-        for (text, width) in [(NARROW, 5), (WIDE, 8)] {
+        for (text, width) in [(include_str!("narrow.txt"), 5), (include_str!("wide.txt"), 8)] {
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines.len() % 9, 0);
             // Those of a frame touch each other, also in the narrow one.

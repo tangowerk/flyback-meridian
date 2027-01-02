@@ -15,5 +15,5 @@ pub mod tiles;
 
 pub use effect::{Control, Effect, Look, VALUES};
 pub use fit::Fit;
-pub use job::{Job, Patch};
+pub use job::{Job, Jobs, Patch};
 pub use plain::plain;

@@ -4,15 +4,15 @@
 //! C64 fill it, and lines are calculated for its size: so they touch each other without gaps, in every mode. In cells narrower than 8
 //! pixels a pixel is the mean of its dots.
 
-use crate::font::{self, DOTS};
+use crate::font::{self, DOTS, Letter, drawn};
 use crate::frame::{fill, mix};
 use alloc::vec::Vec;
 use flyback_home::{Cells, Letters};
 
 /// From font8x8 (public domain, as the wide font), and what it lacks, drawn for Flyback.
-static ANSI: &str = include_str!("ansi.txt");
+pub(crate) static ANSI: &[Letter] = drawn!("ansi.txt");
 /// Screen codes 0x40-0x7F, and what differs in the set with small letters, as letters from U+E000 on. Drawn for Flyback.
-static PETSCII: &str = include_str!("petscii.txt");
+pub(crate) static PETSCII: &[Letter] = drawn!("petscii.txt");
 const PRIVATE: u32 = 0xE000;
 
 type Dots = [u8; DOTS];
@@ -74,17 +74,7 @@ pub struct Faces {
 
 impl Default for Faces {
     fn default() -> Self {
-        let mut more: Vec<(char, Dots)> = Vec::new();
-        let add = |more: &mut Vec<(char, Dots)>, text| {
-            let first = more.len();
-            font::each(text, |c, y, bits| match more[first..].iter_mut().find(|m| m.0 == c) {
-                Some(m) => m.1[y] = bits,
-                None => more.push((c, core::array::from_fn(|i| if i == y { bits } else { 0 }))),
-            });
-        };
-        let mut own = Vec::new();
-        add(&mut more, ANSI);
-        add(&mut own, PETSCII);
+        let (mut more, own) = (Vec::from(ANSI), PETSCII);
         more.sort_unstable_by_key(|m| m.0);
         let plain = font::wide();
         let mut faces = Self { plain, more, petscii: Vec::new(), topaz: None };
