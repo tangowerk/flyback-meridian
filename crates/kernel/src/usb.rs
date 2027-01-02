@@ -303,7 +303,11 @@ impl Listener for Devices<'_> {
     fn moved(&mut self, slot: u8, index: usize, data: Buffer, len: usize, end: End) {
         let serial = self.serial;
         if let Some(d) = self.get(slot).filter(|d| d.wire.is_some()) {
-            d.stopped |= !matches!(end, End::Moved(_));
+            if !matches!(end, End::Moved(_)) {
+                // Pulled out, or broken. Whoever has the line hears it now, and nothing waits any more for a device that isn't asked again.
+                (d.stopped, d.wire) = (true, None);
+                return serial.unplug();
+            }
             let Some(wire) = &mut d.wire else { return };
             if index == wire.output {
                 return serial.sent();
@@ -604,8 +608,10 @@ impl Tree<'_> {
                 println!("usb: slot {}: the serial line doesn't answer any more", slot.id);
             }
             let Some(device) = &mut self.usb.listener.list[i] else { continue };
-            device.stopped |= !ok;
-            if let Some(wire) = &mut device.wire {
+            if !ok {
+                (device.stopped, device.wire) = (true, None);
+                self.usb.listener.serial.unplug();
+            } else if let Some(wire) = &mut device.wire {
                 wire.slot = slot;
             }
         }
