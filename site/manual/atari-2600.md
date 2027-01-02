@@ -1,4 +1,4 @@
-The Atari 2600 {next} has no memory for a picture: its program makes each line while the beam draws it. So Flyback follows the clock of its colours, 228 steps for each line.
+The Atari 2600 has no memory for a picture: its program makes each line while the beam draws it. So Flyback follows the clock of its colours, 228 steps for each line.
 
 ![Test picture with the limits of the Atari 2600](../machines/atari2600.webp "Our own test picture, with the dots and colours of the Atari 2600")
 

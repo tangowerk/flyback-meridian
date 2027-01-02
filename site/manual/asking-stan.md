@@ -1,6 +1,3 @@
-!!! note "Next release"
-    Stan isn't in version 0.3 yet.
-
 Stan is an old TV repairman who lives in Flyback. Ask him to do something, and he does it:
 
 ```sh

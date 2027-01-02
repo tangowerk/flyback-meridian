@@ -30,7 +30,7 @@ After switching on, nothing is open. Games start where you stopped all the same.
 
 ### What goes on behind your back
 
-- **Music** from the player or the radio plays on while you are in the shell {next}. A game ends it.
+- **Music** from the player or the radio plays on while you are in the shell. A game ends it.
 - **`irc`** stays connected.
 
 Everything else waits. A call with `ssh` or `telnet` stands still, too, and the other side may end it after some time.

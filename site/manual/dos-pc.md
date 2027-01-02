@@ -47,4 +47,4 @@ A few games are too much for the Pi at full speed. Set `speed` to `486`.
 
 ### Many colours
 
-Pictures of up to 640 by 480 with 256 colours by VESA work {next}. Larger ones and more colours don't.
+Pictures of up to 640 by 480 with 256 colours by VESA work. Larger ones and more colours don't.

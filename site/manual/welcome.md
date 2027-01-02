@@ -20,6 +20,6 @@ Nearly every function is in the menu and has a command as well. Use whichever yo
 
 Read [Getting started](getting-started) first, then look things up when you need them. On the device itself, `help` lists all commands, and `help cp` explains one of them.
 
-The manual is for version 0.3. What is marked {next} isn't in it yet, but is finished and comes with the next one.
+The manual is for version 0.4. What is marked {next} isn't in it yet, but is finished and comes with the next one.
 
 If something here is wrong or missing, please [report it](https://github.com/tangowerk/flyback-meridian/issues).

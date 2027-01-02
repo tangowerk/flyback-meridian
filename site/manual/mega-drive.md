@@ -1,4 +1,4 @@
-The Mega Drive {next}, called Genesis in America, runs at the rate it had: 49.70 pictures a second for European cartridges, 59.92 for all others. The tube follows, and nothing judders.
+The Mega Drive, called Genesis in America, runs at the rate it had: 49.70 pictures a second for European cartridges, 59.92 for all others. The tube follows, and nothing judders.
 
 ![Test picture with the limits of the Mega Drive](../machines/megadrive.webp "Our own test picture, with the dots and colours of the Mega Drive")
 

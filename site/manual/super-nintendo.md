@@ -1,6 +1,3 @@
-!!! note "Next release"
-    The Super Nintendo isn't in version 0.3 yet.
-
 ![Test picture with the limits of the Super Nintendo](../machines/snes.webp "Our own test picture, with the dots and colours of the Super Nintendo")
 
 ### What it needs

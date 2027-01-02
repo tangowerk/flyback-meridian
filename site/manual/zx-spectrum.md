@@ -1,4 +1,4 @@
-The ZX Spectrum {next} has one chip for the picture and the keyboard, and it stops the processor whenever both want the same memory. Flyback counts each of these clocks, so pictures drawn into the border are where they belong. There are two models: the 48K of 1982, and the 128K of 1986 with a better sound.
+The ZX Spectrum has one chip for the picture and the keyboard, and it stops the processor whenever both want the same memory. Flyback counts each of these clocks, so pictures drawn into the border are where they belong. There are two models: the 48K of 1982, and the 128K of 1986 with a better sound.
 
 ![Test picture with the limits of the ZX Spectrum](../machines/spectrum.webp "Our own test picture, with the dots and colours of the ZX Spectrum")
 
