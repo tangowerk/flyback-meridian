@@ -220,6 +220,10 @@ fn old_ways_say_the_new_one() {
     all(&[
         ("printf '3\\n1\\n2\\n' | sort size", "sort: that is now sort -k size"),
         ("seq 9 | head 2", "head: that is now head -n 5"),
+        ("seq 9 > l; head 2 l; echo $?", "head: that is now head -n 5\n2"),
+        ("tail 2 l | wc -l", "tail: that is now tail -n 5\n0"),
+        ("sort name l; sort name l -o l; wc -l l", "sort: that is now sort -k name\nsort: that is now sort -k name\n9 l"),
+        ("seq 3 > 2; head 2 l | tail -n 1; rm -f 2 l > /dev/null", "9"),
         ("seq 9 | tail 2; echo $?", "tail: that is now tail -n 5\n2"),
         ("echo b > size; echo a >> size; sort size; echo c > 2; head 2", "a\nb\nc"),
         ("seq 9 | head -2", "1\n2"),

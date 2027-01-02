@@ -1031,9 +1031,16 @@ async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: 
     let ctx = env.ctx();
     let ctx = Ctx { screen: shown && !ctx.sure, shown, before: !last, inner, ..ctx };
     let old = table::old(&words);
+    // It doesn't work any more, and this is how it does.
+    let is_now = |new: &str| ctx.misused(format!("{}: that is now {new}", new.split(' ').next().unwrap_or_default()));
+    if let Some((new, file)) = old.and_then(|new| Some((new, table::first_file(&words)?)))
+        && ctx.look(&ctx.whole(&file)).await.is_ok_and(|f| f.is_none())
+    {
+        // With the files behind it that one would only be missing, and the rest be taken in another way than it was meant.
+        return is_now(new);
+    }
     let result = commands::stage(&ctx, words, input, last).await.or_else(|why| match old {
-        // It doesn't work any more, and this is how it does.
-        Some(new) => ctx.misused(format!("{}: that is now {new}", new.split(' ').next().unwrap_or_default())),
+        Some(new) => is_now(new),
         None => Err(why),
     });
     if let Some(folder) = ctx.moved.take() {
