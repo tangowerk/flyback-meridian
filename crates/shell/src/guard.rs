@@ -6,7 +6,7 @@ use crate::{commands, deed, errand, path, safe, work::Port};
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::Rc, string::String, sync::Arc, vec::Vec};
 use core::{cell::{Cell, RefCell}, task::{Poll::{self, Ready}, ready}};
 use flyback_home::{
-    Answer, Board, Choice, Device, Disks, Door, Entry, Event, Fault, Format, Geometry, Growth, Guest, Kind, LineId, Link, Make, Media, Menus, Mount, Mounted, Net, News, Open, Pad, Picture, Playing, Reply, Room, Seek, Setting,
+    Answer, BlockDeed, Board, Choice, Device, Disks, Door, Entry, Event, Fault, Format, Geometry, Growth, Guest, Kind, LineId, Link, Make, Media, Menus, Mount, Mounted, Net, News, Open, Pad, Picture, Platter, Playing, Reply, Room, Seek, Setting,
     SocketAddrV4, Stage, Task, Tune, Voice, Volume, Way, Where, Wish, World, Zone, places,
     process::{self, Begin},
 };
@@ -21,6 +21,7 @@ const KEY: &str = "a key or a password would be in there, under a name that does
 const HISTORY: &str = crate::history::FILE;
 const PLANT: &str = "the person may start that, or Flyback goes by what is in it, and nobody was asked. A line with this very path as its last word asks the person";
 const NAME: &str = "that name means something else until now, and nobody was asked. Take another one, or a line with this very path as its last word asks the person";
+const DISK: &str = "that changes or copies a whole disk or its image, and nobody was asked. A line with part and the disk as it is called, in no variable, script or loop, asks the person";
 const MORE: &str = "nobody was asked about that. Write it as a line of its own";
 
 #[derive(Default)]
@@ -107,6 +108,17 @@ impl Guard {
 
     fn may(&self) -> Result<(), Fault> {
         if self.looks { self.no(LOOKS) } else { Ok(()) }
+    }
+
+    /// Whole disks: what is on them is the person's, and there may be keys among it, which no name tells.
+    pub fn disks(&self) -> Result<(), Fault> {
+        self.no(DISK)
+    }
+
+    /// Whether the inside of this file, the image of a disk, may be changed: only if it was made by whoever wants that.
+    pub fn patches(&self, path: &str) -> Result<(), Fault> {
+        self.may()?;
+        if self.is_new(path) { self.keeps_key(path) } else { self.disks() }
     }
 
     fn is_new(&self, path: &str) -> bool {
@@ -559,6 +571,23 @@ impl World for Guarded<'_> {
 
     fn formatted(&self) -> Option<(u64, u64)> {
         self.world.formatted()
+    }
+
+    fn platters(&mut self) -> Vec<Platter> {
+        self.world.platters()
+    }
+
+    /// Who reads says what is there. Where that goes is looked at elsewhere (`errand::here`): blocks have no names.
+    fn platter(&mut self, number: u32, deed: &BlockDeed) -> Answer<Vec<u8>> {
+        if !matches!(deed, BlockDeed::Read { .. }) {
+            self.guard.disks()?;
+        }
+        self.world.platter(number, deed)
+    }
+
+    fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
+        self.guard.patches(path)?;
+        self.world.patch(path, from, data)
     }
 
     fn mounts(&self) -> Vec<Mounted> {

@@ -743,7 +743,7 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
         ("mv", _) if one.words.last().is_some_and(|w| path::inside(&ctx.whole(&w.text), "/tmp").is_some()) => "What is in /tmp is gone when the power goes off.",
         ("format", disk) if !disk.is_empty() => "All that is on that disk is gone then, and nobody brings it back.",
         ("floppy", verb) if ["write", "erase"].iter().any(|v| path::same(v, verb)) => "All that is on the disk in the drive is gone then, and nobody brings it back.",
-        ("part", verb) if verb != "screen" => "What is on a disk may be gone then, and nobody brings it back. It asks once more before.",
+        ("part", verb) if !matches!(verb, "" | "list" | "show" | "check" | "screen") => "What is on a disk may be gone then, and nobody brings it back. It asks once more before.",
         ("ask", "new") => "The talk until now is gone then.",
         ("history", _) if one.has('c') => "All lines from before are gone then.",
         ("reset", _) if one.has('n') => "What the game has written on its disk is gone then.",

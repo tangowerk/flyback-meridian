@@ -689,6 +689,10 @@ impl Errand {
         /// Whoever has anything on a disk has something here.
         const BEGINNING: usize = 128 << 10;
         let ctx = self.ctx.clone();
+        // Nobody is asked about what won't be done.
+        if let Some(guard) = &ctx.guard {
+            guard.patches(&path).map_err(|why| why.to_string())?;
+        }
         if crate::path::inside(&path, "/net").is_some() {
             return Err("an image on a share is only read here: cp brings it to the card".into());
         }
@@ -719,6 +723,9 @@ impl Errand {
 
     async fn takes(&mut self, number: u32, what: &str) -> Res<()> {
         let ctx = self.ctx.clone();
+        if let Some(guard) = &ctx.guard {
+            guard.disks().map_err(|why| why.to_string())?;
+        }
         if !ctx.screen || ctx.sure {
             return Err(format!("{}: only a person can do that, not a script", self.name));
         }
@@ -832,7 +839,9 @@ impl Errand {
                 }))
             }
             Ask::Write { path, from, data } => {
-                let may = may(&path, Deed::Write).and_then(|()| is_free(ctx, &path));
+                // `part` only writes what is on a disk.
+                let disk = ctx.guard.as_ref().filter(|_| leave.has_disks()).map_or(Ok(()), |guard| guard.disks());
+                let may = disk.and_then(|()| may(&path, Deed::Write)).and_then(|()| is_free(ctx, &path));
                 done(may, write(ctx.clone(), made.clone(), path, from, data.0))
             }
             Ask::MakeFolder(path) => asks(ctx, may(&path, Deed::Folder), Reply::Done, move |w| w.make_folder(&path)),
