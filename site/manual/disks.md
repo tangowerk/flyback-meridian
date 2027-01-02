@@ -22,7 +22,7 @@ disk -d 2 -e        # and out again
 
 ### An empty disk
 
-The options are new {next}. [Until then](the-shell) name or size stand behind the file.
+{old}The options are new {next}. [Until then](the-shell) name or size stand behind the file.{/old}
 
 ```sh
 mkdisk -n SAVES /games/c64/save.d64        # for the C64
@@ -36,7 +36,7 @@ With a name a hard disk is formatted, too {next}. `part` shows what is in such a
 
 ### What a game writes
 
-It is kept with the states of the game. The file of the disk stays as it was, so you can always begin anew. `reset -n` does that {next}, before it was `reset new`: it takes the disks as they are in their files.
+It is kept with the states of the game. The file of the disk stays as it was, so you can always begin anew. `reset -n` does that {next}{old}, before it was `reset new`{/old}: it takes the disks as they are in their files.
 
 Images of hard disks are the exception. They are written.
 

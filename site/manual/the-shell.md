@@ -50,6 +50,7 @@ Most commands that you know from Unix are there: `grep`, `sed`, `awk`, `sort`, `
 
 If you type something wrong, the command says what, and how it is used.
 
+{old}
 ### Ways to type that have changed
 
 With the next release some of Flyback's own commands are typed as on Unix {next}. This manual has the new way already. Until then, type the old one:
@@ -72,10 +73,11 @@ With the next release some of Flyback's own commands are typed as on Unix {next}
 | `head 5`, `tail 5` | `head -n 5`, `tail -n 5` |
 
 Whoever types the old way later is told the new one. Look through your own scripts, too.
+{/old}
 
 ### The status line
 
-The line below the text shows the folder you are in, what plays, and the time {next}. Until then the clock is in the menu bar. `set status off` switches it off.
+The line below the text shows the folder you are in, what plays, and the time {next}.{old} Until then the clock is in the menu bar.{/old} `set status off` switches it off.
 
 ### Larger letters
 

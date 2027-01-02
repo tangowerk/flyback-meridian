@@ -1,0 +1,9 @@
+[package]
+name = "flyback-manual"
+description = "Flyback's manual as the device has it: the pages of site/manual as plain text, made when crates/commands is built"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+

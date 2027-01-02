@@ -49,7 +49,7 @@ A large disk can be the home of Flyback. Games, ROMs, states, music and pictures
 home set /usb/T7
 ```
 
-Flyback copies everything, compares every file and restarts. On the card all stays as it was, and `home set card` goes back {next}. [Until then](the-shell) it is `home /usb/T7` and `home card`.
+Flyback copies everything, compares every file and restarts. On the card all stays as it was, and `home set card` goes back {next}.{old} [Until then](the-shell) it is `home /usb/T7` and `home card`.{/old}
 
 ![The home on the card, or on a USB disk: the same folders, once here and once there](draw:home)
 

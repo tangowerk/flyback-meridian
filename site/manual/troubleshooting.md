@@ -13,6 +13,13 @@ Choose another mode with *View*, *Mode*, or write `# start 480i60` into `config.
 
 [Place and size](modes-and-geometry#place-and-size).
 
+### There is no sound
+
+- `volume` shows how loud it is, and `volume 70` sets it. The key for mute on a remote or a keyboard works at any time.
+- With a TV set the sound always comes out of the jack of the Raspberry Pi: the cable has to go from there to the adapter or the TV set.
+- Over HDMI, choose `hdmi` at *Goes to* on the page *Sound*. An adapter to DVI or VGA carries none.
+- *Left* and *Right* on that page are test tones. If you hear them, it is the game. [Sound](sound)
+
 ### A game doesn't start
 
 The shell says why. Most often a ROM is missing, or has the wrong size: [Adding games](adding-games) has the folders. `ls /apps` shows whether the file of an emulator is missing or doesn't fit.

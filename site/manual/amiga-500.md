@@ -25,9 +25,11 @@ Any USB mouse is the Amiga's mouse.
 ### A hard disk
 
 1. Make a folder, such as `/games/amiga/os`, with the disks to start from in it.
-2. Make an empty hard disk beside them: `mkdisk -s 20M -n Work work.hdf` {next}, before that `mkdisk work.hdf 20M`.
+2. Make an empty hard disk beside them: `mkdisk -s 20M -n Work work.hdf` {next}{old}, before that `mkdisk work.hdf 20M`{/old}.
 3. Start it. With `-n` the disk is formatted already, and is on the Workbench as *Work* {next}.
 4. Without that, open the CLI of Workbench 1.3 and type `format drive dh0: name Work`.
+
+[Installing Workbench](installing-workbench) goes on from there, step by step.
 
 As long as nothing is on the hard disk, the Amiga starts from the first disk in the folder.
 

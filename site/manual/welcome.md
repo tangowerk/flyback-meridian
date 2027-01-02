@@ -18,8 +18,8 @@ Nearly every function is in the menu and has a command as well. Use whichever yo
 
 ### About this manual
 
-Read [Getting started](getting-started) first, then look things up when you need them. On the device itself, `help` lists all commands, and `help cp` explains one of them.
+Read [Getting started](getting-started) first, then look things up when you need them. On the device itself, `help` lists all commands, and `help cp` explains one of them. {next} `man` has this manual: `man disks` opens a page, `man -k sound` finds one.
 
-The manual is for version 0.3. What is marked {next} isn't in it yet, but is finished and comes with the next one.
+{old}The manual is for version 0.3. What is marked {next} isn't in it yet, but is finished and comes with the next one.{/old}
 
 If something here is wrong or missing, please [report it](https://github.com/tangowerk/flyback-meridian/issues).

@@ -144,6 +144,8 @@ def main():
             text = from_docs(sources[name], docs, contents["instead"])
         else:
             text = re.sub(r"^\{code docs:([a-z.-]+)#([a-z-]+)\}$", sample, (HERE / f"manual/{name}.md").read_text(), flags=re.M)
+        # What is only so until the next release: the manual on the device (crates/manual) leaves it out. With a release it goes, and {next} with it.
+        text = re.sub(r"^\{/?old\}\n|\{/?old\}", "", text, flags=re.M)
         text = markdown.markdown(text, extensions=["tables", "fenced_code", "admonition"])
         text = re.sub(r"<h([34])>(.*?)</h\1>", heading, text)
         # GitHub wants a stroke in the code of a table behind a backslash, and doesn't show that.
