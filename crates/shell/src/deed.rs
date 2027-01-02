@@ -450,10 +450,11 @@ pub fn is_list(path: &str) -> bool {
 }
 
 /// Whether somebody who types this name means something that the shell only looks for behind the files: `dir` is ls as long as there is no dir.sh. Its own commands and the
-/// settings go first anyway.
+/// settings go first anyway. A name of a folder or of a group in `help` is typed by whoever wants to see what is in there.
 pub fn is_taken(name: &str) -> bool {
     let knows = |others: bool| table::resolve(&mut Vec::from([Word { text: name.into(), quoted: false }]), others).is_some();
-    knows(true) && !knows(false) || System::of_folder(name).is_some()
+    let is_place = places::USERS.iter().any(|u| path::same(path::name(u), name)) || table::TABLE.iter().any(|t| path::same(t.0, name));
+    !knows(false) && (knows(true) || is_place || System::of_folder(name).is_some())
 }
 
 /// What would come of a file at this path later, though nothing is lost by it now. `behind`: what is there gets more.
@@ -928,7 +929,7 @@ mod tests {
     /// Names under which the shell would take a file for something else.
     #[test]
     fn names_that_are_taken() {
-        for name in ["dir", "ll", "info", "copy", "play", "c64"] {
+        for name in ["dir", "ll", "info", "copy", "play", "c64", "games", "Music"] {
             assert!(is_taken(name), "{name}");
         }
         // These go before any file, or mean nothing yet.

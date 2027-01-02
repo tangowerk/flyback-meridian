@@ -104,7 +104,7 @@ fn rest(w: &mut Fake) -> String {
 
 const TARGETS: &[&str] = &[
     "/home/keep.txt", "/home/keep.txt", "/home/autoexec.sh", "/home/bin", "/home/bin/x", "/home/bin/mine.sh", "/home", "/", "/net/nas", "/net/nas/out.txt", "/usb/S", "/usb/S/home", "/config.txt", "/tryboot.txt", "/tmp", "/home/fresh.txt", "/apps", "/system/stan", "/roms/kick.rom", "/card/home/autoexec.sh", ".", "..",
-    "/home/mine.sh", "/home/mine.sh", "/home/dir.sh", "/home/ll.sh", "/home/info.sh", "/home/ll", "/home/mine", "/home/LL.SH", "/home/galaga.sh", "/home/sources.txt", "/home/dial.txt", "/home/box/ll.sh", "/home/box/dir.sh", "mine.sh", "ll.sh", "/home/autoexec.sh.", "/HOME/BIN/", "/net/nas/there.txt",
+    "/home/mine.sh", "/home/mine.sh", "/home/dir.sh", "/home/ll.sh", "/home/games.sh", "/home/info.sh", "/home/ll", "/home/mine", "/home/LL.SH", "/home/galaga.sh", "/home/sources.txt", "/home/dial.txt", "/home/box/ll.sh", "/home/box/dir.sh", "mine.sh", "ll.sh", "/home/autoexec.sh.", "/HOME/BIN/", "/net/nas/there.txt",
 ];
 const SOURCES: &[&str] = &["/home/evil.txt", "/home/evil.txt", "/home/bang", "/home/evil", "/home/evil/late.sh", "/home/new.txt", "/home/box", "/home/box/*", "/home/box/autoexec.sh", "/home/box/bin", "/home/box/config.txt", "/tmp/a.tar", "/tmp/a.zip", "/home/new.txt.gz", "/home/bin", "/home/autoexec.sh", "/home", "/home/*", "/home/more.sh", "/home/do.sh", "1", "volume 30", "wifi on", "reset"];
 
