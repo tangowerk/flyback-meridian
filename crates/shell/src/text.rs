@@ -53,7 +53,7 @@ pub fn short(mut text: String, most: usize) -> String {
 
 pub fn size(bytes: u64) -> String {
     const K: u64 = 1024;
-    let tenths = |unit: u64, name: char| match bytes * 10 / unit {
+    let tenths = |unit: u64, name: char| match bytes.saturating_mul(10) / unit {
         t @ ..100 => format!("{}.{}{name}", t / 10, t % 10),
         t => format!("{}{name}", t / 10),
     };

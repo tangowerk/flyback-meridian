@@ -127,6 +127,36 @@ fn heads_with_everything() {
     assert_eq!(gunzip(&[&head[..4], &vec![b'x'; 200_000]].concat(), 999), Err(Fault::Damaged));
 }
 
+/// For a copy of a disk nothing is looked away from.
+#[test]
+fn strict() {
+    let unpack = |data: &[u8], mut gunzip: Gunzip| {
+        let (mut out, mut pieces) = (Vec::new(), data.chunks(1000));
+        loop {
+            match gunzip.step()? {
+                Next::Over => return Ok((out, String::from_utf8(gunzip.remark().to_vec()).unwrap())),
+                Next::Some(more) => out.extend_from_slice(more),
+                Next::More => match pieces.next() {
+                    Some(more) => gunzip.add(more),
+                    None => gunzip.end(),
+                },
+            }
+        }
+    };
+    let head = Gzip::with_remark("bytes: 9").finish();
+    let (one, two) = (gzip(b"hello", 9), gzip(b"more", 9));
+    let whole = [&head[..], &one, &two].concat();
+    assert_eq!(unpack(&whole, Gunzip::strict()), Ok((b"hellomore".to_vec(), "bytes: 9".into())));
+    assert!(through(&["gzip", "-dc"], &whole) == b"hellomore");
+    for at in [head.len(), head.len() + one.len()] {
+        let mut damaged = whole.clone();
+        damaged[at] ^= 1;
+        assert!(unpack(&damaged, Gunzip::new()).is_ok() && unpack(&damaged, Gunzip::strict()) == Err(Fault::Damaged));
+    }
+    assert_eq!(unpack(&[&whole[..], &[0x1F]].concat(), Gunzip::strict()), Err(Fault::Short));
+    assert_eq!(unpack(&one, Gunzip::strict()).unwrap().1, "");
+}
+
 #[test]
 fn nothing_is_believed() {
     let good = gzip(&kinds()[8].1, 4096);

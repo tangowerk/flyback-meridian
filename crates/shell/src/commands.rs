@@ -1636,7 +1636,7 @@ impl Answers {
 }
 
 /// Which of the buttons it is; the first one is the yes, the second one the no.
-async fn answer(ctx: &Ctx, answers: &mut Option<Answers>, question: String, buttons: &[&str]) -> Res<usize> {
+pub(crate) async fn answer(ctx: &Ctx, answers: &mut Option<Answers>, question: String, buttons: &[&str]) -> Res<usize> {
     match answers {
         Some(a) => Ok(!a.yes().await? as usize),
         // A line from elsewhere: nobody is there to be asked.

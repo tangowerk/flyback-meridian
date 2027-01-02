@@ -58,6 +58,15 @@ impl Gzip {
         Self { deflate: Deflate::new(), head, sum: !0, len: 0 }
     }
 
+    /// Without a name, and with a remark for whoever reads its head. Plain letters.
+    pub fn with_remark(remark: &str) -> Self {
+        let mut new = Self::new("", 0);
+        new.head[3] = 16;
+        new.head.extend(remark.bytes().filter(|b| matches!(b, b' '..=b'~')));
+        new.head.push(0);
+        new
+    }
+
     /// Takes these, and gives what is packed by now: often nothing.
     pub fn add(&mut self, data: &[u8]) -> Vec<u8> {
         (self.sum, self.len) = (crc(self.sum, data), self.len.wrapping_add(data.len() as u32));
@@ -105,6 +114,10 @@ pub struct Gunzip {
     len: u32,
     /// Steps without a byte: blocks may be empty, but nobody writes millions of them.
     idle: u32,
+    /// What is behind it has to be right, too.
+    strict: bool,
+    /// That of the first one.
+    remark: Vec<u8>,
 }
 
 impl Default for Gunzip {
@@ -115,7 +128,17 @@ impl Default for Gunzip {
 
 impl Gunzip {
     pub fn new() -> Self {
-        Self { data: Vec::new(), from: 0, at: At::Head, ended: false, parts: 0, sum: !0, len: 0, idle: 0 }
+        Self { data: Vec::new(), from: 0, at: At::Head, ended: false, parts: 0, sum: !0, len: 0, idle: 0, strict: false, remark: Vec::new() }
+    }
+
+    /// For what has to be there to its last byte: what follows the first one and isn't packed is damage, where `gzip` only looks away.
+    pub fn strict() -> Self {
+        Self { strict: true, ..Self::new() }
+    }
+
+    /// As in `Gzip::with_remark`, known as soon as something came out.
+    pub fn remark(&self) -> &[u8] {
+        &self.remark
     }
 
     pub fn add(&mut self, data: &[u8]) {
@@ -137,6 +160,9 @@ impl Gunzip {
             At::Head => {
                 // Others fill up the rest of a tape with zeros, or leave something behind it: gzip takes no notice either.
                 if self.parts > 0 && (self.ended && data.len() < 2 || data.len() >= 2 && !is_gzip(data)) {
+                    if self.strict && !data.is_empty() {
+                        return Err(if data.len() < 2 { Fault::Short } else { Fault::Damaged });
+                    }
                     self.at = At::Over;
                     return Ok(Next::Over);
                 }
@@ -151,6 +177,9 @@ impl Gunzip {
                         _ => Err(Fault::Short),
                     };
                 };
+                if self.parts == 0 {
+                    self.remark = remark(&data[..len]).to_vec();
+                }
                 self.from += len;
                 (self.sum, self.len, self.at) = (!0, 0, At::Body(Box::new(Inflate::raw())));
             }
@@ -192,6 +221,12 @@ impl Gunzip {
         }
         Ok(Next::Some(&[]))
     }
+}
+
+/// Of a whole head.
+fn remark(head: &[u8]) -> &[u8] {
+    // Behind it there are only two bytes of a sum, and before it a name, which ours doesn't have.
+    if head[3] != 16 { &[] } else { &head[HEAD..head.len() - 1] }
 }
 
 /// How long it is, if all of it is there.

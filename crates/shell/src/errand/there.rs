@@ -145,6 +145,10 @@ impl World for Remote<'_> {
         self.done(Ask::Settle(path.into()))
     }
 
+    fn doubt(&mut self, path: &str) -> Answer<()> {
+        self.done(Ask::Doubt(path.into()))
+    }
+
     fn fed(&mut self) -> Answer<Option<Vec<u8>>> {
         self.some_time(Ask::Input).map(|reply| match reply {
             Some(Reply::Input(some)) => some.map(|some| some.map(|data| data.0)).map_err(Fault::Other),

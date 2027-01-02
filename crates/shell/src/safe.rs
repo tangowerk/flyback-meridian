@@ -304,6 +304,14 @@ impl Pen {
         self.writer.write(data).await.map_err(|f| self.says(&f))
     }
 
+    /// All of it is there, but doesn't have its name yet. Gives the one that it has until `finish`.
+    pub async fn close(&mut self) -> Res<&str> {
+        if !self.data.is_empty() || !self.writer.begun {
+            self.store().await?;
+        }
+        Ok(&self.writer.path)
+    }
+
     pub async fn finish(&mut self) -> Res<()> {
         if !self.data.is_empty() {
             self.store().await?;

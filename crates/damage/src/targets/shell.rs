@@ -136,7 +136,7 @@ fn errands() -> Vec<Vec<u8>> {
     for path in SHUT.into_iter().chain(["/home/a.txt", "/home/irc.txt", "/tmp/gopher"]).map(String::from) {
         asks.extend([
             Ask::Write { path: path.clone(), from: 0, data: data() }, Ask::Read { path: path.clone(), from: 0, len: 9 }, Ask::Remove(path.clone()), Ask::Replace("/home/a.txt".into(), path.clone()),
-            Ask::Rename(path.clone(), "/home/b".into()), Ask::MakeFolder(path.clone()), Ask::List(path.clone()), Ask::Entry(path.clone()), Ask::Settle(path),
+            Ask::Rename(path.clone(), "/home/b".into()), Ask::MakeFolder(path.clone()), Ask::List(path.clone()), Ask::Entry(path.clone()), Ask::Settle(path.clone()), Ask::Doubt(path),
         ]);
     }
     for (i, ask) in asks.into_iter().enumerate() {

@@ -318,7 +318,8 @@ impl Leave {
             (Kind::Named, _) => self.is_open(path),
             (Kind::Packs, Deed::Look) => true,
             (Kind::Images, Deed::Look | Deed::Read) => !is_beams(path),
-            (Kind::Images, Deed::Remove) => self.is_open(path) && made.has(path),
+            // Of a copy in several files, those of the one that was there before.
+            (Kind::Images, Deed::Remove) => self.is_open(path) && (made.has(path) || self.has_disks() && stem(path).is_some_and(|s| made.files.iter().any(|m| path::behind(m, s).and_then(|rest| rest.get(..4)).is_some_and(|n| stem(n).is_some())))),
             (Kind::Images, _) => deed == Deed::Write && self.is_open(path),
             // What a person keeps secret there is no business of an archive.
             (Kind::Packs, Deed::Read) => !is_beams(path) && (self.gives || self.is_named(|n| path::same(n, path)) || self.is_open(path)),
@@ -473,7 +474,7 @@ pub struct Made {
 }
 
 /// More than it has open at a time: whole ones it needs no more.
-const MOST_MADE: usize = 64;
+pub const MOST_MADE: usize = 200;
 
 impl Made {
     fn has(&self, path: &str) -> bool {
@@ -514,6 +515,11 @@ impl Made {
         self.known = self.wanted.iter().filter(|p| self.has(p)).cloned().collect();
         port.unfinished.extend(self.known.iter().cloned());
     }
+}
+
+/// Without the number of `part copy -b`, as `.001`.
+pub fn stem(path: &str) -> Option<&str> {
+    path.rsplit_once('.').filter(|(_, n)| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit())).map(|p| p.0)
 }
 
 /// Whether `path` is what is written for `to` until it is whole.

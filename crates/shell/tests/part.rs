@@ -237,8 +237,8 @@ fn into_a_file_and_back() {
     let before = d.world.platters.clone();
     d.world.put("/net", Kind::Folder, b"");
     d.world.put("/net/nas", Kind::Folder, b"");
-    assert_eq!(d.run("part copy 3 /net/nas/stick.img.gz"), "3 is in /net/nas/stick.img.gz: 13M of 97M, 124k as a file, compared");
-    assert_eq!(d.run("part copy -b 20M 3:1 /net/nas/holiday.img"), "3:1 is in /net/nas/holiday.img.001 to .002: 856k of 34M, 34M as a file, compared");
+    assert_eq!(d.run("part copy 3 /net/nas/stick.img.gz"), "3 is in /net/nas/stick.img.gz: 13M of 97M, 124k as a file, compared. What is\nfree was left out, and 24M that no partition has: -a copies that, too");
+    assert_eq!(d.run("part copy -b 20M 3:1 /net/nas/holiday.img"), "3:1 is in /net/nas/holiday.img.001 to .002: 856k of 34M, 34M as a file,\ncompared. What is free was left out, -a copies that, too");
     assert!(d.run("part show /net/nas/stick.img.gz").contains("packed"));
     d.run("gunzip -t /net/nas/stick.img.gz && echo whole");
     while d.shell.is_busy() {
@@ -253,7 +253,7 @@ fn into_a_file_and_back() {
     agree(&mut d, "part copy /net/nas/stick.img.gz 5", "Other");
     assert!(d.last().contains("That isn't its name.") && d.world.platters == before, "{}", d.last());
     let asked = agree(&mut d, "part copy /net/nas/stick.img.gz 5", "empty one");
-    assert!(asked.starts_with("Empty one, 97M. All that is on it is gone then, and /net/nas/stick.img.gz takes its place.\n<Not now> <Go on>\n") && asked.ends_with("To do it type its name: Empty one"), "{asked}");
+    assert!(asked.replace('\n', " ").starts_with("Disk 5, Empty one, 97M. All that is on it is gone then, and /net/nas/stick.img.gz, 97M, takes its place. What is on it isn't known here, or nothing. <Not now> <Go on> ") && asked.ends_with("To do it type its name: Empty one"), "{asked}");
     assert!(d.last().ends_with("/net/nas/stick.img.gz is on 5: 97M, compared"), "{}", d.last());
     assert!(!d.world.platters[2].2, "it was given back");
     assert_eq!(d.run("part check 5:1"), "5:1: all is in order, 1 file and 0 folders");
@@ -337,7 +337,7 @@ fn partitions_change() {
         assert!(asked.contains(asks) && asked.contains("<Not now> <Go on>"), "{line}: {asked}");
         assert!(d.last().ends_with(says), "{line}: {}", d.last());
     };
-    change("part resize 3:2", "HOLIDAY", "Stick 3.0, 97M, with HOLIDAY and Größe. 3:2 goes from 29M to 56M", "3:2 has 56M now, and all is in order");
+    change("part resize 3:2", "HOLIDAY", "Disk 3, Stick 3.0, 97M, with HOLIDAY and Größe. 3:2 goes from 29M to 56M", "3:2 has 56M now, and all is in order");
     change("part resize 3:2 -20M", "HOLIDAY", "3:2 goes from 56M to 36M", "3:2 has 36M now, and all is in order");
     change("part name 3:1 games", "HOLIDAY", "3:1 is called GAMES then", "3:1 is GAMES now");
     change("part remove 3:1", "HOLIDAY", "goes away, with all that is on it", "3:1 is gone");
@@ -480,4 +480,277 @@ fn picture(d: &Desk, name: &str) {
     let mut out = format!("P6\n{} {}\n255\n", mode.width(), mode.height()).into_bytes();
     out.extend(pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
     std::fs::write(PathBuf::from(dir).join(format!("{name}.ppm")), out).unwrap();
+}
+
+// What a person trusts a copy for: all of it is there, or it says what isn't.
+
+/// A disk in the place of the stick, an empty one as large, and a share.
+fn two(data: Vec<u8>) -> Desk {
+    let mut d = desk(80);
+    let blocks = data.len() as u64 / 512;
+    d.world.platters[1] = (Platter { number: 3, name: "Stick 3.0".into(), blocks, volumes: vec![], locked: String::new() }, data, false);
+    with_empty(&mut d, blocks);
+    d.world.put("/net", Kind::Folder, b"");
+    d.world.put("/net/nas", Kind::Folder, b"");
+    d
+}
+
+/// Every block has something in it.
+fn full(blocks: usize) -> Vec<u8> {
+    (0..blocks as u32).flat_map(|i| [i.to_le_bytes(), [0x77; 4]].concat().repeat(64)).collect()
+}
+
+fn entry(d: &mut [u8], at: usize, kind: u8, from: u32, len: u32) {
+    d[at..at + 16].fill(0);
+    d[at + 4] = kind;
+    d[at + 8..at + 12].copy_from_slice(&from.to_le_bytes());
+    d[at + 12..at + 16].copy_from_slice(&len.to_le_bytes());
+    d[at / 512 * 512 + 510..][..2].copy_from_slice(&[0x55, 0xAA]);
+}
+
+/// Disks as people have them, there and back in three ways. What isn't the same is named as left out, and no file was there.
+#[test]
+fn nothing_gets_lost() {
+    const BLOCKS: usize = 50_000;
+    let text = |b: &[u8]| b.iter().all(|b| *b == b'x');
+    let boot = |change: &dyn Fn(&mut [u8])| {
+        let mut d = full(BLOCKS);
+        (446..510).step_by(16).for_each(|at| entry(&mut d, at, 0, 0, 0));
+        change(&mut d);
+        d
+    };
+    let behind = |mut d: Vec<u8>| {
+        let files = full(d.len() / 512);
+        d[256 * 512..].copy_from_slice(&files[256 * 512..]);
+        d
+    };
+    let gpt = |change: &dyn Fn(&mut [u8])| {
+        let mut d = vec![0; 64 << 20];
+        for block in include_bytes!("../../platter/tests/tables/gpt.bin").chunks(520) {
+            let at = u64::from_le_bytes(block[..8].try_into().unwrap()) as usize;
+            d[at * 512..][..512].copy_from_slice(&block[8..]);
+        }
+        let files = full(d.len() / 512);
+        for (from, len) in [(2048, 20480), (40_960, 8192)] {
+            d[from * 512..][..len * 512].copy_from_slice(&files[from * 512..][..len * 512]);
+        }
+        change(&mut d);
+        d
+    };
+    let logical = || {
+        let mut d = disk(150_000, &[(0x0C, 2048, &made(70_000, &["mkfs.fat", "-F", "32", "-s", "1"], "b.txt"))]);
+        let files = full(150_000);
+        entry(&mut d, 462, 5, 80_000, 60_000);
+        entry(&mut d, 80_000 * 512 + 446, 0x83, 2048, 20_000);
+        entry(&mut d, 80_000 * 512 + 462, 5, 30_000, 20_000);
+        entry(&mut d, 110_000 * 512 + 446, 7, 2048, 10_000);
+        for (from, len) in [(82_048, 20_000), (112_048, 10_000)] {
+            d[from * 512..][..len * 512].copy_from_slice(&files[from * 512..][..len * 512]);
+        }
+        d
+    };
+    for (name, data, leaves) in [
+        ("NTFS", boot(&|d| { d[..16].copy_from_slice(b"\xEB\x52\x90NTFS    \x00\x02\x08\x00\x00"); d[40..48].copy_from_slice(&(BLOCKS as u64 - 1).to_le_bytes()); }), false),
+        ("ext4", behind(made(BLOCKS as u64, &["mkfs.ext4", "-q", "-F"], "")), false),
+        ("isohybrid", boot(&|d| { entry(d, 446, 0, 0, 49_000); entry(d, 462, 0xEF, 40_000, 2048); d[64 * 512 + 1..][..5].copy_from_slice(b"CD001"); }), false),
+        ("blocks of 4096", behind(made(BLOCKS as u64, &["mkfs.fat", "-F", "32", "-S", "4096", "-s", "1"], "")), false),
+        ("GPT without its first head", gpt(&|d| d[512] = 0), false),
+        ("GPT without its second head", gpt(&|d| { let end = d.len() - 512; d[end] = 0; }), true),
+        ("hybrid", gpt(&|d| { entry(d, 462, 0x0C, 100_000, 10_000); d[100_000 * 512..][..5_120_000].fill(b'x'); }), false),
+        ("FAT12", made(2880, &["mkfs.fat", "-F", "12"], "a.txt"), true),
+        ("FAT16", made(40_000, &["mkfs.fat", "-F", "16"], "a.txt"), true),
+        ("logical ones", logical(), true),
+        ("nobody knows", full(BLOCKS), false),
+    ] {
+        for (way, back) in [("part copy 3 /net/nas/a.img.gz", "part copy /net/nas/a.img.gz 5"), ("part copy -b 5M 3 /net/nas/b.img", "part copy /net/nas/b.img 5"), ("part copy 3 5", "")] {
+            // All ways with one of them, and the quick one with what has free places.
+            if name != "NTFS" && (way.contains("-b") || !leaves && back.is_empty()) {
+                continue;
+            }
+            let mut d = two(data.clone());
+            let mut said = if back.is_empty() { agree(&mut d, way, "Empty one"); d.last() } else { d.run(way) };
+            assert!(said.replace('\n', " ").contains(", compared"), "{name}, {way}: {said}");
+            assert_eq!(said.replace('\n', " ").contains("What is free was left out"), leaves, "{name}, {way}: {said}");
+            if !back.is_empty() {
+                agree(&mut d, back, "Empty one");
+                said = d.last();
+                assert!(said.ends_with("compared"), "{name}, {back}: {said}");
+            }
+            let other = (0..data.len() / 512).filter(|i| data[i * 512..][..512] != d.world.platters[2].1[i * 512..][..512]).collect::<Vec<_>>();
+            assert!(leaves || other.is_empty(), "{name}, {way}: {} blocks are others, from {}", other.len(), other[0]);
+            // Of those none had a file in it, nor anything else.
+            assert!(other.iter().all(|i| !text(&data[i * 512..][..512]) && data[i * 512..][..512].iter().all(|b| *b == 0)), "{name}, {way}");
+        }
+    }
+}
+
+fn bytes(d: &Desk, path: &str) -> Vec<u8> {
+    d.world.nodes[path].data.clone()
+}
+
+/// Of several files one is missing, or is another one's.
+#[test]
+fn a_file_of_several_is_missing() {
+    let mut d = two(disk(50_000, &[(0x83, 2048, &full(40_000))]));
+    d.run("part -a copy -b 5M 3 /net/nas/a.img");
+    d.run("part -a copy -b 20k 3 /net/nas/b.img.gz");
+    assert!(d.last().contains("how large"), "{}", d.last());
+    d.world.platters[1].1[3000 * 512..20_000 * 512].iter_mut().fold(7u32, |n, b| {
+        *b = (n >> 24) as u8;
+        n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+    });
+    let before = d.world.platters.clone();
+    let refuses = |d: &mut Desk, line: &str, says: &str| {
+        assert!(d.run(line).replace('\n', " ").contains(says), "{line}: {}", d.last());
+        assert!(!d.shell.is_busy() && d.world.platters == before, "{line}");
+    };
+    d.run("part -a copy -b 1M 3 /net/nas/b.img.gz");
+    for name in ["a.img", "b.img.gz"] {
+        let take = |d: &mut Desk, n: u32| { let path = format!("/net/nas/{name}.{n:03}"); let data = bytes(d, &path); d.world.nodes.remove(&path); (path, data) };
+        let count = (1..).find(|n| !d.world.has(&format!("/net/nas/{name}.{n:03}"))).unwrap() - 1;
+        assert!(count > 3, "{count}");
+        let line = format!("part copy /net/nas/{name} 5");
+        for n in 1..=count {
+            let (path, data) = take(&mut d, n);
+            refuses(&mut d, &line, &if n < count { format!("{path} is missing") } else { "missing".into() });
+            if n < count {
+                // One that is shorter than it was.
+                d.world.put(&path, Kind::File, &data[..data.len() - 512]);
+                refuses(&mut d, &line, "isn't as large as the others");
+            }
+            d.world.put(&path, Kind::File, &data);
+        }
+        refuses(&mut d, &format!("part copy /net/nas/{name}.002 9"), "no such disk");
+    }
+    // Cut between two pieces of gzip, where each of them is right; and something else behind them.
+    d.run("part copy 3 /net/nas/c.img.gz");
+    let packed = bytes(&d, "/net/nas/c.img.gz");
+    let heads: Vec<usize> = (0..packed.len() - 4).filter(|i| packed[*i..][..4] == [0x1F, 0x8B, 8, 0] || packed[*i..][..4] == [0x1F, 0x8B, 8, 16]).collect();
+    assert!(heads.len() >= 2 && heads[0] == 0, "{heads:?}");
+    for at in &heads[1..] {
+        d.world.put("/net/nas/c.img.gz", Kind::File, &packed[..*at]);
+        refuses(&mut d, "part copy /net/nas/c.img.gz 5", "A part of it is missing");
+        let mut damaged = packed.clone();
+        damaged[*at] ^= 1;
+        d.world.put("/net/nas/c.img.gz", Kind::File, &damaged);
+        refuses(&mut d, "part copy /net/nas/c.img.gz 5", "damaged");
+    }
+    // One plain file that is too short: a person may still want it.
+    let image = before[1].1[..10_000 * 512].to_vec();
+    d.world.put("/net/nas/short.img", Kind::File, &image);
+    assert!(d.run("part copy /net/nas/short.img 5").replace('\n', " ").contains("Something may be missing: by its own table there should be 20M in it, and there are only 4.8M"), "{}", d.last());
+    d.press(0x28);
+    // Two copies of one name.
+    d.world.put("/net/nas/a.img", Kind::File, &image);
+    refuses(&mut d, "part copy /net/nas/a.img 5", "are both there");
+}
+
+/// The old files of a longer copy go, and a copy that isn't right leaves the old one as it was.
+#[test]
+fn over_an_old_copy() {
+    let mut d = two(disk(50_000, &[(0x83, 2048, &full(40_000))]));
+    d.run("part -a copy -b 5M 3 /net/nas/b.img");
+    assert!(d.world.has("/net/nas/b.img.005"));
+    assert_eq!(d.run("part -a copy -b 10M 3 /net/nas/b.img"), "/net/nas/b.img.001 and 4 more of it are there already. Replace them?\n<Replace> <Keep>");
+    d.press(0x4F);
+    d.press(0x28);
+    assert!(d.last().ends_with("nothing was copied") && bytes(&d, "/net/nas/b.img.001").len() == 5 << 20, "{}", d.last());
+    d.run("part -a copy -b 10M 3 /net/nas/b.img");
+    d.press(0x28);
+    assert!(d.last().contains("b.img.001 to .003") && !d.world.has("/net/nas/b.img.004") && !d.world.has("/net/nas/b.img.005"), "{}", d.last());
+    agree(&mut d, "part copy /net/nas/b.img 5", "Empty one");
+    assert!(d.world.platters[1].1 == d.world.platters[2].1, "{}", d.last());
+
+    // A share that keeps something else than it was given.
+    d.run("part -a copy 3 /net/nas/one.img");
+    let old = (bytes(&d, "/net/nas/one.img"), bytes(&d, "/net/nas/b.img.001"));
+    d.after = Some(|w, _| w.nodes.values_mut().filter(|n| n.name.ends_with('~') && n.data.len() > 9_000_000).for_each(|n| n.data[8_000_000] = 1));
+    for line in ["part -a copy 3 /net/nas/one.img", "part -a copy -b 10M 3 /net/nas/b.img", "part -a copy 3 /net/nas/new.img"] {
+        d.run(line);
+        if d.shell.is_busy() {
+            d.press(0x28);
+        }
+        assert!(d.last().replace('\n', " ").contains("isn't what is on 3: something wrote there meanwhile, or one of the two disks or a plug has a fault. Nothing of it was kept"), "{line}: {}", d.last());
+    }
+    assert!((bytes(&d, "/net/nas/one.img"), bytes(&d, "/net/nas/b.img.001")) == old && !d.world.has("/net/nas/new.img"));
+    assert_eq!(d.run("ls /net/nas").lines().filter(|l| l.contains('~')).count(), 0, "{}", d.last());
+}
+
+/// Many files: more than a program has open elsewhere.
+#[test]
+fn into_many_files() {
+    let mut d = two(full(80_000));
+    assert!(d.run("part copy -b 1M 3 /net/nas/a.img").contains("a.img.001 to .040"), "{}", d.last());
+    assert_eq!(d.run("ls /net/nas | grep -c a.img"), "40");
+}
+
+#[test]
+fn what_is_changed_meanwhile() {
+    // One file in the source gets other contents: no table says so.
+    let mut d = two(disk(50_000, &[(0x83, 2048, &full(40_000))]));
+    d.after = Some(|w, _| if w.platters[2].1[20_000 * 512] != 0xA5 { w.platters[1].1[4000 * 512 + 3] = 9 });
+    agree(&mut d, "part copy 3 5", "Empty one");
+    assert!(d.last().contains("it isn't what was written") && d.world.platters[2].1[..512] == [0; 512], "{}", d.last());
+    d.after = None;
+    // Another table while the question stands there.
+    let mut d = two(disk(50_000, &[(0x83, 2048, &full(10_000)), (0x83, 20_000, &full(10_000))]));
+    d.world.platters[2].0.blocks = 200_000;
+    for line in ["part copy 3:1 5:1", "part format -t exfat -n X 5:1", "part remove 5:1"] {
+        d.world.platters[2].1 = disk(200_000, &[(0x0C, 2048, &full(140_000))]);
+        d.run(line);
+        d.press(0x4F);
+        d.press(0x28);
+        d.world.platters[2].1 = disk(200_000, &[(0x0C, 50_000, &full(140_000))]);
+        let before = d.world.platters.clone();
+        d.run("Empty one");
+        assert!(d.last().replace('\n', " ").contains("it isn't as it was when the question was asked") && d.last().contains("Nothing was changed"), "{line}: {}", d.last());
+        assert!(d.world.platters == before, "{line}");
+    }
+}
+
+#[test]
+fn escape_at_its_name() {
+    let mut d = two(disk(50_000, &[(0x83, 2048, &full(40_000))]));
+    let before = d.world.platters.clone();
+    for line in ["part copy 3 5", "part remove 3:1"] {
+        d.run(line);
+        d.press(0x4F);
+        d.press(0x28);
+        d.press(0x29);
+        assert!(!d.shell.is_busy() && d.last().ends_with("Nothing was changed."), "{line}: {}", d.last());
+        d.run(if line.ends_with('5') { "Empty one" } else { "Stick 3.0" });
+        assert!(d.world.platters == before, "{line}");
+    }
+}
+
+#[test]
+fn what_goes_nowhere() {
+    let mut d = two({
+        let mut all = disk(100_000, &[(0x7F, 50_000, &full(600)), (7, 60_000, &full(3000))]);
+        entry(&mut all, 478, 5, 70_000, 20_000);
+        entry(&mut all, 70_000 * 512 + 446, 0x83, 2048, 5000);
+        all
+    });
+    d.world.platters[2].1 = disk(100_000, &[(0x0C, 2048, &full(5000))]);
+    d.world.put("/home/a.img", Kind::File, &full(100));
+    let before = d.world.platters.clone();
+    // The note about a change is no partition, and a logical one can't be given another kind.
+    for (line, says) in [
+        ("part copy 3:1 /net/nas/a.img", "a change was cut off there"), ("part copy 3:1 5:1", "a change was cut off there"),
+    ] {
+        assert!(d.run(line).contains(says) && d.world.platters == before, "{line}: {}", d.last());
+    }
+    let mut all = disk(100_000, &[(5, 70_000, &full(20_000)), (7, 2048, &full(3000))]);
+    all[60_000 * 512..90_001 * 512].fill(0);
+    entry(&mut all, 70_000 * 512 + 446, 0x83, 2048, 5000);
+    let ntfs = b"\xEB\x52\x90NTFS    ";
+    all[2048 * 512..][..ntfs.len()].copy_from_slice(ntfs);
+    d.world.platters[1].1 = all;
+    let before = d.world.platters.clone();
+    assert!(d.run("part copy a.img 3:5").contains("logical partitions") && !d.shell.is_busy() && d.world.platters == before, "{}", d.last());
+    // What Flyback has no folder for is named all the same, and which of two sticks it is.
+    let asked = agree(&mut d, "part copy 5 3", "no");
+    assert!(asked.replace('\n', " ").contains("On it now: NTFS (1.4M), Linux (2.4M).") && asked.contains("Disk 3, Stick 3.0, 48M. To do it type its name: Stick 3.0"), "{asked}");
+    let asked = agree(&mut d, "part remove 3:2", "no");
+    assert!(asked.contains("On it now: NTFS (1.4M)."), "{asked}");
 }

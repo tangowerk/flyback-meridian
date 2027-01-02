@@ -2,7 +2,7 @@
 
 use super::{
     FILE, Favour, STORY, TO_MODELS, TO_SEARCH, TO_TALK, VERSION,
-    leave::{Deed, Leave, Made},
+    leave::{Deed, Leave, MOST_MADE, Made},
     pack::{Pack, Raw},
     talk::{Ask, BUTTON, BUTTONS, Did, Hear, Job, NAMES, PIECE, QUESTION, Reply, Say, State, Step, TELLS, Tell},
     ways::Ways,
@@ -401,11 +401,11 @@ impl Errand {
 
     /// What the command has left at its port goes to ours.
     fn apply(&mut self, tells: Vec<Tell>, state: Option<State>) -> Res<()> {
-        let is_short = |all: &[String]| all.len() <= NAMES && all.iter().all(|s| s.len() <= QUESTION);
+        let is_short = |all: &[String], most: usize| all.len() <= most && all.iter().all(|s| s.len() <= QUESTION);
         let asks = |tell: &Tell| matches!(tell, Tell::Question(text, buttons) if text.len() <= QUESTION && buttons.len() <= BUTTONS && buttons.iter().all(|b| b.chars().count() <= BUTTON));
         let questions = tells.iter().filter(|t| matches!(t, Tell::Question(..))).count();
         let may = tells.len() <= TELLS && questions <= 1 && tells.iter().filter(|t| asks(t)).count() == questions && tells.iter().all(|t| self.leave.tell(t));
-        if !may || state.as_ref().is_some_and(|s| !is_short(&s.unfinished) || !is_short(&s.farewell) || !self.leave.state(s)) {
+        if !may || state.as_ref().is_some_and(|s| !is_short(&s.unfinished, MOST_MADE) || !is_short(&s.farewell, NAMES) || !self.leave.state(s)) {
             return Err(self.nonsense());
         }
         let ctx = &self.ctx;
@@ -679,7 +679,7 @@ impl Errand {
     /// Asks whether an image may be changed.
     async fn alters(&mut self, path: String, what: &str) -> Res<()> {
         /// Whoever has anything on a disk has something here.
-        const BEGINNING: usize = 64 << 10;
+        const BEGINNING: usize = 128 << 10;
         let ctx = self.ctx.clone();
         if crate::path::inside(&path, "/net").is_some() {
             return Err("an image on a share is only read here: cp brings it to the card".into());
@@ -721,7 +721,9 @@ impl Errand {
         let names: Vec<&str> = disk.volumes.iter().map(|v| v.0.as_str()).collect();
         let typed = crate::disks::called(&names, &disk.name);
         let on_it = if names.is_empty() { String::new() } else { format!(", with {}", names.join(" and ")) };
-        let words = format!("{}, {}{on_it}. {}", disk.name, text::size(disk.blocks * 512), flyback_classic::text::clean(what));
+        // Two of the same maker may have the same name.
+        let which = format!("Disk {number}, {}, {}", disk.name, text::size(disk.blocks * 512));
+        let words = format!("{which}{on_it}. {}", flyback_classic::text::clean(what));
         const NOT: &str = "Nothing was changed.";
         if self.asks("Change a disk", &words, &["Not now", "Go on"]).await != Some(1) {
             return Err(NOT.into());
@@ -729,8 +731,13 @@ impl Errand {
         let question = format!("To do it type its name: {typed}");
         let said = match self.cells.clone() {
             None => {
-                ctx.out(Out::Lines(alloc::vec![text::line(flyback_home::Ink::Bright, question)]));
-                ctx.ask_line().await
+                ctx.out(Out::Lines(alloc::vec![text::line(flyback_home::Ink::Bright, format!("{which}. {question}"))]));
+                let before = ctx.port.borrow().escape;
+                let said = ctx.ask_or_leave().await;
+                // It hears Escape itself again.
+                ctx.port.borrow_mut().escape = before.map(|_| false);
+                let Some(said) = said else { return Err(NOT.into()) };
+                said
             }
             Some(cells) => {
                 let call = ctx.port.borrow_mut().call.take();
@@ -831,6 +838,10 @@ impl Errand {
                 done(may, away(ctx.clone(), made.clone(), from, Some((to, true))))
             }
             Ask::Settle(path) => asks(ctx, may(&path, Deed::Look), Reply::Done, move |w| w.settle(&path)),
+            Ask::Doubt(path) => {
+                let may = may(&path, Deed::Look).and_then(|()| if self.leave.has_disks() { Ok(()) } else { Err(Fault::ReadOnly) });
+                asks(ctx, may, Reply::Done, move |w| w.doubt(&path))
+            }
             Ask::Input => {
                 let (input, rest) = (self.input.clone(), self.rest.clone());
                 Box::pin(async move {

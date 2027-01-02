@@ -1,6 +1,6 @@
 //! What changes a partition. The shell asks a person twice before (`Favour::Takes`), and the disk is given back in the end, however that is.
 
-use super::{copy::{Tell, size}, place::{Place, Source}};
+use super::{copy::{Tell, size, there}, place::{Place, Source}};
 use crate::{path, text, work::Res};
 use alloc::{format, string::String, vec::Vec};
 use flyback_platter::{
@@ -202,7 +202,18 @@ pub async fn alter(tell: &mut Tell<'_>, disk: &str, act: Act) -> Res<String> {
         }
         Act::Finish => ("The change that was cut off is brought to its end.".into(), Job::Finish),
     };
+    // What goes away is named, also what Flyback has no folder for.
+    let what = match &job {
+        Job::Format(_) | Job::Remove => format!("{what} {}", there(&Place { part: Some(part.clone()), ..Place::find(&ctx, disk).await? }).await),
+        _ => what,
+    };
     m.ask(what).await?;
+    // While the question stood there somebody may have changed it.
+    let now = Place::find(&ctx, disk).await;
+    if !whole && !now.is_ok_and(|now| now.table.parts == place.table.parts) {
+        m.give_back().await?;
+        return Err(wrong("it isn't as it was when the question was asked. Nothing was changed".into()));
+    }
     let done = go(tell, m, part.number, &part, &job).await;
     let back = m.give_back().await;
     done.map_err(wrong)?;
